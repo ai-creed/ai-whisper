@@ -48,7 +48,7 @@ import { CollabResolverError } from "./runtime/collab-resolver.js";
 import { resolveCliVersion } from "./runtime/cli-package-info.js";
 import { AUTO_RUN_AGENTS, type AutoRunAgent } from "./auto-run/run-store.js";
 import { createStateReader } from "./auto-run/state-reader.js";
-import { isHostAlive } from "./auto-run/wait.js";
+import { isConfirmedHost, isHostAlive } from "./auto-run/wait.js";
 import { runAutoRunHostCommand } from "./commands/auto-run/host.js";
 import { runAutoRunList } from "./commands/auto-run/list.js";
 import { runAutoRunLog } from "./commands/auto-run/log.js";
@@ -998,9 +998,10 @@ export function createCli(): Command {
 								await broker.stop();
 							}
 						},
+						isHostConfirmed: (host) => isConfirmedHost(host),
 						killHost: (host) => {
 							// Never signal a bare pid: it may have been reused.
-							if (isHostAlive(host)) process.kill(host.pid, "SIGTERM");
+							if (isConfirmedHost(host)) process.kill(host.pid, "SIGTERM");
 						},
 						killStrayMounts: (record) => killRecordedMounts(record),
 						stopCollab: (record) => stopRunCollab(record),
@@ -1068,7 +1069,8 @@ export function createCli(): Command {
 						reader: createStateReader(),
 						nowMs: Date.now(),
 						isHostAlive: (host) => isHostAlive(host),
-						killHost: (host) => killRunHost(host, (h) => isHostAlive(h)),
+						isHostConfirmed: (host) => isConfirmedHost(host),
+						killHost: (host) => killRunHost(host, (h) => isConfirmedHost(h)),
 						killStrayMounts: (record) => killRecordedMounts(record),
 						launchHost: (runId, mode) => launchAutoRunHost(runId, mode),
 					}),

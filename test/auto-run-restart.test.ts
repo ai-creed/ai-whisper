@@ -16,9 +16,10 @@ import {
 } from "../packages/cli/src/auto-run/run-store.ts";
 import { createStateReader, type StateReader } from "../packages/cli/src/auto-run/state-reader.ts";
 import { runEventEntries } from "../packages/cli/src/auto-run/timeline.ts";
-import { observeRun } from "../packages/cli/src/auto-run/wait.ts";
+import { isConfirmedHost, isHostAlive, observeRun } from "../packages/cli/src/auto-run/wait.ts";
 import {
 	killRecordedMounts,
+	killRunHost,
 	runAutoRunRestart,
 } from "../packages/cli/src/commands/auto-run/restart.ts";
 import { runAutoRunResume } from "../packages/cli/src/commands/auto-run/resume.ts";
@@ -92,6 +93,7 @@ function deps(snapshot: WorkflowSnapshot | null, opts: { hostAlive?: boolean; r?
 			reader: opts.r ?? reader(snapshot),
 			nowMs: T0,
 			isHostAlive: (host) => host !== null && alive,
+			isHostConfirmed: () => alive,
 			killHost: async (host) => {
 				log.push(`killHost:${host.pid}`);
 				alive = false;
@@ -385,6 +387,67 @@ describe("restart_failed in the timeline", () => {
 		).toEqual([
 			{ at, actor: "ai-whisper", kind: "event", text: "restart failed: codex mount did not bind within 120000 ms" },
 		]);
+	});
+});
+
+describe("host identity before a signal", () => {
+	const originalEnv = process.env.AI_WHISPER_STATE_ROOT;
+	let root: string;
+	beforeEach(() => {
+		root = mkdtempSync(path.join(os.tmpdir(), "auto-run-restart-id-"));
+		process.env.AI_WHISPER_STATE_ROOT = root;
+	});
+	afterEach(() => {
+		if (originalEnv === undefined) delete process.env.AI_WHISPER_STATE_ROOT;
+		else process.env.AI_WHISPER_STATE_ROOT = originalEnv;
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	/** The real liveness and identity checks over a pid that is alive with start time `current`. */
+	const checks = (current: string | null) => {
+		const ps = { isPidAlive: () => true, readStartTime: () => current };
+		return {
+			isHostAlive: (host: RunRecord["host"]) => host !== null && isHostAlive(host, ps),
+			isHostConfirmed: (host: NonNullable<RunRecord["host"]>) => isConfirmedHost(host, ps),
+		};
+	};
+	const stalled = () => workflow({ updatedAt: new Date(T0 - 46 * 60_000).toISOString() });
+
+	it("an empty recorded start time with a live pid: restart refuses and signals nothing", async () => {
+		writeRunRecord(record({ host: { pid: 100, startTime: "" } }));
+		const d = deps(stalled());
+		Object.assign(d.input, checks("t9"));
+		await expect(runAutoRunRestart(d.input)).rejects.toThrow(
+			"auto-run nightly: its host (pid 100) may still be running but could not be confirmed; stop that process and retry.",
+		);
+		expect(d.log).toEqual([]);
+		expect(types()).toEqual([]);
+	});
+
+	it("a matching readable start time is signalled as before", async () => {
+		writeRunRecord(record());
+		const d = deps(stalled());
+		Object.assign(d.input, checks("t0"));
+		await runAutoRunRestart(d.input);
+		expect(d.log[0]).toBe("killHost:100");
+	});
+
+	it("a mismatching start time is not signalled and the pid reads as a dead host", async () => {
+		writeRunRecord(record());
+		const d = deps(workflow());
+		Object.assign(d.input, checks("t9"));
+		await runAutoRunRestart(d.input);
+		expect(d.log).toEqual(["killStrayMounts:c1", "launchHost:ar_20261129120000_0a1:restart"]);
+		expect(restartEvent()).toMatchObject({ reason: "pair lost" });
+	});
+
+	it("killRunHost sends no signal to a pid whose identity cannot be confirmed", async () => {
+		const signals: string[] = [];
+		const ps = { isPidAlive: () => true, readStartTime: () => "t9" };
+		const processDeps = { signal: (pid: number, sig: NodeJS.Signals) => void signals.push(`${pid}:${sig}`), now: () => 0, sleep: async () => {} };
+		await killRunHost({ pid: 100, startTime: "" }, (h) => isConfirmedHost(h, ps), processDeps);
+		await killRunHost({ pid: 100, startTime: "t0" }, (h) => isConfirmedHost(h, { ...ps, readStartTime: () => null }), processDeps);
+		expect(signals).toEqual([]);
 	});
 });
 

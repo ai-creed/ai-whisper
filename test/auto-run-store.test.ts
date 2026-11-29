@@ -86,7 +86,7 @@ describe("auto-run run-store", () => {
 	});
 
 	it("readRunEvents returns [] when there is no log", () => {
-		expect(readRunEvents("ar_missing")).toEqual([]);
+		expect(readRunEvents("ar_20261129100212_0e")).toEqual([]);
 	});
 
 	it("readRunRecord returns null for a folder with unparsable run.json, and listRunRecords omits it", () => {

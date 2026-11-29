@@ -18,6 +18,7 @@ import {
 import type { StateReader } from "../packages/cli/src/auto-run/state-reader.ts";
 import {
 	formatWaitResult,
+	isConfirmedHost,
 	isHostAlive,
 	observeRun,
 	waitForRun,
@@ -170,17 +171,78 @@ describe("auto-run wait", () => {
 		expect(polls).toBe(3);
 	});
 
-	it("a failing read is not mistaken for a lost pair", async () => {
-		let polls = 0;
-		const r = await wait(
-			() => {
-				polls += 1;
-				if (polls <= 2) throw new Error("disk I/O error");
-				return workflow({ status: "done" });
-			},
-			{ alive: () => false },
-		);
-		expect(r.outcome).toBe("done");
+	describe("while the workflow state cannot be read", () => {
+		const failingRead = (): never => {
+			throw Object.assign(new Error("disk I/O error"), { code: "SQLITE_IOERR" });
+		};
+
+		it("one failed read with a dead host does not report a lost pair", async () => {
+			let polls = 0;
+			const r = await wait(
+				() => {
+					polls += 1;
+					if (polls === 1) failingRead();
+					return workflow({ status: "done" });
+				},
+				{ alive: () => false },
+			);
+			expect(r.outcome).toBe("done");
+		});
+
+		it("a host seen dead on two consecutive failed reads is a lost pair", async () => {
+			let polls = 0;
+			const r = await wait(
+				() => {
+					polls += 1;
+					return failingRead();
+				},
+				{ alive: () => false },
+			);
+			expect(r).toEqual({ outcome: "pair_lost", detail: "host is gone; the workflow state could not be read" });
+			expect(polls).toBe(2);
+		});
+
+		it("a live host between two failed reads resets the count", async () => {
+			const alive = [false, true, false, false];
+			let polls = 0;
+			const r = await wait(failingRead, { alive: () => alive[Math.min(polls++, alive.length - 1)]! });
+			expect(r.outcome).toBe("pair_lost");
+			expect(polls).toBe(4);
+		});
+
+		it("a stopped event is reported as canceled", async () => {
+			appendRunEvent(RUN_ID, event("stopped"));
+			const r = await wait(failingRead);
+			expect(r).toEqual({ outcome: "canceled", detail: "run was canceled" });
+		});
+
+		it("a setup_failed event is reported", async () => {
+			appendRunEvent(RUN_ID, event("setup_failed", { detail: "setup command exited 1" }));
+			const r = await wait(failingRead);
+			expect(r).toEqual({ outcome: "setup_failed", detail: "setup command exited 1" });
+		});
+
+		it("rejects with the read error after five minutes of failed reads", async () => {
+			const clock = fakeClock();
+			await expect(wait(failingRead, { clock })).rejects.toThrow(
+				"auto-run nightly: the workflow state could not be read for 5 minutes (disk I/O error)",
+			);
+			expect(clock.now() - T0).toBe(5 * 60_000);
+		});
+
+		it("a reader that recovers within five minutes behaves normally", async () => {
+			const clock = fakeClock();
+			let polls = 0;
+			const r = await wait(
+				() => {
+					polls += 1;
+					if (clock.now() - T0 < 4 * 60_000) failingRead();
+					return polls < 60 ? workflow() : workflow({ status: "halted", haltReason: "max rounds" });
+				},
+				{ clock },
+			);
+			expect(r).toEqual({ outcome: "halted", detail: "max rounds" });
+		});
 	});
 
 	it("keeps waiting on a halted workflow while its live host is in a limit wait, and returns halted after limit_wait_expired", async () => {
@@ -335,6 +397,17 @@ describe("auto-run wait", () => {
 		expect(isHostAlive({ pid: 100, startTime: "" }, { isPidAlive: alive, readStartTime: () => "t1" })).toBe(true);
 		expect(isHostAlive({ pid: 100, startTime: "t0" }, { isPidAlive: alive, readStartTime: () => null })).toBe(true);
 		expect(isHostAlive({ pid: 100, startTime: "" }, { isPidAlive: () => false, readStartTime: () => null })).toBe(
+			false,
+		);
+	});
+
+	it("isConfirmedHost confirms a pid only on a known, readable, equal start time", () => {
+		const alive = () => true;
+		expect(isConfirmedHost({ pid: 100, startTime: "t0" }, { isPidAlive: alive, readStartTime: () => "t0" })).toBe(true);
+		expect(isConfirmedHost({ pid: 100, startTime: "" }, { isPidAlive: alive, readStartTime: () => "" })).toBe(false);
+		expect(isConfirmedHost({ pid: 100, startTime: "t0" }, { isPidAlive: alive, readStartTime: () => null })).toBe(false);
+		expect(isConfirmedHost({ pid: 100, startTime: "t0" }, { isPidAlive: alive, readStartTime: () => "t1" })).toBe(false);
+		expect(isConfirmedHost({ pid: 100, startTime: "t0" }, { isPidAlive: () => false, readStartTime: () => "t0" })).toBe(
 			false,
 		);
 	});

@@ -19,8 +19,14 @@ import { tolerantReader, type StateReader } from "./state-reader.js";
 
 const HOST_LAUNCH_GRACE_MS = 60_000;
 const DEFAULT_POLL_MS = 5000;
+/** `wait` gives up, as a command error, after the database has failed every read for this long. */
+const READ_FAILURE_LIMIT_MS = 5 * 60_000;
 
-interface HostLiveness {
+function errorText(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+export interface HostLiveness {
 	isPidAlive(pid: number): boolean;
 	readStartTime(pid: number): string | null;
 }
@@ -47,6 +53,20 @@ export function isHostAlive(
 	if (host.startTime === "") return true;
 	const startTime = deps.readStartTime(host.pid);
 	return startTime === null || startTime === host.startTime;
+}
+
+/**
+ * Strict identity, for code that sends a signal: the pid is the run's host only when the recorded
+ * start time is known and equals the pid's current, readable start time. Liveness (`isHostAlive`) is
+ * deliberately more lenient; a signal must never go to a pid whose identity is only assumed.
+ */
+export function isConfirmedHost(
+	host: NonNullable<RunRecord["host"]>,
+	deps: HostLiveness = { isPidAlive, readStartTime: readProcessStartTime },
+): boolean {
+	if (host.startTime === "" || !deps.isPidAlive(host.pid)) return false;
+	const startTime = deps.readStartTime(host.pid);
+	return startTime !== null && startTime === host.startTime;
 }
 
 function mtimeMs(file: string): number | null {
@@ -100,24 +120,45 @@ export async function waitForRun(input: {
 	pollMs?: number;
 }): Promise<{ outcome: WaitOutcome; detail: string }> {
 	const pollMs = input.pollMs ?? DEFAULT_POLL_MS;
-	// A failed read is "no data this poll": the run is judged again on the next one.
-	let readFailed = false;
-	const reader = tolerantReader(input.reader, () => {
-		readFailed = true;
+	let readError: unknown = null;
+	const reader = tolerantReader(input.reader, (error) => {
+		readError = error;
 	});
+	let failingSinceMs: number | null = null;
+	let deadPolls = 0;
 	for (;;) {
-		readFailed = false;
+		readError = null;
+		const nowMs = input.now();
 		const observation = observeRun(input.runId, {
 			reader,
-			nowMs: input.now(),
+			nowMs,
 			isHostAlive: (host) => input.isHostAlive(host),
 		});
-		if (readFailed) {
-			await input.sleep(pollMs);
-			continue;
+		if (readError === null) {
+			failingSinceMs = null;
+			deadPolls = 0;
+			const raw = rawOutcome(observation);
+			if (raw && !isParked(observation)) return raw;
+		} else {
+			// The workflow row could not be read: only outcomes that come from the run's events or its
+			// host's liveness are judged (the observation has no workflow, so rawOutcome cannot report
+			// done, halted, stalled or a canceled workflow).
+			failingSinceMs ??= nowMs;
+			deadPolls = observation.hostAlive ? 0 : deadPolls + 1;
+			const raw = rawOutcome(observation);
+			if (raw && !isParked(observation)) {
+				// One bad poll must not report a lost pair: the host must read dead twice in a row.
+				if (raw.outcome !== "pair_lost") return raw;
+				if (deadPolls >= 2) {
+					return { outcome: "pair_lost", detail: "host is gone; the workflow state could not be read" };
+				}
+			}
+			if (nowMs - failingSinceMs >= READ_FAILURE_LIMIT_MS) {
+				throw new Error(
+					`auto-run ${observation.record.name}: the workflow state could not be read for 5 minutes (${errorText(readError)})`,
+				);
+			}
 		}
-		const raw = rawOutcome(observation);
-		if (raw && !isParked(observation)) return raw;
 		await input.sleep(pollMs);
 	}
 }

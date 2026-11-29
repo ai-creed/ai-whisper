@@ -38,7 +38,7 @@ describe("ai-whisper-auto-run skill", () => {
 
 	it("SKILL.md has name, version and description frontmatter", () => {
 		expect(text).toMatch(/^name:\s*ai-whisper-auto-run\s*$/m);
-		expect(parseSkillVersion(text)).toBe("0.3.0");
+		expect(parseSkillVersion(text)).toBe("0.3.1");
 		expect(text).toMatch(/^description:\s*\S.+$/m);
 	});
 
@@ -54,8 +54,8 @@ describe("ai-whisper-auto-run skill", () => {
 		expect(text).toMatch(/Do not poll `list` in a loop/);
 	});
 
-	it("the skill tells the supervisor to restart a lost or stalled run at most twice and its version is 0.3.0", () => {
-		expect(parseSkillVersion(text)).toBe("0.3.0");
+	it("the skill tells the supervisor to restart a lost or stalled run at most twice and its version is 0.3.1", () => {
+		expect(parseSkillVersion(text)).toBe("0.3.1");
 		for (const outcome of ["pair_lost", "stalled"]) {
 			expect(text).toMatch(
 				new RegExp(`\\|\\s*\`${outcome}\`\\s*\\|\\s*Restart it \\(below\\), at most twice per run; after that, park it\\.`),
@@ -89,6 +89,10 @@ describe("ai-whisper-auto-run skill", () => {
 			expect(text).toMatch(new RegExp(`\\|\\s*\`${outcome}\`\\s*\\|[^\\n]*Rule out a usage limit first \\(below\\)\\.`));
 		}
 		expect(text).toMatch(/- Resuming or restarting a run whose agent hit a provider usage limit/);
+	});
+
+	it("it places the timeline inside the run folder", () => {
+		expect(text).toMatch(/the timeline that\s+`whisper auto-run log <run> --path` prints is inside the run folder/);
 	});
 
 	it("it says resume refuses a run with no live pair", () => {

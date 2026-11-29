@@ -18,7 +18,7 @@ import {
 import { runAutoRunStop } from "../packages/cli/src/commands/auto-run/stop.ts";
 import { runAutoRunWait } from "../packages/cli/src/commands/auto-run/wait.ts";
 import { deriveRunState, type WorkflowSnapshot } from "../packages/cli/src/auto-run/run-state.ts";
-import { observeRun } from "../packages/cli/src/auto-run/wait.ts";
+import { isConfirmedHost, isHostAlive, observeRun } from "../packages/cli/src/auto-run/wait.ts";
 import {
 	appendRunEvent,
 	readRunEvents,
@@ -232,6 +232,7 @@ describe("auto-run commands", () => {
 				reader: stubReader(),
 				nowMs: T0 + 3600_000,
 				isHostAlive: dead.isHostAlive,
+				isHostConfirmed: () => false,
 				cancelWorkflow: () => Promise.resolve(),
 				killHost: () => undefined,
 				killStrayMounts: () => Promise.resolve(),
@@ -380,12 +381,13 @@ describe("auto-run commands", () => {
 			const cancelWorkflow = vi.fn((_record: RunRecord) => Promise.resolve());
 			const killHost = vi.fn();
 			const killStrayMounts = vi.fn((_record: RunRecord) => Promise.resolve());
-			const stopCollab = vi.fn((_record: RunRecord) => undefined);
+			const stopCollab = vi.fn((_record: RunRecord & { collabId: string }) => undefined);
 			const promise = runAutoRunStop({
 				run: "nightly",
 				reader: stubReader(() => wf),
 				nowMs: T0,
 				isHostAlive: () => true,
+				isHostConfirmed: () => true,
 				cancelWorkflow,
 				killHost,
 				killStrayMounts,
@@ -473,6 +475,54 @@ describe("auto-run commands", () => {
 				},
 			});
 			expect(await promise).toContain("could not stop the collab (collab stop timed out)");
+		});
+
+		describe("host identity", () => {
+			/** The real liveness and identity checks over a pid that is alive with start time `current`. */
+			const checks = (current: string | null) => {
+				const ps = { isPidAlive: () => true, readStartTime: () => current };
+				return {
+					isHostAlive: (host: RunRecord["host"]) => host !== null && isHostAlive(host, ps),
+					isHostConfirmed: (host: NonNullable<RunRecord["host"]>) => isConfirmedHost(host, ps),
+				};
+			};
+
+			it("an empty recorded start time with a live pid: no signal, no dead-host cleanup, and it says so", async () => {
+				writeRunRecord(record({ host: { pid: 100, startTime: "" } }));
+				const { promise, cancelWorkflow, killHost, killStrayMounts, stopCollab } = stop(checks("t9"));
+				const out = await promise;
+				expect(readRunEvents(RUN).map((e) => e.type)).toEqual(["stopped"]);
+				expect(cancelWorkflow).toHaveBeenCalledTimes(1);
+				expect(killHost).not.toHaveBeenCalled();
+				expect(killStrayMounts).not.toHaveBeenCalled();
+				expect(stopCollab).not.toHaveBeenCalled();
+				expect(out).toContain("could not confirm host pid 100 is this run's host; no signal sent");
+			});
+
+			it("a matching readable start time is signalled as before", async () => {
+				writeRunRecord(record());
+				const { promise, killHost, killStrayMounts } = stop(checks("t0"));
+				await promise;
+				expect(killHost).toHaveBeenCalledWith({ pid: 100, startTime: "t0" });
+				expect(killStrayMounts).not.toHaveBeenCalled();
+			});
+
+			it("a mismatching start time is not signalled and is cleaned up as a dead host", async () => {
+				writeRunRecord(record());
+				const { promise, killHost, killStrayMounts, stopCollab } = stop(checks("t9"));
+				await promise;
+				expect(killHost).not.toHaveBeenCalled();
+				expect(killStrayMounts).toHaveBeenCalledTimes(1);
+				expect(stopCollab).toHaveBeenCalledTimes(1);
+			});
+		});
+
+		it("stop on a dead-host run with no recorded collab stops no collab", async () => {
+			writeRunRecord(record({ collabId: null, workflowId: null }));
+			const { promise, killStrayMounts, stopCollab } = stop({ isHostAlive: () => false }, null);
+			await promise;
+			expect(killStrayMounts).toHaveBeenCalledTimes(1);
+			expect(stopCollab).not.toHaveBeenCalled();
 		});
 
 		it("stop does not cancel a workflow that has not started and does not signal a missing host", async () => {

@@ -907,6 +907,7 @@ describe("auto-run host", () => {
 					reader: h.deps.reader,
 					nowMs: h.clock.t,
 					isHostAlive: () => false,
+					isHostConfirmed: () => false,
 					killHost: async () => undefined,
 					killStrayMounts: async () => undefined,
 					launchHost: (runId, mode) => launched.push(`${runId}:${mode}`),

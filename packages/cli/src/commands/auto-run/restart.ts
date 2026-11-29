@@ -70,6 +70,8 @@ export async function runAutoRunRestart(input: {
 	reader: StateReader;
 	nowMs: number;
 	isHostAlive(h: RunRecord["host"]): boolean;
+	/** Strict identity (`isConfirmedHost`): only a confirmed host is ever signalled. */
+	isHostConfirmed(host: NonNullable<RunRecord["host"]>): boolean;
 	killHost(host: NonNullable<RunRecord["host"]>): Promise<void>;
 	killStrayMounts(record: RunRecord): Promise<void>;
 	launchHost(runId: string, mode: "restart"): void;
@@ -108,7 +110,16 @@ async function restartLocked(
 		);
 	}
 
-	if (record.host && input.isHostAlive(record.host)) await input.killHost(record.host);
+	if (record.host && input.isHostAlive(record.host)) {
+		// A pid whose identity cannot be confirmed is never signalled, and a second host is never
+		// launched beside one that may still be running.
+		if (!input.isHostConfirmed(record.host)) {
+			throw new Error(
+				`auto-run ${record.name}: its host (pid ${record.host.pid}) may still be running but could not be confirmed; stop that process and retry.`,
+			);
+		}
+		await input.killHost(record.host);
+	}
 	await input.killStrayMounts(record);
 
 	const events = readRunEvents(record.runId);
@@ -164,13 +175,16 @@ async function terminate(pid: number, isOurs: () => boolean, deps: ProcessDeps):
 	if (isOurs()) deps.signal(pid, "SIGKILL");
 }
 
-/** Ends an old run host, signalling it only while its pid and start time still match the record. */
+/**
+ * Ends an old run host, signalling it only while `isConfirmed` (strict identity: a known start time
+ * equal to the pid's current, readable one) holds; it is checked again before SIGKILL.
+ */
 export async function killRunHost(
 	host: NonNullable<RunRecord["host"]>,
-	isHostAlive: (host: RunRecord["host"]) => boolean,
+	isConfirmed: (host: NonNullable<RunRecord["host"]>) => boolean,
 	deps: ProcessDeps = realProcessDeps,
 ): Promise<void> {
-	await terminate(host.pid, () => isHostAlive(host), deps);
+	await terminate(host.pid, () => isConfirmed(host), deps);
 }
 
 export interface MountKillDeps extends ProcessDeps {

@@ -1,7 +1,7 @@
 ---
 name: ai-whisper-auto-run
 description: Use when the user asks to build approved specs in the background while they keep working, or to supervise or check on such runs — "run this spec in the background", "start auto-runs for these specs", "supervise the runs", "what are the auto-runs doing", "park that run". Starts whisper auto-run runs, backgrounds a wait per run, judges halts against the spec, and reports. Not for a foreground workflow kickoff (see ai-whisper-workflow).
-version: 0.3.0
+version: 0.3.1
 ---
 
 # ai-whisper-auto-run
@@ -104,8 +104,8 @@ out provider usage limits. A limited agent goes silent, so the run ends
 `halted`, `pair_lost` or `stalled`, and a resume or restart before the limit
 resets is wasted. Before you resume or restart, check the halt reason, the
 output of `whisper auto-run log <run>`, and the tail of
-`<run folder>/mount-<agent>.log` for each agent (the run folder is next to the
-timeline that `whisper auto-run log <run> --path` prints) for a provider limit
+`<run folder>/mount-<agent>.log` for each agent (the timeline that
+`whisper auto-run log <run> --path` prints is inside the run folder) for a provider limit
 message such as "You've hit your … limit" or "usage limit". If one is there, do
 not resume or restart: park the run with that message as the reason, and tell
 the operator when the limit is expected to reset if the message says.
