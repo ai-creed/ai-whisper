@@ -1,7 +1,7 @@
 ---
 name: ai-whisper-auto-run
 description: Use when the user asks to build approved specs in the background while they keep working, or to supervise or check on such runs — "run this spec in the background", "start auto-runs for these specs", "supervise the runs", "what are the auto-runs doing", "park that run". Starts whisper auto-run runs, backgrounds a wait per run, judges halts against the spec, and reports. Not for a foreground workflow kickoff (see ai-whisper-workflow).
-version: 0.2.0
+version: 0.3.0
 ---
 
 # ai-whisper-auto-run
@@ -71,10 +71,10 @@ outcomes, a `reason:` line.
 | ---- | --------------- | ------------------------------------------------------------------------------- |
 | 0    | `done`          | One line to the operator; add the run to the final report.                      |
 | 1    | (command error) | Read the error message. Do not blindly start the `wait` again; fix or report it. |
-| 10   | `halted`        | Read `whisper auto-run log <run>`, judge it (section 3): resume or park.        |
+| 10   | `halted`        | Read `whisper auto-run log <run>`, judge it (section 3): resume or park. Rule out a usage limit first (below). |
 | 11   | `canceled`      | Park it (section 4) and say why.                                                |
-| 12   | `pair_lost`     | Restart it (below), at most twice per run; after that, park it.                 |
-| 13   | `stalled`       | Restart it (below), at most twice per run; after that, park it.                 |
+| 12   | `pair_lost`     | Restart it (below), at most twice per run; after that, park it. Rule out a usage limit first (below). |
+| 13   | `stalled`       | Restart it (below), at most twice per run; after that, park it. Rule out a usage limit first (below). |
 | 14   | `setup_failed`  | Park it with the setup error from the `reason:` line.                           |
 
 **Restarting a lost or stalled pair.** Restart is mechanical and does not
@@ -99,6 +99,17 @@ already halted before the pair was lost. Restart it all the same: the restart
 leaves that halt in place, and the next `wait` after the restart reports it as
 `halted` with the same reason. Judge it then (section 3).
 
+**Usage limits (not handled automatically yet).** Auto-run does not yet wait
+out provider usage limits. A limited agent goes silent, so the run ends
+`halted`, `pair_lost` or `stalled`, and a resume or restart before the limit
+resets is wasted. Before you resume or restart, check the halt reason, the
+output of `whisper auto-run log <run>`, and the tail of
+`<run folder>/mount-<agent>.log` for each agent (the run folder is next to the
+timeline that `whisper auto-run log <run> --path` prints) for a provider limit
+message such as "You've hit your … limit" or "usage limit". If one is there, do
+not resume or restart: park the run with that message as the reason, and tell
+the operator when the limit is expected to reset if the message says.
+
 ### 3. Judge a halt
 
 Read the timeline first: `whisper auto-run log <run>` prints it
@@ -118,6 +129,8 @@ To resume:
 ```bash
 whisper auto-run resume <run> --message "<instruction to the pair>" --reason "<why this stays inside the spec>"
 ```
+
+`resume` refuses a run with no live pair; restart it first (section 2).
 
 `--message` goes to the agents. `--reason` is for the record and must cite the
 spec section you relied on (for example "spec section 4 already says the
@@ -228,5 +241,7 @@ Output: Auto-run cache halted on a scope question; I resumed it (1 of 2).
 - A `--reason` with no spec section behind it.
 - Starting a `wait` for a parked run.
 - Restarting a run a third time; after two restarts it is parked.
+- Resuming or restarting a run whose agent hit a provider usage limit; park it
+  with the limit message instead.
 - Opening a run's agent terminals or editing inside its worktree.
 - Merging, rebasing, pushing or deleting a run's worktree or branch.

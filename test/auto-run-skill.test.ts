@@ -38,7 +38,7 @@ describe("ai-whisper-auto-run skill", () => {
 
 	it("SKILL.md has name, version and description frontmatter", () => {
 		expect(text).toMatch(/^name:\s*ai-whisper-auto-run\s*$/m);
-		expect(parseSkillVersion(text)).toBe("0.2.0");
+		expect(parseSkillVersion(text)).toBe("0.3.0");
 		expect(text).toMatch(/^description:\s*\S.+$/m);
 	});
 
@@ -54,8 +54,8 @@ describe("ai-whisper-auto-run skill", () => {
 		expect(text).toMatch(/Do not poll `list` in a loop/);
 	});
 
-	it("the skill tells the supervisor to restart a lost or stalled run at most twice and its version is 0.2.0", () => {
-		expect(parseSkillVersion(text)).toBe("0.2.0");
+	it("the skill tells the supervisor to restart a lost or stalled run at most twice and its version is 0.3.0", () => {
+		expect(parseSkillVersion(text)).toBe("0.3.0");
 		for (const outcome of ["pair_lost", "stalled"]) {
 			expect(text).toMatch(
 				new RegExp(`\\|\\s*\`${outcome}\`\\s*\\|\\s*Restart it \\(below\\), at most twice per run; after that, park it\\.`),
@@ -76,6 +76,23 @@ describe("ai-whisper-auto-run skill", () => {
 		expect(text).toMatch(/canceled, as\s+setup_failed, or after its two restarts/);
 		expect(text).toMatch(/\|\s*1\s*\|\s*\(command error\)\s*\|\s*Read the error message\. Do not blindly start the `wait` again/);
 		expect(text).toContain("Merging, rebasing, pushing or deleting");
+	});
+
+	it("it checks for a provider usage limit before resuming or restarting, and parks instead", () => {
+		expect(text).toContain("**Usage limits (not handled automatically yet).**");
+		expect(text).toMatch(/Auto-run does not yet wait\s+out provider usage limits/);
+		expect(text).toContain("`<run folder>/mount-<agent>.log`");
+		expect(text).toContain("You've hit your … limit");
+		expect(text).toMatch(/If one is there, do\s+not resume or restart: park the run with that message as the reason/);
+		expect(text).toMatch(/when the limit is expected to reset/);
+		for (const outcome of ["halted", "pair_lost", "stalled"]) {
+			expect(text).toMatch(new RegExp(`\\|\\s*\`${outcome}\`\\s*\\|[^\\n]*Rule out a usage limit first \\(below\\)\\.`));
+		}
+		expect(text).toMatch(/- Resuming or restarting a run whose agent hit a provider usage limit/);
+	});
+
+	it("it says resume refuses a run with no live pair", () => {
+		expect(text).toContain("`resume` refuses a run with no live pair; restart it first (section 2).");
 	});
 
 	it("it maps every wait exit code to an outcome", () => {
