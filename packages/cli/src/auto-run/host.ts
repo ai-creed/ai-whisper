@@ -1,10 +1,11 @@
-import { closeSync, mkdirSync, openSync, writeSync } from "node:fs";
+import { appendFileSync, closeSync, mkdirSync, openSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { buildMountEnv } from "./mount-env.js";
 import type { WorkflowSnapshot } from "./run-state.js";
 import {
 	appendRunEvent,
 	patchRunRecord,
+	readRunEvents,
 	runDir,
 	type AutoRunAgent,
 	type RunEventType,
@@ -33,6 +34,8 @@ export interface HostDeps {
 	onTick?(ctx: HostTickContext): Promise<void>;
 	/** Checked at the top of every poll and while waiting for an agent to bind. */
 	shouldStop?(): boolean;
+	/** Rewrites the run's timeline; called when the workflow halts and when the host exits. */
+	onRebuildTimeline?(runId: string): void;
 	pollMs?: number;
 	bindTimeoutMs?: number;
 }
@@ -85,6 +88,49 @@ export async function runAutoRunHost(deps: HostDeps): Promise<HostExit> {
 	const shouldStop = (): boolean => deps.shouldStop?.() ?? false;
 	const event = (type: RunEventType, fields: Record<string, unknown> = {}): void => {
 		appendRunEvent(deps.runId, { at: new Date(deps.now()).toISOString(), type, ...fields });
+	};
+
+	const rebuildTimeline = (): void => {
+		if (!deps.onRebuildTimeline) return;
+		try {
+			deps.onRebuildTimeline(deps.runId);
+		} catch (error) {
+			// The timeline is a report; failing to write it must never stop the host.
+			try {
+				appendFileSync(
+					join(runDir(deps.runId), "host.log"),
+					`${new Date(deps.now()).toISOString()} timeline rebuild failed: ${error instanceof Error ? error.message : String(error)}\n`,
+				);
+			} catch {
+				// Nothing more to do.
+			}
+		}
+	};
+
+	// Seeded from the run's earlier events, so a restarted host does not record a status twice.
+	const earlierStatuses = readRunEvents(deps.runId).filter((e) => e.type === "workflow_status");
+	let lastStatus: unknown = earlierStatuses.at(-1)?.status ?? null;
+	const usedPhaseRunIds = new Set(earlierStatuses.map((e) => e.phaseRunId).filter(Boolean));
+
+	/** Appends a `workflow_status` event when the status differs from the last one recorded. */
+	const recordStatus = (workflow: WorkflowSnapshot): void => {
+		if (workflow.status === lastStatus) return;
+		lastStatus = workflow.status;
+		const latest = workflow.latestPhaseRun;
+		const phaseRunId =
+			workflow.status === "halted" &&
+			latest?.outcome === "escalated" &&
+			!usedPhaseRunIds.has(latest.phaseRunId)
+				? latest.phaseRunId
+				: null;
+		if (phaseRunId) usedPhaseRunIds.add(phaseRunId);
+		event("workflow_status", {
+			status: workflow.status,
+			haltReason: workflow.haltReason,
+			statusAt: workflow.updatedAt,
+			phaseRunId,
+		});
+		if (workflow.status === "halted") rebuildTimeline();
 	};
 
 	let record = patchRunRecord(deps.runId, { host: deps.hostIdentity });
@@ -227,6 +273,7 @@ export async function runAutoRunHost(deps: HostDeps): Promise<HostExit> {
 			// A finished workflow wins over a mount that exited in the same pass: it must stop its
 			// collab and must not look restartable.
 			const workflow = deps.reader.readWorkflow(workflowId);
+			if (workflow) recordStatus(workflow);
 			if (workflow?.status === "done") return "done";
 			if (workflow?.status === "canceled") return "canceled";
 			const gone = exitedAgent();
@@ -282,5 +329,6 @@ export async function runAutoRunHost(deps: HostDeps): Promise<HostExit> {
 				? { exit }
 				: { exit: "error", error: failure instanceof Error ? failure.message : String(failure) },
 		);
+		rebuildTimeline();
 	}
 }

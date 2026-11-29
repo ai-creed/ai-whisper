@@ -5,6 +5,7 @@ import * as pty from "node-pty";
 import { runAutoRunHost, type HostPty } from "../../auto-run/host.js";
 import { readRunEvents, runDir, type AutoRunAgent } from "../../auto-run/run-store.js";
 import { createStateReader } from "../../auto-run/state-reader.js";
+import { rebuildTimeline } from "../../auto-run/timeline.js";
 import { grantFolderTrust } from "../../auto-run/trust.js";
 import { readProcessStartTime } from "../../runtime/process-start-time.js";
 
@@ -68,6 +69,7 @@ export async function runAutoRunHostCommand(runId: string): Promise<number> {
 	};
 
 	log(`host ${process.pid} starting run ${runId}`);
+	const reader = createStateReader();
 	try {
 		const exit = await runAutoRunHost({
 			runId,
@@ -75,7 +77,8 @@ export async function runAutoRunHostCommand(runId: string): Promise<number> {
 			runWhisper,
 			runSetup,
 			grantTrust: (paths) => grantFolderTrust(paths),
-			reader: createStateReader(),
+			reader,
+			onRebuildTimeline: (id) => void rebuildTimeline(id, { reader }),
 			now: () => Date.now(),
 			sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 			env: process.env,

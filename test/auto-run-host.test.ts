@@ -219,6 +219,8 @@ describe("auto-run host", () => {
 			"host_started",
 			"pair_bound",
 			"workflow_started",
+			"workflow_status",
+			"workflow_status",
 			"host_exited",
 		]);
 	});
@@ -489,6 +491,103 @@ describe("auto-run host", () => {
 		expect(readFileSync(path.join(runDir(RUN_ID), "mount-codex.log"), "utf8")).toBe(
 			"hello from codex\r\n",
 		);
+	});
+
+	describe("workflow_status events and timeline rebuilds", () => {
+		const statusEvents = () => readRunEvents(RUN_ID).filter((event) => event.type === "workflow_status");
+
+		/** Serves one snapshot per readWorkflow call; the last one repeats. */
+		const serve = (h: Harness, snapshots: WorkflowSnapshot[]): void => {
+			let reads = 0;
+			h.deps.reader.readWorkflow = () => snapshots[Math.min(reads++, snapshots.length - 1)]!;
+		};
+		const snap = (
+			status: WorkflowSnapshot["status"],
+			updatedAt: string,
+			latestPhaseRun: WorkflowSnapshot["latestPhaseRun"] = null,
+		): WorkflowSnapshot => ({
+			...snapshot(status),
+			updatedAt,
+			latestPhaseRun,
+		});
+
+		it("appends one workflow_status event per status change and none while the status is unchanged", async () => {
+			const h = makeHarness({
+				statuses: ["running", "running", "halted", "halted", "running", "paused", "paused", "done"],
+			});
+			expect(await runAutoRunHost(h.deps)).toBe("done");
+			expect(statusEvents().map((event) => event.status)).toEqual([
+				"running",
+				"halted",
+				"running",
+				"paused",
+				"done",
+			]);
+			expect(statusEvents()[1]).toMatchObject({
+				status: "halted",
+				haltReason: "needs input",
+				statusAt: "2026-11-29T10:05:00.000Z",
+				phaseRunId: null,
+			});
+		});
+
+		it("a halted status event carries the escalated phase run's id, and null when that id was already used or the latest run is not escalated", async () => {
+			const h = makeHarness();
+			serve(h, [
+				snap("running", "2026-11-29T10:04:00.000Z", { phaseRunId: "wfp_a", outcome: null }),
+				snap("halted", "2026-11-29T10:05:00.000Z", { phaseRunId: "wfp_a", outcome: "escalated" }),
+				snap("running", "2026-11-29T10:06:00.000Z", { phaseRunId: "wfp_a", outcome: "escalated" }),
+				snap("halted", "2026-11-29T10:06:10.000Z", { phaseRunId: "wfp_a", outcome: "escalated" }),
+				snap("running", "2026-11-29T10:07:00.000Z", { phaseRunId: "wfp_b", outcome: null }),
+				snap("halted", "2026-11-29T10:08:00.000Z", { phaseRunId: "wfp_b", outcome: "done" }),
+				snap("halted", "2026-11-29T10:08:00.000Z", { phaseRunId: "wfp_b", outcome: "done" }),
+				snap("done", "2026-11-29T10:09:00.000Z", { phaseRunId: "wfp_c", outcome: "done" }),
+			]);
+			expect(await runAutoRunHost(h.deps)).toBe("done");
+			expect(statusEvents().map((event) => [event.status, event.statusAt, event.phaseRunId])).toEqual([
+				["running", "2026-11-29T10:04:00.000Z", null],
+				["halted", "2026-11-29T10:05:00.000Z", "wfp_a"],
+				["running", "2026-11-29T10:06:00.000Z", null],
+				["halted", "2026-11-29T10:06:10.000Z", null],
+				["running", "2026-11-29T10:07:00.000Z", null],
+				["halted", "2026-11-29T10:08:00.000Z", null],
+				["done", "2026-11-29T10:09:00.000Z", null],
+			]);
+		});
+
+		it("rebuilds the timeline once when the workflow halts and again on exit", async () => {
+			const rebuilds: string[] = [];
+			const h = makeHarness({ statuses: ["running", "halted", "halted", "halted", "done"] });
+			h.deps.onRebuildTimeline = (runId) => {
+				const last = readRunEvents(runId).at(-1);
+				rebuilds.push(`${runId}:${last?.type}:${String(last?.status ?? last?.exit)}`);
+			};
+			expect(await runAutoRunHost(h.deps)).toBe("done");
+			expect(rebuilds).toEqual([
+				`${RUN_ID}:workflow_status:halted`,
+				`${RUN_ID}:host_exited:done`,
+			]);
+		});
+
+		it("rebuilds on exit after a setup failure", async () => {
+			const rebuilds: string[] = [];
+			const h = makeHarness({ setupExitCode: 1 });
+			h.deps.onRebuildTimeline = (runId) => rebuilds.push(runId);
+			expect(await runAutoRunHost(h.deps)).toBe("setup_failed");
+			expect(rebuilds).toEqual([RUN_ID]);
+		});
+
+		it("a failing timeline rebuild is logged and never breaks the host", async () => {
+			const h = makeHarness({ statuses: ["running", "halted", "done"] });
+			h.deps.onRebuildTimeline = () => {
+				throw new Error("disk full");
+			};
+			expect(await runAutoRunHost(h.deps)).toBe("done");
+			expect(hostExitedEvent()?.exit).toBe("done");
+			expect(readFileSync(path.join(runDir(RUN_ID), "host.log"), "utf8")).toContain(
+				"timeline rebuild failed: disk full",
+			);
+		});
 	});
 
 	it("calls onTick once per poll with the live terminals", async () => {

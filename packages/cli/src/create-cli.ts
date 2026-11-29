@@ -51,6 +51,7 @@ import { createStateReader } from "./auto-run/state-reader.js";
 import { isHostAlive } from "./auto-run/wait.js";
 import { runAutoRunHostCommand } from "./commands/auto-run/host.js";
 import { runAutoRunList } from "./commands/auto-run/list.js";
+import { runAutoRunLog } from "./commands/auto-run/log.js";
 import { runAutoRunPark } from "./commands/auto-run/park.js";
 import {
 	formatAutoRunStart,
@@ -943,6 +944,23 @@ export function createCli(): Command {
 						reader: createStateReader(),
 						nowMs: Date.now(),
 						isHostAlive: (host) => isHostAlive(host),
+					}),
+				);
+			}),
+		);
+
+	autoRun
+		.command("log")
+		.description("Rebuild the run's timeline and print it")
+		.argument("<run>", "Run id or name")
+		.option("--path", "Print only the timeline file's path")
+		.action(
+			autoRunAction((run: string, opts: { path?: boolean }) => {
+				console.log(
+					runAutoRunLog({
+						run,
+						path: opts.path === true,
+						reader: createStateReader(),
 					}),
 				);
 			}),
