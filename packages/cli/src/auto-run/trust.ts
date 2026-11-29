@@ -19,10 +19,11 @@ const LOCK_TIMEOUT_MS = 10_000;
 const LOCK_STALE_MS = 30_000;
 const GRANT_ATTEMPTS = 3;
 
-export function defaultTrustConfig(): TrustConfig {
+/** AUTO_RUN_TRUST_CLAUDE_JSON / AUTO_RUN_TRUST_CODEX_TOML redirect the config files (tests only). */
+export function defaultTrustConfig(env: NodeJS.ProcessEnv = process.env): TrustConfig {
 	return {
-		claudeJson: join(homedir(), ".claude.json"),
-		codexToml: join(homedir(), ".codex", "config.toml"),
+		claudeJson: env.AUTO_RUN_TRUST_CLAUDE_JSON || join(homedir(), ".claude.json"),
+		codexToml: env.AUTO_RUN_TRUST_CODEX_TOML || join(homedir(), ".codex", "config.toml"),
 		lockDir: join(getStateRoot(), "locks"),
 	};
 }

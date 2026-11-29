@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import * as pty from "node-pty";
 import { runAutoRunHost, type HostPty } from "../../auto-run/host.js";
-import { runDir, type AutoRunAgent } from "../../auto-run/run-store.js";
+import { readRunEvents, runDir, type AutoRunAgent } from "../../auto-run/run-store.js";
 import { createStateReader } from "../../auto-run/state-reader.js";
 import { grantFolderTrust } from "../../auto-run/trust.js";
 import { readProcessStartTime } from "../../runtime/process-start-time.js";
@@ -80,7 +80,9 @@ export async function runAutoRunHostCommand(runId: string): Promise<number> {
 			sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 			env: process.env,
 			hostIdentity: { pid: process.pid, startTime: readProcessStartTime(process.pid) ?? "" },
-			shouldStop: () => stopRequested,
+			// `auto-run stop` before the host recorded its pid sends no signal; its event still counts.
+			shouldStop: () =>
+				stopRequested || readRunEvents(runId).some((event) => event.type === "stopped"),
 		});
 		log(`host exited: ${exit}`);
 		return exit === "done" || exit === "canceled" || exit === "stopped" ? 0 : 1;
