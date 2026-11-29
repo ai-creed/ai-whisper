@@ -636,6 +636,59 @@ function haltInSandbox(sandbox: Sandbox, workflowId: string, reason: string): vo
 	}
 }
 
+/** The collab's session bindings per agent. */
+function readBindings(
+	sandbox: Sandbox,
+	collabId: string,
+): Map<string, { state: string; sessionId: string | null; updatedAt: string }> {
+	const rows = withDb(
+		sandbox,
+		(db) =>
+			db
+				.prepare(
+					"SELECT agent_type, binding_state, active_session_id, updated_at FROM session_binding WHERE collab_id = ?",
+				)
+				.all(collabId) as Array<{
+				agent_type: string;
+				binding_state: string;
+				active_session_id: string | null;
+				updated_at: string;
+			}>,
+	);
+	return new Map(
+		rows.map((row) => [
+			row.agent_type,
+			{ state: row.binding_state, sessionId: row.active_session_id, updatedAt: row.updated_at },
+		]),
+	);
+}
+
+/**
+ * After the restart's `pair_bound`: each agent's binding is a new session, made after the restart
+ * and before `pair_bound` was recorded. The dead pair's rows stay `bound`, so this is what proves the
+ * host waited for the new mounts.
+ */
+function expectBoundByNewMounts(
+	sandbox: Sandbox,
+	runId: string,
+	collabId: string,
+	before: ReturnType<typeof readBindings>,
+): void {
+	const events = readEvents(sandbox, runId);
+	const restartAt = Date.parse(String(events.filter((e) => e.type === "restart").at(-1)?.at));
+	const boundAt = Date.parse(String(eventsSinceRestart(sandbox, runId).find((e) => e.type === "pair_bound")?.at));
+	const after = readBindings(sandbox, collabId);
+	for (const agent of ["claude", "codex"]) {
+		const old = before.get(agent);
+		const now = after.get(agent);
+		expect(old?.state, agent).toBe("bound");
+		expect(now?.state, agent).toBe("bound");
+		expect(now?.sessionId, agent).not.toBe(old?.sessionId);
+		expect(Date.parse(now!.updatedAt), agent).toBeGreaterThanOrEqual(restartAt);
+		expect(Date.parse(now!.updatedAt), agent).toBeLessThanOrEqual(boundAt);
+	}
+}
+
 interface Originals {
 	workflowId: string;
 	collabId: string;
@@ -942,6 +995,8 @@ describe.skipIf(!ptyWorks)("auto-run end to end with scripted agents", () => {
 			expect(lost.code, lost.stdout).toBe(12);
 			await expectPairGone(sandbox, runId);
 			const original = originalsOf(sandbox, runId);
+			// The dead pair's bindings still read bound.
+			const bindingsBefore = readBindings(sandbox, original.collabId);
 
 			writeAgentWrapper(sandbox.root, "claude", "ok");
 			await restartRun(sandbox, runId);
@@ -950,6 +1005,7 @@ describe.skipIf(!ptyWorks)("auto-run end to end with scripted agents", () => {
 				reason: "pair lost",
 			});
 			await expectRejoined(sandbox, runId, original);
+			expectBoundByNewMounts(sandbox, runId, original.collabId, bindingsBefore);
 
 			const waited = await whisper(sandbox, ["auto-run", "wait", runId], {
 				timeoutMs: RESTART_TIMEOUT_MS - 60_000,
