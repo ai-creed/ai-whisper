@@ -125,13 +125,14 @@ describe("cli command wiring", () => {
 			"list",
 			"log",
 			"park",
+			"resume",
 			"start",
 			"stop",
 			"wait",
 		]);
 
 		const help = autoRun!.helpInformation();
-		for (const name of ["start", "wait", "list", "log", "park", "stop"]) {
+		for (const name of ["start", "wait", "list", "log", "park", "resume", "stop"]) {
 			expect(help).toMatch(new RegExp(`^\\s+${name}\\b`, "m"));
 		}
 		expect(help).not.toMatch(/^\s+host\b/m);

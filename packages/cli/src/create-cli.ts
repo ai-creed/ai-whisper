@@ -58,6 +58,7 @@ import {
 	launchAutoRunHost,
 	runAutoRunStart,
 } from "./commands/auto-run/start.js";
+import { runAutoRunResume } from "./commands/auto-run/resume.js";
 import { runAutoRunStop } from "./commands/auto-run/stop.js";
 import { runAutoRunWait } from "./commands/auto-run/wait.js";
 import { randomBytes } from "node:crypto";
@@ -999,6 +1000,52 @@ export function createCli(): Command {
 					}),
 				);
 			}),
+		);
+
+	autoRun
+		.command("resume")
+		.description("Resume a halted run with your own instruction (capped judgement resumes)")
+		.argument("<run>", "Run id or name")
+		.requiredOption("--message <text>", "Instruction delivered to the agents")
+		.option("--reason <text>", "Why this stays within the approved spec (supervisor)")
+		.addOption(
+			new Option("--by <who>", "Who is resuming")
+				.choices(["supervisor", "operator"])
+				.default("supervisor"),
+		)
+		.action(
+			autoRunAction(
+				async (
+					run: string,
+					opts: { message: string; reason?: string; by: "supervisor" | "operator" },
+				) => {
+					console.log(
+						await runAutoRunResume({
+							run,
+							message: opts.message,
+							...(opts.reason !== undefined ? { reason: opts.reason } : {}),
+							by: opts.by,
+							reader: createStateReader(),
+							now: () => new Date().toISOString(),
+							resumeWorkflow: async (record, message) => {
+								const { broker } = await connectToWorkspaceBroker({
+									cwd: record.worktree,
+								});
+								try {
+									await runWorkflowResume({
+										broker,
+										workflowId: record.workflowId!,
+										now: new Date().toISOString(),
+										message,
+									});
+								} finally {
+									await broker.stop();
+								}
+							},
+						}),
+					);
+				},
+			),
 		);
 
 	autoRun
