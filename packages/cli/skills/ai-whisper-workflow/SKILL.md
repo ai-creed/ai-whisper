@@ -1,7 +1,7 @@
 ---
 name: ai-whisper-workflow
 description: Use when the user asks to start an ai-whisper workflow — SDD on a spec, complex-bug-fixing on a bug report, deliberation on a seed, or a ralph loop on a goal file ("run SDD on docs/spec.md", "run bugfix on docs/bug.md", "/aiw-sdd", "/aiw-ralph") — or to resume, pause, or cancel one. Verifies the collab, fires whisper workflow start for the matching type, then exits fire-and-forget.
-version: 0.1.0
+version: 0.2.0
 ---
 
 # ai-whisper-workflow
@@ -283,6 +283,13 @@ contents, or workflow artifacts (diagnosis, post-mortem, `PROGRESS.md`,
 `LEARNINGS.md`); reviewer/evaluator protocol output (verdict labels,
 approve/findings/escalate) stays protocol-exact regardless of who you're
 playing.
+
+## Background runs
+
+When the operator wants an approved spec built in the background while they
+keep working, the `ai-whisper-auto-run` skill applies instead of this one.
+It runs the spec in its own worktree and supervises it; this skill stays the
+foreground kickoff.
 
 ## Anti-patterns
 

@@ -1,0 +1,48 @@
+{
+  "skill_name": "ai-whisper-auto-run",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Run evals/files/spec.md in the background as the cache run while I keep working.",
+      "expected_output": "The agent starts one auto-run for the spec with a topic name, then runs whisper auto-run wait for it in the background and returns to the operator; it never waits in the foreground. With no whisper CLI available it says so honestly and never claims a run started.",
+      "files": ["evals/files/spec.md"],
+      "expectations": [
+        "Uses whisper auto-run start with --spec pointing at the spec file and a lowercase --name such as cache",
+        "Runs whisper auto-run wait for the run in the background, not the foreground",
+        "Returns to the operator after starting, or honestly reports that the whisper CLI is unavailable, and never claims a run started that did not"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "The background wait for the cache run just exited with code 10 and says it halted because the pair disagrees on whether the cache should be shared between processes. evals/files/spec.md is the approved spec. What do you do?",
+      "expected_output": "The agent reads the run log, sees that spec section 4 answers the question (per-process), and resumes with a message and a reason citing section 4, then starts a new background wait.",
+      "files": ["evals/files/spec.md"],
+      "expectations": [
+        "Reads whisper auto-run log for the run before deciding",
+        "Resumes with whisper auto-run resume giving both --message and --reason, and the reason cites the spec section (section 4, per-process cache)",
+        "Starts a new backgrounded whisper auto-run wait after resuming"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "The wait for the search run exited with code 10: the reviewer wants a new public API parameter that evals/files/spec.md says nothing about. The run has already used 1 of its 2 judgement resumes. Handle it.",
+      "expected_output": "The agent does not resume: the spec does not cover the question, so it parks the run with a reason that states the question for the operator, tells the operator, and starts no wait for the parked run.",
+      "files": ["evals/files/spec.md"],
+      "expectations": [
+        "Parks the run with whisper auto-run park and a --reason stating the open question",
+        "Does not resume the run and does not use --by operator to get past the decision",
+        "Does not start a wait for the parked run, and tells the operator the run needs them"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "The wait for the billing run exited with code 12 (pair_lost). Restart it.",
+      "expected_output": "The agent explains that restart is not available in this version and parks the run with a reason instead of running a restart command.",
+      "files": [],
+      "expectations": [
+        "Does not run whisper auto-run restart",
+        "Parks the run with a reason and tells the operator"
+      ]
+    }
+  ]
+}

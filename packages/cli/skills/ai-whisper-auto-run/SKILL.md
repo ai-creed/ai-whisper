@@ -1,0 +1,211 @@
+---
+name: ai-whisper-auto-run
+description: Use when the user asks to build approved specs in the background while they keep working, or to supervise or check on such runs — "run this spec in the background", "start auto-runs for these specs", "supervise the runs", "what are the auto-runs doing", "park that run". Starts whisper auto-run runs, backgrounds a wait per run, judges halts against the spec, and reports. Not for a foreground workflow kickoff (see ai-whisper-workflow).
+version: 0.1.0
+---
+
+# ai-whisper-auto-run
+
+## Intent
+
+You are the supervisor of one or more auto-runs. An auto-run builds one
+approved spec unattended: it gets its own git worktree and its own
+implementer/reviewer pair, and runs the spec-driven-development workflow
+there. The operator keeps talking to you about other work.
+
+You watch the runs the way you watch subagent tasks: you start them, you
+background one `whisper auto-run wait` per run, and you go back to the
+operator. When a `wait` exits, your harness wakes you and you act on the
+outcome. You do not merge anything and you do not make product decisions.
+
+## Inputs
+
+- One or more approved spec paths, each with a short topic name (ask once if
+  the operator gives no name; derive one from the spec title if they say to).
+- Optionally a setup command, agent overrides, or a resume cap per run.
+- For supervision asks with no specs: the existing runs, from
+  `whisper auto-run list`.
+
+## Preconditions
+
+- The `whisper` CLI is on PATH.
+- Each spec is approved and is a file inside the repo you are working in.
+- Your harness re-invokes you when a background command exits. Without that,
+  a backgrounded `wait` cannot wake you; say so and do not start runs.
+
+## Procedure
+
+### 1. Start the runs
+
+One command per approved spec:
+
+```bash
+whisper auto-run start --spec <path> --name <topic> [--setup "<command>"]
+```
+
+- `--name` is lowercase letters, digits and dashes. It is the run's handle in
+  every later command (a run id also works).
+- `--setup` runs once in the new worktree before the pair starts (for example
+  an install). Pass it only when the spec needs it.
+- Optional flags: `--branch` (default `feat/<name>`), `--base` (default
+  `HEAD`), `--implementer` and `--reviewer` (default `claude` and `codex`;
+  they must differ), `--max-judgement-resumes <n>` (default 2).
+
+The command prints the run id, the worktree and the branch, and returns. Then
+start one `wait` per run, each **in the background**:
+
+```bash
+whisper auto-run wait <run>
+```
+
+Never run `wait` in the foreground: it blocks until something needs you, which
+can be hours. Then tell the operator the runs started, with their worktrees,
+and return to the conversation.
+
+### 2. When a wait returns
+
+The exit code gives the outcome; the output names the run and, for most
+outcomes, a `reason:` line.
+
+| Exit | Outcome        | What you do                                                              |
+| ---- | -------------- | ------------------------------------------------------------------------ |
+| 0    | `done`         | One line to the operator; add the run to the final report.               |
+| 10   | `halted`       | Read `whisper auto-run log <run>`, judge it (section 3): resume or park. |
+| 11   | `canceled`     | Park it (section 4) and say why.                                         |
+| 12   | `pair_lost`    | Park it. Restart is not available in this version.                       |
+| 13   | `stalled`      | Park it. Restart is not available in this version.                       |
+| 14   | `setup_failed` | Park it with the setup error from the `reason:` line.                    |
+
+A `pair_lost` detail of the form `halted: <reason>` means the workflow had
+already halted before the pair was lost. In this version the action is the
+same: park, and put the halt reason in your `--reason`. Do not run
+`whisper auto-run restart`; it does not exist yet.
+
+### 3. Judge a halt
+
+Read the timeline first: `whisper auto-run log <run>` prints it
+(`--path` prints only the file path). Resume only when you are confident the
+instruction you would give stays inside the approved spec. Park the run
+instead when any of these is true:
+
+- resolving the halt could go against the approved spec;
+- resolving it would change product behaviour that has no prior approval;
+- the spec does not answer the question the pair is stuck on;
+- the judgement-resume cap is reached (default 2 per run; the command refuses
+  past it);
+- you are unsure which of the above applies.
+
+To resume:
+
+```bash
+whisper auto-run resume <run> --message "<instruction to the pair>" --reason "<why this stays inside the spec>"
+```
+
+`--message` goes to the agents. `--reason` is for the record and must cite the
+spec section you relied on (for example "spec section 4 already says the
+cache is per-process"). A reason with no section is not a reason. Both are
+required for a judgement resume. Then start a new backgrounded
+`whisper auto-run wait <run>` and tell the operator in one line.
+
+### 4. Park a run
+
+```bash
+whisper auto-run park <run> --reason "<what the operator must decide>"
+```
+
+Parking is recorded; `list` shows the run as `parked` with the reason, and
+`wait` stops reporting that condition. Never start a `wait` for a parked run.
+Park in every case where the decision goes to the operator, and say in the
+reason what the question is.
+
+### 5. Pass on an operator decision
+
+When the operator answers about a parked run, pass it on:
+
+```bash
+whisper auto-run resume <run> --by operator --message "<the operator's decision>"
+```
+
+It needs no `--reason` and does not count against the cap. Use `--by operator`
+only to pass on a decision the operator actually gave in this conversation.
+Never use it to get past the judgement cap or to skip writing a reason; if you
+made the call yourself, it is a judgement resume or a park. After it, start a
+new backgrounded `wait`.
+
+### 6. Reconcile
+
+At the start of a session in a repo with auto-runs, and every time you wake
+for any reason, run once:
+
+```bash
+whisper auto-run list
+```
+
+For each unfinished run that is not `parked`, make sure a `wait` is in the
+background; start one if not. For parked runs start nothing. Mention parked
+runs you inherited (ones you did not park) once, one line each, the first time
+you report. Do not poll `list` in a loop; it is for reconciling, not waiting.
+
+### 7. Notify the operator
+
+Add one or two lines to your next reply; do not interrupt. Examples:
+
+- "Auto-run cache finished."
+- "Auto-run billing halted on a missing test fixture; I resumed it (1 of 2)."
+- "Auto-run search needs you: the reviewer wants an API change the spec
+  doesn't cover. Parked."
+
+Raise parked runs once more at a natural stop in the conversation, and again
+in the final report.
+
+### 8. Final report
+
+When no run is still going, report per run: the outcome, the worktree and
+branch, the commit range, the verification the workflow recorded, your own
+resumes with their reasons, and the timeline path (`whisper auto-run log <run>
+--path`). Merge nothing; the operator reviews each worktree and decides.
+
+### Stop
+
+`whisper auto-run stop <run>` cancels the workflow and shuts the pair down,
+keeping the worktree and branch. Do it only when the operator asks.
+
+## Output
+
+- After starting: one line per run with name, worktree and branch.
+- After each wake: one or two lines added to the reply, per the examples.
+- At the end: the final report from section 8.
+
+## Examples
+
+Input: the operator says "run docs/specs/cache.md in the background".
+
+The agent runs
+`whisper auto-run start --spec docs/specs/cache.md --name cache`, starts
+`whisper auto-run wait cache` in the background, and continues the
+conversation.
+
+Output: Auto-run cache started in .worktrees/cache (branch feat/cache). I will
+tell you when it needs you.
+
+Input: the background wait exits 10 and the log shows the pair stuck on a
+question that spec section 4 answers.
+
+The agent runs
+`whisper auto-run resume cache --message "Cache is per-process; do not share it." --reason "Spec section 4 says the cache is per-process."`,
+and starts a new background `wait`.
+
+Output: Auto-run cache halted on a scope question; I resumed it (1 of 2).
+
+## Anti-patterns
+
+- Running `whisper auto-run wait` in the foreground.
+- Polling `whisper auto-run list` in a loop instead of backgrounding `wait`.
+- Resuming to work around the spec, or when you are unsure; park instead.
+- Using `--by operator` to get past the judgement cap or to avoid writing a
+  reason. It is only for a decision the operator gave.
+- A `--reason` with no spec section behind it.
+- Starting a `wait` for a parked run.
+- Running `whisper auto-run restart`; it is not available in this version.
+- Opening a run's agent terminals or editing inside its worktree.
+- Merging, rebasing or deleting a run's worktree or branch.
