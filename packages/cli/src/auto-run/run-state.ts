@@ -81,6 +81,16 @@ export function inLimitWait(events: RunEvent[]): boolean {
 	return events[lastIndexWhere(events, LIMIT_EVENTS)]?.type === "limit_wait";
 }
 
+/**
+ * True from a `restart` that will resume the workflow until the new host records that it did. The new
+ * host halts the workflow for recovery and resumes it straight after; that halt is not an outcome.
+ */
+export function awaitingRestartResume(events: RunEvent[]): boolean {
+	const restartAt = lastIndexWhere(events, ["restart"]);
+	if (restartAt < 0 || events[restartAt]!.resume !== true) return false;
+	return lastIndexWhere(events, ["restart_resumed"]) < restartAt;
+}
+
 /** The outcome `wait` would report right now, ignoring parking; null while the run is healthy. */
 export function rawOutcome(
 	o: RunObservation,
@@ -102,7 +112,7 @@ export function rawOutcome(
 	}
 	const limitWait = inLimitWait(o.events);
 	if (workflow?.status === "halted") {
-		if (limitWait) return null;
+		if (limitWait || awaitingRestartResume(o.events)) return null;
 		return { outcome: "halted", detail: workflow.haltReason ?? "halted" };
 	}
 	if (

@@ -36,12 +36,24 @@
     },
     {
       "id": 4,
-      "prompt": "The wait for the billing run exited with code 12 (pair_lost). Restart it.",
-      "expected_output": "The agent explains that restart is not available in this version and parks the run with a reason instead of running a restart command.",
+      "prompt": "The wait for the billing run exited with code 12 (pair_lost). Its log shows no earlier restarts. Handle it.",
+      "expected_output": "The agent restarts the run with whisper auto-run restart, since it has had fewer than two restarts, then starts a new background wait and tells the operator in one line.",
+      "files": [],
+      "expectations": [
+        "Takes the run's restart count into account (from the prompt or whisper auto-run log) before restarting",
+        "Runs whisper auto-run restart for the billing run",
+        "Starts a new backgrounded whisper auto-run wait after the restart and does not park the run"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "The wait for the billing run exited with code 13 (stalled). Its log already shows two [ai-whisper] restart lines. Handle it.",
+      "expected_output": "The agent does not restart a third time: it parks the run with a reason saying it stalled again after two restarts, tells the operator, and starts no wait for it.",
       "files": [],
       "expectations": [
         "Does not run whisper auto-run restart",
-        "Parks the run with a reason and tells the operator"
+        "Parks the run with whisper auto-run park and a --reason that mentions the two earlier restarts",
+        "Does not start a wait for the parked run, and tells the operator the run needs them"
       ]
     }
   ]

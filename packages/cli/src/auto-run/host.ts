@@ -1,5 +1,6 @@
 import { appendFileSync, closeSync, mkdirSync, openSync, writeSync } from "node:fs";
 import { join } from "node:path";
+import { LIMIT_HALT_RESUME_MESSAGE } from "./limit-constants.js";
 import { buildMountEnv } from "./mount-env.js";
 import type { WorkflowSnapshot } from "./run-state.js";
 import {
@@ -34,8 +35,18 @@ export interface HostDeps {
 	onTick?(ctx: HostTickContext): Promise<void>;
 	/** Checked at the top of every poll and while waiting for an agent to bind. */
 	shouldStop?(): boolean;
+	/**
+	 * Asked when `shouldStop` turns true: true when the stop did not come from `auto-run stop` (for
+	 * example `auto-run restart` replacing this host). The host then exits `terminated` and keeps the
+	 * collab, so the new host can mount into the collab that owns the workflow.
+	 */
+	stopKeepsCollab?(): boolean;
 	/** Rewrites the run's timeline; called when the workflow halts and when the host exits. */
 	onRebuildTimeline?(runId: string): void;
+	/** `restart`: continue the recorded workflow in the recorded collab instead of starting one. */
+	mode?: "start" | "restart";
+	resumeWorkflow?(workflowId: string, message?: string): Promise<void>;
+	haltForRecovery?(workflowId: string, reason: string): Promise<void>;
 	pollMs?: number;
 	bindTimeoutMs?: number;
 }
@@ -49,7 +60,13 @@ export interface HostTickContext {
 	lastOutputAt(agent: AutoRunAgent): number;
 }
 
-export type HostExit = "done" | "canceled" | "setup_failed" | "agent_exited" | "stopped";
+export type HostExit =
+	| "done"
+	| "canceled"
+	| "setup_failed"
+	| "agent_exited"
+	| "stopped"
+	| "terminated";
 
 const DEFAULT_POLL_MS = 2000;
 const DEFAULT_BIND_TIMEOUT_MS = 120_000;
@@ -59,10 +76,11 @@ const KILL_POLL_MS = 200;
 const RECENT_OUTPUT_CHARS = 4000;
 const SETUP_OUTPUT_CHARS = 2000;
 const WORKFLOW_ID_PATTERN = /Workflow started: (wf_[a-z0-9]+)/;
+const RECOVERY_HALT_STATUSES: readonly string[] = ["running", "paused"];
 
 /**
- * Exits after which the collab is stopped. After `agent_exited` or a thrown error the collab stays
- * active, so that a restart can mount into the collab that owns the workflow.
+ * Exits after which the collab is stopped. After `agent_exited`, `terminated` or a thrown error the
+ * collab stays active, so that a restart can mount into the collab that owns the workflow.
  */
 const STOPS_COLLAB: readonly HostExit[] = ["done", "canceled", "stopped", "setup_failed"];
 
@@ -86,6 +104,7 @@ export async function runAutoRunHost(deps: HostDeps): Promise<HostExit> {
 	const terminals = new Map<AutoRunAgent, Terminal>();
 	const mountEnv = buildMountEnv(deps.env, deps.runId);
 	const shouldStop = (): boolean => deps.shouldStop?.() ?? false;
+	const stopExit = (): HostExit => (deps.stopKeepsCollab?.() ? "terminated" : "stopped");
 	const event = (type: RunEventType, fields: Record<string, unknown> = {}): void => {
 		appendRunEvent(deps.runId, { at: new Date(deps.now()).toISOString(), type, ...fields });
 	};
@@ -192,6 +211,51 @@ export async function runAutoRunHost(deps: HostDeps): Promise<HostExit> {
 		}
 	};
 
+	/** Starts both mounts in order; resolves to the collab id once both are bound, or null when asked to stop. */
+	const startPair = async (): Promise<string | null> => {
+		deps.grantTrust([record.worktree]);
+		let collabId: string | null = null;
+		for (const agent of [record.implementer, record.reviewer]) {
+			spawnTerminal(agent);
+			collabId = await waitBound(agent);
+			if (collabId === null) return null;
+		}
+		return collabId;
+	};
+
+	/** Restart mode: rejoin the recorded collab; resolves to the recorded workflow id. */
+	const rejoinPair = async (): Promise<string | null> => {
+		const workflowId = record.workflowId;
+		if (!workflowId) throw new SetupFailure("restart has no workflow to continue");
+		const collabId = await startPair();
+		if (collabId === null) return null;
+		if (deps.reader.readCollabForWorkspace(record.worktree)?.collabId !== record.collabId) {
+			throw new SetupFailure("restart bound a different collab");
+		}
+		event("pair_bound", { collabId });
+		return workflowId;
+	};
+
+	/** Restart mode, once the new pair is bound: brings the workflow back as the restart event decided. */
+	const continueWorkflow = async (workflowId: string): Promise<void> => {
+		const restart = readRunEvents(deps.runId)
+			.filter((e) => e.type === "restart")
+			.at(-1);
+		const reason = typeof restart?.reason === "string" ? restart.reason : "pair lost";
+		const status = deps.reader.readWorkflow(workflowId)?.status;
+		if (status && RECOVERY_HALT_STATUSES.includes(status)) {
+			if (!deps.haltForRecovery) throw new Error("restart mode needs haltForRecovery");
+			await deps.haltForRecovery(workflowId, reason);
+		}
+		if (restart?.resume !== true) return;
+		if (!deps.resumeWorkflow) throw new Error("restart mode needs resumeWorkflow");
+		await deps.resumeWorkflow(
+			workflowId,
+			restart.workflowWas === "halted" ? LIMIT_HALT_RESUME_MESSAGE : undefined,
+		);
+		event("restart_resumed", { workflowId });
+	};
+
 	const startPairAndWorkflow = async (): Promise<string | null> => {
 		if (record.setupCommand) {
 			const setup = deps.runSetup(record.setupCommand, record.worktree);
@@ -201,14 +265,8 @@ export async function runAutoRunHost(deps: HostDeps): Promise<HostExit> {
 				);
 			}
 		}
-		deps.grantTrust([record.worktree]);
-
-		let collabId: string | null = null;
-		for (const agent of [record.implementer, record.reviewer]) {
-			spawnTerminal(agent);
-			collabId = await waitBound(agent);
-			if (collabId === null) return null;
-		}
+		const collabId = await startPair();
+		if (collabId === null) return null;
 		record = patchRunRecord(deps.runId, { collabId });
 		event("pair_bound", { collabId });
 
@@ -257,19 +315,24 @@ export async function runAutoRunHost(deps: HostDeps): Promise<HostExit> {
 		};
 	};
 
+	const restarting = deps.mode === "restart";
 	const run = async (): Promise<HostExit> => {
 		let workflowId: string | null;
 		try {
-			workflowId = await startPairAndWorkflow();
+			workflowId = restarting ? await rejoinPair() : await startPairAndWorkflow();
 		} catch (error) {
-			// Any error before the workflow started is a setup failure, so the collab is stopped.
+			// Any error before the workflow started (or, on a restart, before the pair rejoined its
+			// collab) is a setup failure, so the collab is stopped.
 			event("setup_failed", { detail: error instanceof Error ? error.message : String(error) });
 			return "setup_failed";
 		}
-		if (workflowId === null) return "stopped";
+		if (workflowId === null) return stopExit();
+		// A failure here leaves the workflow as it was and the collab active: the run reads as a lost
+		// pair and can be restarted again.
+		if (restarting) await continueWorkflow(workflowId);
 
 		for (;;) {
-			if (shouldStop()) return "stopped";
+			if (shouldStop()) return stopExit();
 			// A finished workflow wins over a mount that exited in the same pass: it must stop its
 			// collab and must not look restartable.
 			const workflow = deps.reader.readWorkflow(workflowId);

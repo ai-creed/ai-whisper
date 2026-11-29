@@ -45,6 +45,7 @@ export type RunEventType =
 	| "judgement_resume"
 	| "operator_resume"
 	| "restart"
+	| "restart_resumed"
 	| "stopped"
 	| "limit_wait"
 	| "limit_resumed"

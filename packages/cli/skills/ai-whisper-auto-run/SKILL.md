@@ -1,7 +1,7 @@
 ---
 name: ai-whisper-auto-run
 description: Use when the user asks to build approved specs in the background while they keep working, or to supervise or check on such runs — "run this spec in the background", "start auto-runs for these specs", "supervise the runs", "what are the auto-runs doing", "park that run". Starts whisper auto-run runs, backgrounds a wait per run, judges halts against the spec, and reports. Not for a foreground workflow kickoff (see ai-whisper-workflow).
-version: 0.1.0
+version: 0.2.0
 ---
 
 # ai-whisper-auto-run
@@ -67,19 +67,37 @@ and return to the conversation.
 The exit code gives the outcome; the output names the run and, for most
 outcomes, a `reason:` line.
 
-| Exit | Outcome        | What you do                                                              |
-| ---- | -------------- | ------------------------------------------------------------------------ |
-| 0    | `done`         | One line to the operator; add the run to the final report.               |
-| 10   | `halted`       | Read `whisper auto-run log <run>`, judge it (section 3): resume or park. |
-| 11   | `canceled`     | Park it (section 4) and say why.                                         |
-| 12   | `pair_lost`    | Park it. Restart is not available in this version.                       |
-| 13   | `stalled`      | Park it. Restart is not available in this version.                       |
-| 14   | `setup_failed` | Park it with the setup error from the `reason:` line.                    |
+| Exit | Outcome         | What you do                                                                     |
+| ---- | --------------- | ------------------------------------------------------------------------------- |
+| 0    | `done`          | One line to the operator; add the run to the final report.                      |
+| 1    | (command error) | Read the error message. Do not blindly start the `wait` again; fix or report it. |
+| 10   | `halted`        | Read `whisper auto-run log <run>`, judge it (section 3): resume or park.        |
+| 11   | `canceled`      | Park it (section 4) and say why.                                                |
+| 12   | `pair_lost`     | Restart it (below), at most twice per run; after that, park it.                 |
+| 13   | `stalled`       | Restart it (below), at most twice per run; after that, park it.                 |
+| 14   | `setup_failed`  | Park it with the setup error from the `reason:` line.                           |
+
+**Restarting a lost or stalled pair.** Restart is mechanical and does not
+count against the judgement cap, but a run gets at most two restarts. Count
+them first: every restart the run has had appears as an `[ai-whisper] restart`
+line in `whisper auto-run log <run>`, and the restart command itself prints
+the new count (`Restarted auto-run <name> (restart <k>).`). Fewer than two so
+far:
+
+```bash
+whisper auto-run restart <run>
+```
+
+then start a new backgrounded `whisper auto-run wait <run>` and tell the
+operator in one line. Two already: do not restart; park the run with a reason
+saying the pair was lost or stalled again after two restarts. If `restart`
+refuses (for example because the run's collab is no longer active), park the
+run and put the refusal in your `--reason`.
 
 A `pair_lost` detail of the form `halted: <reason>` means the workflow had
-already halted before the pair was lost. In this version the action is the
-same: park, and put the halt reason in your `--reason`. Do not run
-`whisper auto-run restart`; it does not exist yet.
+already halted before the pair was lost. Restart it all the same: the restart
+leaves that halt in place, and the next `wait` after the restart reports it as
+`halted` with the same reason. Judge it then (section 3).
 
 ### 3. Judge a halt
 
@@ -126,7 +144,10 @@ When the operator answers about a parked run, pass it on:
 whisper auto-run resume <run> --by operator --message "<the operator's decision>"
 ```
 
-It needs no `--reason` and does not count against the cap. Use `--by operator`
+It needs no `--reason` and does not count against the cap. `resume` only
+works on a run parked on a halt. For a run parked as canceled, as
+setup_failed, or after its two restarts, the operator's options are
+`whisper auto-run stop <run>` or a fresh `whisper auto-run start`. Use `--by operator`
 only to pass on a decision the operator actually gave in this conversation.
 Never use it to get past the judgement cap or to skip writing a reason; if you
 made the call yourself, it is a judgement resume or a park. After it, start a
@@ -206,6 +227,6 @@ Output: Auto-run cache halted on a scope question; I resumed it (1 of 2).
   reason. It is only for a decision the operator gave.
 - A `--reason` with no spec section behind it.
 - Starting a `wait` for a parked run.
-- Running `whisper auto-run restart`; it is not available in this version.
+- Restarting a run a third time; after two restarts it is parked.
 - Opening a run's agent terminals or editing inside its worktree.
-- Merging, rebasing or deleting a run's worktree or branch.
+- Merging, rebasing, pushing or deleting a run's worktree or branch.

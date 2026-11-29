@@ -3,11 +3,19 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import * as pty from "node-pty";
 import { runAutoRunHost, type HostPty } from "../../auto-run/host.js";
-import { readRunEvents, runDir, type AutoRunAgent } from "../../auto-run/run-store.js";
+import {
+	readRunEvents,
+	readRunRecord,
+	runDir,
+	type AutoRunAgent,
+} from "../../auto-run/run-store.js";
 import { createStateReader } from "../../auto-run/state-reader.js";
 import { rebuildTimeline } from "../../auto-run/timeline.js";
 import { grantFolderTrust } from "../../auto-run/trust.js";
+import { connectToWorkspaceBroker } from "../../runtime/broker-connect.js";
 import { readProcessStartTime } from "../../runtime/process-start-time.js";
+import { runWorkflowHaltForRecovery } from "../workflow/halt-for-recovery.js";
+import { runWorkflowResume } from "../workflow/resume.js";
 
 const WHISPER_TIMEOUT_MS = 60_000;
 
@@ -53,8 +61,24 @@ function runSetup(command: string, cwd: string): { exitCode: number; output: str
 	};
 }
 
+/** Runs `fn` against the broker of the worktree's collab and always releases the handle. */
+async function withWorktreeBroker(
+	worktree: string,
+	fn: (broker: Awaited<ReturnType<typeof connectToWorkspaceBroker>>["broker"]) => Promise<unknown>,
+): Promise<void> {
+	const { broker } = await connectToWorkspaceBroker({ cwd: worktree });
+	try {
+		await fn(broker);
+	} finally {
+		await broker.stop();
+	}
+}
+
 /** Entry point of the detached run host. Returns 0 when the run ended in done, canceled or stopped. */
-export async function runAutoRunHostCommand(runId: string): Promise<number> {
+export async function runAutoRunHostCommand(
+	runId: string,
+	opts: { restart?: boolean } = {},
+): Promise<number> {
 	// The host must outlive the terminal of the supervisor that launched it.
 	process.on("SIGHUP", () => undefined);
 	let stopRequested = false;
@@ -68,8 +92,15 @@ export async function runAutoRunHostCommand(runId: string): Promise<number> {
 		appendFileSync(logPath, `${new Date().toISOString()} ${line}\n`);
 	};
 
-	log(`host ${process.pid} starting run ${runId}`);
+	log(`host ${process.pid} ${opts.restart ? "restarting" : "starting"} run ${runId}`);
 	const reader = createStateReader();
+	const worktree = (): string => {
+		const record = readRunRecord(runId);
+		if (!record) throw new Error(`No auto-run record for ${runId}`);
+		return record.worktree;
+	};
+	const hasStoppedEvent = (): boolean =>
+		readRunEvents(runId).some((event) => event.type === "stopped");
 	try {
 		const exit = await runAutoRunHost({
 			runId,
@@ -84,8 +115,29 @@ export async function runAutoRunHostCommand(runId: string): Promise<number> {
 			env: process.env,
 			hostIdentity: { pid: process.pid, startTime: readProcessStartTime(process.pid) ?? "" },
 			// `auto-run stop` before the host recorded its pid sends no signal; its event still counts.
-			shouldStop: () =>
-				stopRequested || readRunEvents(runId).some((event) => event.type === "stopped"),
+			shouldStop: () => stopRequested || hasStoppedEvent(),
+			// `auto-run stop` records its event before it signals; a signal without one (`auto-run
+			// restart` replacing this host) must leave the collab for the new host.
+			stopKeepsCollab: () => !hasStoppedEvent(),
+			mode: opts.restart ? "restart" : "start",
+			haltForRecovery: (workflowId, reason) =>
+				withWorktreeBroker(worktree(), (broker) =>
+					runWorkflowHaltForRecovery({
+						broker,
+						workflowId,
+						reason,
+						now: new Date().toISOString(),
+					}),
+				),
+			resumeWorkflow: (workflowId, message) =>
+				withWorktreeBroker(worktree(), (broker) =>
+					runWorkflowResume({
+						broker,
+						workflowId,
+						now: new Date().toISOString(),
+						...(message !== undefined ? { message } : {}),
+					}),
+				),
 		});
 		log(`host exited: ${exit}`);
 		return exit === "done" || exit === "canceled" || exit === "stopped" ? 0 : 1;

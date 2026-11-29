@@ -66,13 +66,17 @@ export function observeRun(
 		...AUTO_RUN_AGENTS.map((agent) => mtimeMs(path.join(runDir(runId), `mount-${agent}.log`))),
 		workflow ? Date.parse(workflow.updatedAt) : null,
 	].filter((ms): ms is number => ms !== null && !Number.isNaN(ms));
+	const events = readRunEvents(runId);
+	// A restart clears the host and launches a new one, so its grace runs from the restart.
+	const launchedAt =
+		events.filter((event) => event.type === "restart").at(-1)?.at ?? record.createdAt;
 	const hostAlive =
 		record.host === null
-			? isHostAlive(null, undefined, { createdAt: record.createdAt, nowMs: deps.nowMs })
+			? isHostAlive(null, undefined, { createdAt: launchedAt, nowMs: deps.nowMs })
 			: deps.isHostAlive(record.host);
 	return {
 		record,
-		events: readRunEvents(runId),
+		events,
 		workflow,
 		hostAlive,
 		lastActivityMs: activity.length > 0 ? Math.max(...activity) : null,

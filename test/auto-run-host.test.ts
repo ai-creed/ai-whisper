@@ -8,8 +8,10 @@ import {
 	type HostExit,
 	type HostTickContext,
 } from "../packages/cli/src/auto-run/host.ts";
+import { LIMIT_HALT_RESUME_MESSAGE } from "../packages/cli/src/auto-run/limit-constants.ts";
 import type { WorkflowSnapshot } from "../packages/cli/src/auto-run/run-state.ts";
 import {
+	appendRunEvent,
 	readRunEvents,
 	readRunRecord,
 	runDir,
@@ -587,6 +589,142 @@ describe("auto-run host", () => {
 			expect(readFileSync(path.join(runDir(RUN_ID), "host.log"), "utf8")).toContain(
 				"timeline rebuild failed: disk full",
 			);
+		});
+	});
+
+	it("keeps the collab when stopped by a signal that is not auto-run stop", async () => {
+		const h = makeHarness({ statuses: ["running"], shouldStop: (harness) => harness.ticks >= 1 });
+		h.deps.stopKeepsCollab = () => true;
+		expect(await runAutoRunHost(h.deps)).toBe("terminated");
+		expect(collabStopped(h)).toBe(false);
+		expectBothKilled(h);
+		expect(hostExitedEvent()?.exit).toBe("terminated");
+	});
+
+	describe("restart mode", () => {
+		const restartRecord = (overrides: Partial<RunRecord> = {}): RunRecord =>
+			makeRecord({
+				collabId: "col_1",
+				workflowId: "wf_abc123",
+				host: { pid: 1111, startTime: "old" },
+				...overrides,
+			});
+
+		/** A harness in restart mode that records halt and resume calls with the bound agents at that moment. */
+		const restartHarness = (
+			restart: { resume: boolean; workflowWas: string; reason: string },
+			options: HarnessOptions,
+		): Harness => {
+			appendRunEvent(RUN_ID, { at: "2026-11-29T10:02:30.000Z", type: "restart", ...restart });
+			const h = makeHarness(options);
+			h.deps.mode = "restart";
+			h.deps.haltForRecovery = async (workflowId, reason) => {
+				h.calls.push(`halt:${workflowId}:${reason}:bound=${h.bound.join(",")}`);
+			};
+			h.deps.resumeWorkflow = async (workflowId, message) => {
+				h.calls.push(`resume:${workflowId}:${message ?? "-"}`);
+			};
+			return h;
+		};
+
+		it("restart mode skips setup and workflow start", async () => {
+			writeRunRecord(restartRecord());
+			const h = restartHarness(
+				{ resume: false, workflowWas: "halted", reason: "pair lost" },
+				{ statuses: ["halted", "done"] },
+			);
+			expect(await runAutoRunHost(h.deps)).toBe("done");
+			expect(h.calls.some((call) => call.startsWith("setup:"))).toBe(false);
+			expect(h.whisperCalls.some((args) => args[0] === "workflow")).toBe(false);
+			expect(h.calls.slice(0, 3)).toEqual([`trust:${WORKTREE}`, "mount:claude", "mount:codex"]);
+			expect(readRunRecord(RUN_ID)).toMatchObject({
+				host: { pid: 4242 },
+				collabId: "col_1",
+				workflowId: "wf_abc123",
+			});
+			expect(eventTypes()).not.toContain("workflow_started");
+			expect(eventTypes().slice(0, 3)).toEqual(["restart", "host_started", "pair_bound"]);
+		});
+
+		it("halts a running workflow for recovery only after both agents are bound, then resumes", async () => {
+			writeRunRecord(restartRecord());
+			const h = restartHarness(
+				{ resume: true, workflowWas: "running", reason: "pair lost" },
+				{ statuses: ["running", "running", "done"] },
+			);
+			expect(await runAutoRunHost(h.deps)).toBe("done");
+			const relevant = h.calls.filter((call) => /^(mount|halt|resume):/.test(call));
+			expect(relevant).toEqual([
+				"mount:claude",
+				"mount:codex",
+				"halt:wf_abc123:pair lost:bound=claude,codex",
+				"resume:wf_abc123:-",
+			]);
+			expect(eventTypes()).toContain("restart_resumed");
+		});
+
+		it("halts a paused workflow with the stalled reason", async () => {
+			writeRunRecord(restartRecord());
+			const h = restartHarness(
+				{ resume: true, workflowWas: "paused", reason: "stalled" },
+				{ statuses: ["paused", "running", "done"] },
+			);
+			await runAutoRunHost(h.deps);
+			expect(h.calls.filter((call) => /^(halt|resume):/.test(call))).toEqual([
+				"halt:wf_abc123:stalled:bound=claude,codex",
+				"resume:wf_abc123:-",
+			]);
+		});
+
+		it("resumes a limit-caused halt with the fixed limit message and no new halt", async () => {
+			writeRunRecord(restartRecord());
+			const h = restartHarness(
+				{ resume: true, workflowWas: "halted", reason: "pair lost" },
+				{ statuses: ["halted", "running", "done"] },
+			);
+			await runAutoRunHost(h.deps);
+			expect(h.calls.filter((call) => /^(halt|resume):/.test(call))).toEqual([
+				`resume:wf_abc123:${LIMIT_HALT_RESUME_MESSAGE}`,
+			]);
+		});
+
+		it("leaves a genuinely halted workflow halted and does not resume it", async () => {
+			writeRunRecord(restartRecord());
+			const h = restartHarness(
+				{ resume: false, workflowWas: "halted", reason: "pair lost" },
+				{ statuses: ["halted", "halted", "halted", "done"] },
+			);
+			expect(await runAutoRunHost(h.deps)).toBe("done");
+			expect(h.calls.filter((call) => /^(halt|resume):/.test(call))).toEqual([]);
+			expect(eventTypes()).not.toContain("restart_resumed");
+			expect(h.ticks).toBe(2);
+		});
+
+		it("exits with setup_failed when the bound collab id differs from the record", async () => {
+			writeRunRecord(restartRecord({ collabId: "col_old" }));
+			const h = restartHarness(
+				{ resume: true, workflowWas: "running", reason: "pair lost" },
+				{ statuses: ["running"] },
+			);
+			expect(await runAutoRunHost(h.deps)).toBe("setup_failed");
+			const failed = readRunEvents(RUN_ID).find((event) => event.type === "setup_failed");
+			expect(failed?.detail).toBe("restart bound a different collab");
+			expect(h.calls.filter((call) => /^(halt|resume):/.test(call))).toEqual([]);
+			expect(readRunRecord(RUN_ID)?.collabId).toBe("col_old");
+		});
+
+		it("a failing recovery halt ends the host without stopping the collab", async () => {
+			writeRunRecord(restartRecord());
+			const h = restartHarness(
+				{ resume: true, workflowWas: "running", reason: "pair lost" },
+				{ statuses: ["running"] },
+			);
+			h.deps.haltForRecovery = async () => {
+				throw new Error("broker unavailable");
+			};
+			await expect(runAutoRunHost(h.deps)).rejects.toThrow("broker unavailable");
+			expect(collabStopped(h)).toBe(false);
+			expectBothKilled(h);
 		});
 	});
 

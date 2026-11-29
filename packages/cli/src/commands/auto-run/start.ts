@@ -116,10 +116,12 @@ export function formatAutoRunStart(result: {
 }
 
 /** Spawns the detached run host for a run whose record is already written. */
-export function launchAutoRunHost(runId: string): void {
+export function launchAutoRunHost(runId: string, mode: "start" | "restart" = "start"): void {
 	const record = readRunRecord(runId);
 	if (!record) throw new Error(`No auto-run record for ${runId}`);
-	spawn(process.execPath, [process.argv[1]!, "auto-run", "host", runId], {
+	const args = [process.argv[1]!, "auto-run", "host", runId];
+	if (mode === "restart") args.push("--restart");
+	spawn(process.execPath, args, {
 		detached: true,
 		stdio: "ignore",
 		cwd: record.worktree,

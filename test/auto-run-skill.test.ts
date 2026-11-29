@@ -38,22 +38,44 @@ describe("ai-whisper-auto-run skill", () => {
 
 	it("SKILL.md has name, version and description frontmatter", () => {
 		expect(text).toMatch(/^name:\s*ai-whisper-auto-run\s*$/m);
-		expect(parseSkillVersion(text)).toBe("0.1.0");
+		expect(parseSkillVersion(text)).toBe("0.2.0");
 		expect(text).toMatch(/^description:\s*\S.+$/m);
 	});
 
 	it("it names every auto-run command it relies on", () => {
-		for (const command of ["start", "wait", "list", "log", "park", "resume"]) {
+		for (const command of ["start", "wait", "list", "log", "park", "resume", "restart", "stop"]) {
 			expect(text).toContain(`whisper auto-run ${command}`);
 		}
 	});
 
-	it("it backgrounds wait, never polls list, and does not tell the agent to restart", () => {
+	it("it backgrounds wait and never polls list", () => {
 		expect(text).toMatch(/in the background/);
 		expect(text).toMatch(/Never run `wait` in the foreground/);
 		expect(text).toMatch(/Do not poll `list` in a loop/);
-		expect(text).toMatch(/Do not run\s+`whisper auto-run restart`/);
-		expect(text).not.toMatch(/^\s*whisper auto-run restart/m);
+	});
+
+	it("the skill tells the supervisor to restart a lost or stalled run at most twice and its version is 0.2.0", () => {
+		expect(parseSkillVersion(text)).toBe("0.2.0");
+		for (const outcome of ["pair_lost", "stalled"]) {
+			expect(text).toMatch(
+				new RegExp(`\\|\\s*\`${outcome}\`\\s*\\|\\s*Restart it \\(below\\), at most twice per run; after that, park it\\.`),
+			);
+		}
+		expect(text).toMatch(/^whisper auto-run restart <run>$/m);
+		expect(text).toContain("`[ai-whisper] restart`");
+		expect(text).toMatch(/whisper auto-run log <run>/);
+		expect(text).toMatch(/new backgrounded `whisper auto-run wait <run>`/);
+		expect(text).toMatch(/Two already: do not restart; park the run/);
+		expect(text).toContain("Restarting a run a third time");
+		expect(text).not.toMatch(/restart[^\n]*(not available|does not exist)/i);
+	});
+
+	it("it keeps the halted pair_lost note, limits resume to a parked halt, and handles a command error", () => {
+		expect(text).toMatch(/the next `wait` after the restart reports it as\s+`halted` with the same reason/);
+		expect(text).toMatch(/`resume` only\s+works on a run parked on a halt/);
+		expect(text).toMatch(/canceled, as\s+setup_failed, or after its two restarts/);
+		expect(text).toMatch(/\|\s*1\s*\|\s*\(command error\)\s*\|\s*Read the error message\. Do not blindly start the `wait` again/);
+		expect(text).toContain("Merging, rebasing, pushing or deleting");
 	});
 
 	it("it maps every wait exit code to an outcome", () => {

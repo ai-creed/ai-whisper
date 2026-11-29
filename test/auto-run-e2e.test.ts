@@ -15,6 +15,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import * as pty from "node-pty";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { createBrokerRuntime } from "../packages/broker/src/index.ts";
 import { ensureNodePtySpawnHelperExecutable } from "../packages/shared/src/index.ts";
 import {
 	startFakeEvaluatorServer,
@@ -32,6 +33,7 @@ const SCRIPTED_AGENT = path.join(
 );
 const TEST_TIMEOUT_MS = 120_000;
 const PARALLEL_TIMEOUT_MS = 240_000;
+const RESTART_TIMEOUT_MS = 300_000;
 const CLI_TIMEOUT_MS = 100_000;
 /** The notice gate's floor; each handoff waits this long for a quiet terminal. */
 const FAST_IDLE_MS = "5000";
@@ -584,6 +586,113 @@ function diagnostics(sandbox: Sandbox): string {
 	return lines.join("\n");
 }
 
+interface RunEventLine {
+	type: string;
+	[field: string]: unknown;
+}
+
+function readEvents(sandbox: Sandbox, runId: string): RunEventLine[] {
+	const file = path.join(runFolder(sandbox, runId), "events.jsonl");
+	if (!existsSync(file)) return [];
+	return readFileSync(file, "utf8")
+		.split("\n")
+		.filter((line) => line.trim())
+		.map((line) => JSON.parse(line) as RunEventLine);
+}
+
+/** The run's events after its latest `restart` event. */
+function eventsSinceRestart(sandbox: Sandbox, runId: string): RunEventLine[] {
+	const events = readEvents(sandbox, runId);
+	const at = events.map((e) => e.type).lastIndexOf("restart");
+	return at < 0 ? [] : events.slice(at + 1);
+}
+
+/** SIGKILLs the run's host, after checking that its pid still runs this run's host command. */
+function killHostHard(sandbox: Sandbox, runId: string): void {
+	const host = readRun(sandbox, runId).host;
+	expect(host).not.toBeNull();
+	expect(pidCommand(host!.pid)).toContain(`auto-run host ${runId}`);
+	process.kill(host!.pid, "SIGKILL");
+}
+
+/** Halts the workflow the way an escalation does, through the sandbox's own database only. */
+function haltInSandbox(sandbox: Sandbox, workflowId: string, reason: string): void {
+	const broker = createBrokerRuntime({
+		sqlitePath: path.join(sandbox.stateRoot, "state.db"),
+		runWorkflowDriver: false,
+		runDiagnosticsSweep: false,
+		runDaemonHeartbeat: false,
+		runBrokerDaemonSweep: false,
+	});
+	try {
+		const result = broker.control.haltWorkflowForRecovery({
+			workflowId,
+			reason,
+			now: new Date().toISOString(),
+		});
+		expect(result.halted).toBe(true);
+	} finally {
+		void broker.stop();
+	}
+}
+
+interface Originals {
+	workflowId: string;
+	collabId: string;
+	handoffIds: Set<string>;
+}
+
+function originalsOf(sandbox: Sandbox, runId: string): Originals {
+	const record = readRun(sandbox, runId);
+	expect(record.workflowId).toMatch(/^wf_/);
+	expect(record.collabId).toMatch(/\S/);
+	return {
+		workflowId: record.workflowId!,
+		collabId: record.collabId!,
+		handoffIds: new Set(readHandoffs(sandbox, record.workflowId!).map((h) => h.handoff_id)),
+	};
+}
+
+async function restartRun(sandbox: Sandbox, runId: string): Promise<void> {
+	const restarted = await whisper(sandbox, ["auto-run", "restart", runId]);
+	expect(restarted.code, restarted.stdout + restarted.stderr).toBe(0);
+	expect(restarted.stdout).toMatch(/Restarted auto-run \S+ \(restart 1\)\./);
+}
+
+/** Once the new pair is bound: the run still names its original workflow and collab, which is active. */
+async function expectRejoined(sandbox: Sandbox, runId: string, original: Originals): Promise<void> {
+	await until(
+		"the new pair to rejoin the collab",
+		() => eventsSinceRestart(sandbox, runId).some((e) => e.type === "pair_bound"),
+		60_000,
+	);
+	expect(eventsSinceRestart(sandbox, runId).map((e) => e.type)).not.toContain("setup_failed");
+	const record = readRun(sandbox, runId);
+	expect(record.workflowId).toBe(original.workflowId);
+	expect(record.collabId).toBe(original.collabId);
+	const status = await whisper(sandbox, ["collab", "status", "--json"], { cwd: record.worktree });
+	expect(status.code, status.stdout + status.stderr).toBe(0);
+	expect(JSON.parse(status.stdout)).toMatchObject({ collabId: original.collabId, status: "active" });
+}
+
+/** After the restarted run finished: same ids, and the new agents answered a handoff made after the restart. */
+function expectCompletedAfterRestart(sandbox: Sandbox, runId: string, original: Originals): void {
+	const record = readRun(sandbox, runId);
+	expect(record.workflowId).toBe(original.workflowId);
+	expect(record.collabId).toBe(original.collabId);
+	expect(readWorkflowRow(sandbox, original.workflowId).status).toBe("done");
+	const fresh = readHandoffs(sandbox, original.workflowId).filter(
+		(h) => !original.handoffIds.has(h.handoff_id),
+	);
+	expect(fresh.length).toBeGreaterThan(0);
+	const replies = readReplies(sandbox);
+	for (const handoff of fresh) {
+		expect(handoff.fetched_at, handoff.handoff_id).not.toBeNull();
+		expect(handoff.handback_text, handoff.handoff_id).not.toBeNull();
+		expect(replies.get(handoff.handoff_id)?.text).toBe(handoff.handback_text);
+	}
+}
+
 describe.skipIf(!ptyWorks)("auto-run end to end with scripted agents", () => {
 	let evaluator: FakeEvaluatorServer;
 	const sandboxes: Sandbox[] = [];
@@ -821,6 +930,124 @@ describe.skipIf(!ptyWorks)("auto-run end to end with scripted agents", () => {
 			}
 		},
 		PARALLEL_TIMEOUT_MS,
+	);
+
+	it(
+		"a run whose implementer exited is restarted and completes",
+		async () => {
+			const sandbox = await setup({ claude: "exit-after-first" });
+			const runId = await startRun(sandbox, "greet");
+
+			const lost = await whisper(sandbox, ["auto-run", "wait", runId]);
+			expect(lost.code, lost.stdout).toBe(12);
+			await expectPairGone(sandbox, runId);
+			const original = originalsOf(sandbox, runId);
+
+			writeAgentWrapper(sandbox.root, "claude", "ok");
+			await restartRun(sandbox, runId);
+			expect(readEvents(sandbox, runId).find((e) => e.type === "restart")).toMatchObject({
+				resume: true,
+				reason: "pair lost",
+			});
+			await expectRejoined(sandbox, runId, original);
+
+			const waited = await whisper(sandbox, ["auto-run", "wait", runId], {
+				timeoutMs: RESTART_TIMEOUT_MS - 60_000,
+			});
+			expect(waited.code, waited.stdout).toBe(0);
+			expectCompletedAfterRestart(sandbox, runId, original);
+		},
+		RESTART_TIMEOUT_MS,
+	);
+
+	it(
+		"a run whose host was killed with SIGKILL is restarted and completes",
+		async () => {
+			// The first handoff goes to the reviewer; a silent reviewer keeps the run mid-phase.
+			const sandbox = await setup({ codex: "silent" });
+			const runId = await startRun(sandbox, "greet");
+			const workflowId = await until("the workflow to start", () => readRun(sandbox, runId).workflowId);
+			await until("the first handoff", () => readHandoffs(sandbox, workflowId)[0], TEST_TIMEOUT_MS - 30_000);
+
+			killHostHard(sandbox, runId);
+			const lost = await whisper(sandbox, ["auto-run", "wait", runId]);
+			expect(lost.code, lost.stdout).toBe(12);
+			const original = originalsOf(sandbox, runId);
+			// The collab's daemon is not the host's child and outlives it.
+			const daemons = ownedPids(sandbox).filter((p) => p.marker === "broker-daemon");
+			expect(daemons.some((d) => pidCommand(d.pid)?.includes("broker-daemon"))).toBe(true);
+
+			writeAgentWrapper(sandbox.root, "codex", "ok");
+			await restartRun(sandbox, runId);
+			await expectRejoined(sandbox, runId, original);
+
+			const waited = await whisper(sandbox, ["auto-run", "wait", runId], {
+				timeoutMs: RESTART_TIMEOUT_MS - 90_000,
+			});
+			expect(waited.code, waited.stdout).toBe(0);
+			expectCompletedAfterRestart(sandbox, runId, original);
+			// The handoff the lost reviewer never answered was failed, not answered late.
+			const first = readHandoffs(sandbox, workflowId)[0]!;
+			expect(first.handback_text).toBeNull();
+		},
+		RESTART_TIMEOUT_MS,
+	);
+
+	it.todo(
+		"a run whose host was killed during a limit wait is restarted, reaches a fresh handoff in a new phase run and completes — blocked: host limit handling (Task 17) is not built; needs real-provider evidence, see docs/smoke-tests/auto-run-limit-spike.md",
+	);
+
+	it(
+		"a genuinely halted run whose host died is restarted and then reported as halted",
+		async () => {
+			const reason = "The reviewer asks for an API the spec does not cover.";
+			// The reviewer answers the first handoff; the silent implementer holds the run at the next one.
+			const sandbox = await setup({ claude: "silent" });
+			const runId = await startRun(sandbox, "greet");
+			const workflowId = await until("the workflow to start", () => readRun(sandbox, runId).workflowId);
+			await until(
+				"the first implementer handoff",
+				() => readHandoffs(sandbox, workflowId).find((h) => h.target_agent === "claude"),
+				TEST_TIMEOUT_MS - 30_000,
+			);
+			haltInSandbox(sandbox, workflowId, reason);
+			killHostHard(sandbox, runId);
+
+			const lost = await whisper(sandbox, ["auto-run", "wait", runId]);
+			expect(lost.code, lost.stdout).toBe(12);
+			expect(lost.stdout).toContain(`halted: ${reason}`);
+			const original = originalsOf(sandbox, runId);
+
+			writeAgentWrapper(sandbox.root, "claude", "ok");
+			await restartRun(sandbox, runId);
+			expect(readEvents(sandbox, runId).find((e) => e.type === "restart")).toMatchObject({
+				resume: false,
+				workflowWas: "halted",
+			});
+			const halted = await whisper(sandbox, ["auto-run", "wait", runId]);
+			expect(halted.code, halted.stdout).toBe(10);
+			expect(halted.stdout).toContain(reason);
+			await expectRejoined(sandbox, runId, original);
+			expect(readWorkflowRow(sandbox, workflowId).status).toBe("halted");
+
+			const resumed = await whisper(sandbox, [
+				"auto-run",
+				"resume",
+				runId,
+				"--by",
+				"operator",
+				"--message",
+				"Keep to the spec: greet(name) only.",
+			]);
+			expect(resumed.code, resumed.stdout + resumed.stderr).toBe(0);
+
+			const waited = await whisper(sandbox, ["auto-run", "wait", runId], {
+				timeoutMs: RESTART_TIMEOUT_MS - 90_000,
+			});
+			expect(waited.code, waited.stdout).toBe(0);
+			expectCompletedAfterRestart(sandbox, runId, original);
+		},
+		RESTART_TIMEOUT_MS,
 	);
 
 	it(

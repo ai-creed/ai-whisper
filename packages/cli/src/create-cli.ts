@@ -59,6 +59,11 @@ import {
 	runAutoRunStart,
 } from "./commands/auto-run/start.js";
 import { runAutoRunResume } from "./commands/auto-run/resume.js";
+import {
+	killRecordedMounts,
+	killRunHost,
+	runAutoRunRestart,
+} from "./commands/auto-run/restart.js";
 import { runAutoRunStop } from "./commands/auto-run/stop.js";
 import { runAutoRunWait } from "./commands/auto-run/wait.js";
 import { randomBytes } from "node:crypto";
@@ -1049,12 +1054,35 @@ export function createCli(): Command {
 		);
 
 	autoRun
-		.command("host", { hidden: true })
-		.description("Run host process (launched by auto-run start)")
-		.argument("<runId>", "Run id")
+		.command("restart")
+		.description("Bring up a new host and pair for a run that lost its pair or stalled")
+		.argument("<run>", "Run id or name")
 		.action(
-			autoRunAction(async (runId: string) => {
-				process.exitCode = await runAutoRunHostCommand(runId);
+			autoRunAction(async (run: string) => {
+				console.log(
+					await runAutoRunRestart({
+						run,
+						reader: createStateReader(),
+						nowMs: Date.now(),
+						isHostAlive: (host) => isHostAlive(host),
+						killHost: (host) => killRunHost(host, (h) => isHostAlive(h)),
+						killStrayMounts: (record) => killRecordedMounts(record),
+						launchHost: (runId, mode) => launchAutoRunHost(runId, mode),
+					}),
+				);
+			}),
+		);
+
+	autoRun
+		.command("host", { hidden: true })
+		.description("Run host process (launched by auto-run start and restart)")
+		.argument("<runId>", "Run id")
+		.option("--restart", "Continue the run's workflow with a new pair")
+		.action(
+			autoRunAction(async (runId: string, opts: { restart?: boolean }) => {
+				process.exitCode = await runAutoRunHostCommand(runId, {
+					restart: opts.restart === true,
+				});
 			}),
 		);
 
