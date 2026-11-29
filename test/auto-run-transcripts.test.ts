@@ -144,7 +144,7 @@ describe("transcript files", () => {
 
 	it("copyTranscripts survives a missing home directory", () => {
 		const missing = path.join(home, "nope");
-		const result = copyTranscripts({ runId: "ar_x", home: missing, record: makeRecord() });
+		const result = copyTranscripts({ runId: "ar_20261129100211_0f", home: missing, record: makeRecord() });
 		expect(result).toEqual([
 			{ agent: "claude", files: [] },
 			{ agent: "codex", files: [] },
@@ -173,6 +173,6 @@ describe("transcript files", () => {
 	});
 
 	it("readCopiedTranscripts reports every agent unavailable when nothing was copied", () => {
-		expect(readCopiedTranscripts("ar_none", makeRecord()).unavailable).toEqual(["claude", "codex"]);
+		expect(readCopiedTranscripts("ar_20261129100211_00", makeRecord()).unavailable).toEqual(["claude", "codex"]);
 	});
 });

@@ -64,7 +64,7 @@ import {
 	killRunHost,
 	runAutoRunRestart,
 } from "./commands/auto-run/restart.js";
-import { runAutoRunStop } from "./commands/auto-run/stop.js";
+import { runAutoRunStop, stopRunCollab } from "./commands/auto-run/stop.js";
 import { runAutoRunWait } from "./commands/auto-run/wait.js";
 import { randomBytes } from "node:crypto";
 export { resolveCliVersion } from "./runtime/cli-package-info.js";
@@ -1002,6 +1002,8 @@ export function createCli(): Command {
 							// Never signal a bare pid: it may have been reused.
 							if (isHostAlive(host)) process.kill(host.pid, "SIGTERM");
 						},
+						killStrayMounts: (record) => killRecordedMounts(record),
+						stopCollab: (record) => stopRunCollab(record),
 					}),
 				);
 			}),
@@ -1031,6 +1033,7 @@ export function createCli(): Command {
 							...(opts.reason !== undefined ? { reason: opts.reason } : {}),
 							by: opts.by,
 							reader: createStateReader(),
+							isHostAlive: (host) => isHostAlive(host),
 							now: () => new Date().toISOString(),
 							resumeWorkflow: async (record, message) => {
 								const { broker } = await connectToWorkspaceBroker({

@@ -4,10 +4,40 @@ import { getSharedSqlitePath } from "../runtime/state-root.js";
 import type { WorkflowSnapshot } from "./run-state.js";
 import type { AutoRunAgent, RunEvent } from "./run-store.js";
 
+/** One agent's `session_binding` row: a new mount that binds replaces its session id and time. */
+export interface BindingIdentity {
+	state: string;
+	sessionId: string | null;
+	updatedAt: string;
+}
+
 export interface StateReader {
 	readCollabForWorkspace(workspaceRoot: string): { collabId: string; status: string } | null;
 	readBoundAgents(collabId: string): string[];
+	readBinding(collabId: string, agent: AutoRunAgent): BindingIdentity | null;
 	readWorkflow(workflowId: string): WorkflowSnapshot | null;
+}
+
+/**
+ * Wraps a reader so a failed read reports the error and yields the "no data" value instead of
+ * throwing: a poll loop then simply tries again on its next pass.
+ */
+export function tolerantReader(reader: StateReader, onError: (error: unknown) => void): StateReader {
+	const guard = <T>(fallback: T, read: () => T): T => {
+		try {
+			return read();
+		} catch (error) {
+			onError(error);
+			return fallback;
+		}
+	};
+	return {
+		readCollabForWorkspace: (workspaceRoot) =>
+			guard(null, () => reader.readCollabForWorkspace(workspaceRoot)),
+		readBoundAgents: (collabId) => guard([], () => reader.readBoundAgents(collabId)),
+		readBinding: (collabId, agent) => guard(null, () => reader.readBinding(collabId, agent)),
+		readWorkflow: (workflowId) => guard(null, () => reader.readWorkflow(workflowId)),
+	};
 }
 
 export interface HandoffRow {
@@ -161,8 +191,12 @@ function sleepSync(ms: number): void {
 	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-function isBusy(error: unknown): boolean {
-	return (error as { code?: unknown } | null)?.code === "SQLITE_BUSY";
+/** SQLITE_BUSY, SQLITE_LOCKED and their extended codes (for example SQLITE_BUSY_SNAPSHOT). */
+export function isBusy(error: unknown): boolean {
+	const code = (error as { code?: unknown } | null)?.code;
+	return (
+		typeof code === "string" && (code.startsWith("SQLITE_BUSY") || code.startsWith("SQLITE_LOCKED"))
+	);
 }
 
 export function createStateReader(
@@ -216,6 +250,21 @@ export function createStateReader(
 						.all(collabId) as Array<{ agent_type: string }>
 				).map((row) => row.agent_type),
 			);
+		},
+
+		readBinding(collabId, agent) {
+			return read<BindingIdentity | null>(null, (db) => {
+				const row = db
+					.prepare(
+						"SELECT binding_state, active_session_id, updated_at FROM session_binding WHERE collab_id = ? AND agent_type = ?",
+					)
+					.get(collabId, agent) as
+					| { binding_state: string; active_session_id: string | null; updated_at: string }
+					| undefined;
+				return row
+					? { state: row.binding_state, sessionId: row.active_session_id, updatedAt: row.updated_at }
+					: null;
+			});
 		},
 
 		readWorkflow(workflowId) {

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -9,6 +9,7 @@ import {
 	appendRunEvent,
 	readRunEvents,
 	readRunRecord,
+	runDir,
 	writeRunRecord,
 	type RunEvent,
 	type RunRecord,
@@ -28,7 +29,7 @@ const HOST = { pid: 100, startTime: "t0" };
 
 function record(over: Partial<RunRecord> = {}): RunRecord {
 	return {
-		runId: "r1",
+		runId: "ar_20261129120000_0a1",
 		name: "nightly",
 		repoRoot: "/repo",
 		worktree: WORKTREE,
@@ -67,12 +68,13 @@ function reader(
 	return {
 		readCollabForWorkspace: (root) => (root === WORKTREE ? collab : null),
 		readBoundAgents: () => [],
+		readBinding: () => null,
 		readWorkflow: () => snapshot,
 	};
 }
 
 function event(type: RunEvent["type"], fields: Record<string, unknown> = {}): void {
-	appendRunEvent("r1", { at: new Date(T0 - 60_000).toISOString(), type, ...fields });
+	appendRunEvent("ar_20261129120000_0a1", { at: new Date(T0 - 60_000).toISOString(), type, ...fields });
 }
 
 interface Calls {
@@ -104,8 +106,8 @@ function deps(snapshot: WorkflowSnapshot | null, opts: { hostAlive?: boolean; r?
 	};
 }
 
-const types = (): string[] => readRunEvents("r1").map((e) => e.type);
-const restartEvent = (): RunEvent | undefined => readRunEvents("r1").filter((e) => e.type === "restart").at(-1);
+const types = (): string[] => readRunEvents("ar_20261129120000_0a1").map((e) => e.type);
+const restartEvent = (): RunEvent | undefined => readRunEvents("ar_20261129120000_0a1").filter((e) => e.type === "restart").at(-1);
 
 describe("auto-run restart", () => {
 	const originalEnv = process.env.AI_WHISPER_STATE_ROOT;
@@ -137,14 +139,14 @@ describe("auto-run restart", () => {
 			expect(d.log).toEqual([]);
 		}
 		expect(types()).toEqual([]);
-		expect(readRunRecord("r1")?.host).toEqual(HOST);
+		expect(readRunRecord("ar_20261129120000_0a1")?.host).toEqual(HOST);
 	});
 
 	it("accepts a halted run whose host is dead, records resume:false and does not change the workflow", async () => {
 		writeRunRecord(record());
 		const d = deps(workflow({ status: "halted", haltReason: "needs input" }));
 		expect(await runAutoRunRestart(d.input)).toBe("Restarted auto-run nightly (restart 1).");
-		expect(d.log).toEqual(["killStrayMounts:c1", "launchHost:r1:restart"]);
+		expect(d.log).toEqual(["killStrayMounts:c1", "launchHost:ar_20261129120000_0a1:restart"]);
 		expect(types()).toEqual(["restart"]);
 		expect(restartEvent()).toMatchObject({
 			at: new Date(T0).toISOString(),
@@ -152,7 +154,7 @@ describe("auto-run restart", () => {
 			workflowWas: "halted",
 			reason: "pair lost",
 		});
-		expect(readRunRecord("r1")).toMatchObject({ host: null, collabId: "c1", workflowId: "w1" });
+		expect(readRunRecord("ar_20261129120000_0a1")).toMatchObject({ host: null, collabId: "c1", workflowId: "w1" });
 	});
 
 	it("accepts a running run whose host is dead and records resume:true", async () => {
@@ -219,7 +221,7 @@ describe("auto-run restart", () => {
 		await runAutoRunRestart(d.input);
 
 		// The only dependencies restart has are the kills and the launch; none of them stops a collab.
-		expect(d.log).toEqual(["killStrayMounts:c1", "launchHost:r1:restart"]);
+		expect(d.log).toEqual(["killStrayMounts:c1", "launchHost:ar_20261129120000_0a1:restart"]);
 		const check = new Database(dbPath, { readonly: true });
 		try {
 			expect(check.prepare("SELECT status FROM collab WHERE collab_id = 'c1'").get()).toEqual({
@@ -235,8 +237,76 @@ describe("auto-run restart", () => {
 		// Alive, running, and nothing has moved for 46 minutes: stalled.
 		const d = deps(workflow({ updatedAt: new Date(T0 - 46 * 60_000).toISOString() }), { hostAlive: true });
 		await runAutoRunRestart(d.input);
-		expect(d.log).toEqual(["killHost:100", "killStrayMounts:c1", "launchHost:r1:restart"]);
+		expect(d.log).toEqual(["killHost:100", "killStrayMounts:c1", "launchHost:ar_20261129120000_0a1:restart"]);
 		expect(restartEvent()).toMatchObject({ resume: true, workflowWas: "running", reason: "stalled" });
+	});
+
+	it("resumes a workflow the previous restart halted for recovery but never resumed", async () => {
+		writeRunRecord(record());
+		// The previous restart saw a running workflow; its host halted it for recovery and died.
+		event("restart", { resume: true, workflowWas: "running", reason: "pair lost" });
+		event("pair_bound", { collabId: "c1" });
+		event("host_exited", { exit: "error" });
+		const d = deps(workflow({ status: "halted", haltReason: "pair lost" }));
+		await runAutoRunRestart(d.input);
+		expect(restartEvent()).toMatchObject({ resume: true, workflowWas: "running", reason: "pair lost" });
+	});
+
+	it("does not resume a halt after the previous restart's resume was recorded", async () => {
+		writeRunRecord(record());
+		event("restart", { resume: true, workflowWas: "running", reason: "pair lost" });
+		event("restart_resumed", { workflowId: "w1" });
+		const d = deps(workflow({ status: "halted", haltReason: "reviewer rejected twice" }));
+		await runAutoRunRestart(d.input);
+		expect(restartEvent()).toMatchObject({ resume: false, workflowWas: "halted" });
+	});
+
+	describe("restart lock", () => {
+		const lock = () => path.join(runDir("ar_20261129120000_0a1"), "restart.lock");
+
+		it("a second restart while one holds the lock is refused and launches nothing", async () => {
+			writeRunRecord(record());
+			mkdirSync(lock(), { recursive: true });
+			const d = deps(workflow());
+			await expect(runAutoRunRestart(d.input)).rejects.toThrow("auto-run nightly is already being restarted.");
+			expect(d.log).toEqual([]);
+			expect(types()).toEqual([]);
+			expect(existsSync(lock())).toBe(true);
+		});
+
+		it("the lock is released after a restart and after a refusal", async () => {
+			writeRunRecord(record());
+			await runAutoRunRestart(deps(workflow()).input);
+			expect(existsSync(lock())).toBe(false);
+			writeRunRecord(record());
+			await expect(runAutoRunRestart(deps(workflow(), { hostAlive: true }).input)).rejects.toThrow(
+				"restart applies to a lost or stalled pair",
+			);
+			expect(existsSync(lock())).toBe(false);
+		});
+
+		it("a lock older than five minutes is broken", async () => {
+			writeRunRecord(record());
+			mkdirSync(lock(), { recursive: true });
+			const old = new Date(T0 - 6 * 60_000);
+			utimesSync(lock(), old, old);
+			const d = deps(workflow());
+			await runAutoRunRestart(d.input);
+			expect(d.log).toEqual(["killStrayMounts:c1", "launchHost:ar_20261129120000_0a1:restart"]);
+			expect(existsSync(lock())).toBe(false);
+		});
+
+		it("two concurrent restarts launch one host", async () => {
+			writeRunRecord(record());
+			const first = deps(workflow());
+			const second = deps(workflow());
+			const results = await Promise.allSettled([
+				runAutoRunRestart(first.input),
+				runAutoRunRestart(second.input),
+			]);
+			expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+			expect([...first.log, ...second.log].filter((l) => l.startsWith("launchHost"))).toHaveLength(1);
+		});
 	});
 
 	it("counts restarts from the run's restart events", async () => {
@@ -250,7 +320,7 @@ describe("auto-run restart", () => {
 		writeRunRecord(record());
 		await runAutoRunRestart(deps(workflow()).input);
 		const observe = (nowMs: number) =>
-			observeRun("r1", { reader: reader(workflow()), nowMs, isHostAlive: () => false });
+			observeRun("ar_20261129120000_0a1", { reader: reader(workflow()), nowMs, isHostAlive: () => false });
 		expect(observe(T0 + 30_000).hostAlive).toBe(true);
 		expect(observe(T0 + 61_000).hostAlive).toBe(false);
 	});
@@ -259,10 +329,10 @@ describe("auto-run restart", () => {
 		writeRunRecord(record());
 		await runAutoRunRestart(deps(workflow()).input);
 		const halted = workflow({ status: "halted", haltReason: "pair lost" });
-		const observe = () => observeRun("r1", { reader: reader(halted), nowMs: T0 + 5000, isHostAlive: () => true });
-		appendRunEvent("r1", { at: new Date(T0 + 3000).toISOString(), type: "pair_bound", collabId: "c1" });
+		const observe = () => observeRun("ar_20261129120000_0a1", { reader: reader(halted), nowMs: T0 + 5000, isHostAlive: () => true });
+		appendRunEvent("ar_20261129120000_0a1", { at: new Date(T0 + 3000).toISOString(), type: "pair_bound", collabId: "c1" });
 		expect(rawOutcome(observe())).toBeNull();
-		appendRunEvent("r1", { at: new Date(T0 + 4000).toISOString(), type: "restart_resumed" });
+		appendRunEvent("ar_20261129120000_0a1", { at: new Date(T0 + 4000).toISOString(), type: "restart_resumed" });
 		expect(rawOutcome(observe())).toEqual({ outcome: "halted", detail: "pair lost" });
 	});
 
@@ -271,11 +341,11 @@ describe("auto-run restart", () => {
 		const halted = workflow({ status: "halted", haltReason: "needs input" });
 		await runAutoRunRestart(deps(halted).input);
 		const observe = (alive: boolean) =>
-			observeRun("r1", { reader: reader(halted), nowMs: T0 + 5000, isHostAlive: () => alive });
+			observeRun("ar_20261129120000_0a1", { reader: reader(halted), nowMs: T0 + 5000, isHostAlive: () => alive });
 		writeRunRecord(record({ host: { pid: 200, startTime: "t1" } }));
 		expect(rawOutcome(observe(true))).toBeNull();
 		expect(rawOutcome(observe(false))?.outcome).toBe("pair_lost");
-		appendRunEvent("r1", { at: new Date(T0 + 4000).toISOString(), type: "pair_bound", collabId: "c1" });
+		appendRunEvent("ar_20261129120000_0a1", { at: new Date(T0 + 4000).toISOString(), type: "pair_bound", collabId: "c1" });
 		expect(rawOutcome(observe(true))).toEqual({ outcome: "halted", detail: "needs input" });
 	});
 
@@ -291,6 +361,7 @@ describe("auto-run restart", () => {
 				reason: "Spec section 4.",
 				by: "supervisor",
 				reader: reader(halted),
+				isHostAlive: () => true,
 				resumeWorkflow: async (_r, message) => {
 					resumed.push(message);
 				},
@@ -300,7 +371,7 @@ describe("auto-run restart", () => {
 			"auto-run nightly is restarting; wait for the new pair before resuming.",
 		);
 		expect(resumed).toEqual([]);
-		appendRunEvent("r1", { at: new Date(T0 + 4000).toISOString(), type: "pair_bound", collabId: "c1" });
+		appendRunEvent("ar_20261129120000_0a1", { at: new Date(T0 + 4000).toISOString(), type: "pair_bound", collabId: "c1" });
 		await resume();
 		expect(resumed).toEqual(["Use per-process caching."]);
 	});

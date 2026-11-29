@@ -17,7 +17,7 @@ const NOW = Date.parse("2026-11-29T12:00:00.000Z");
 
 function record(over: Partial<RunRecord> = {}): RunRecord {
 	return {
-		runId: "r1",
+		runId: "ar_20261129120000_0a1",
 		name: "run",
 		repoRoot: "/repo",
 		worktree: "/repo/.worktrees/run",
@@ -89,6 +89,27 @@ describe("rawOutcome", () => {
 			hostAlive: false,
 		});
 		expect(rawOutcome(o)?.outcome).toBe("setup_failed");
+	});
+
+	it("setup_failed reports the latest setup_failed event's detail, and a fallback without one", () => {
+		const events = [
+			ev("setup_failed", { detail: "setup command exited 1: npm ERR!" }),
+			ev("setup_failed", { detail: "claude mount did not bind within 120000 ms" }),
+		];
+		expect(rawOutcome(obs({ events }))).toEqual({
+			outcome: "setup_failed",
+			detail: "claude mount did not bind within 120000 ms",
+		});
+		expect(rawOutcome(obs({ events: [ev("setup_failed")] }))).toEqual({
+			outcome: "setup_failed",
+			detail: "setup failed",
+		});
+	});
+
+	it("a stopped run reads canceled even after a setup failure", () => {
+		const o = obs({ events: [ev("setup_failed", { detail: "x" }), ev("stopped")], hostAlive: false });
+		expect(rawOutcome(o)).toEqual({ outcome: "canceled", detail: "run was canceled" });
+		expect(deriveRunState(o)).toBe("canceled");
 	});
 
 	it("done workflow is done", () => {

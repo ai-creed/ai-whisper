@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createBrokerRuntime } from "../packages/broker/src/index.ts";
-import { createStateReader } from "../packages/cli/src/auto-run/state-reader.ts";
+import { createStateReader, isBusy } from "../packages/cli/src/auto-run/state-reader.ts";
 
 const COLLAB_ID = "collab_c1";
 const dirs: string[] = [];
@@ -68,6 +68,27 @@ describe("createStateReader", () => {
 		expect(reader.readCollabForWorkspace("/elsewhere")).toBeNull();
 		expect(reader.readBoundAgents(COLLAB_ID)).toEqual(["claude", "codex"]);
 		expect(reader.readBoundAgents("collab_missing")).toEqual([]);
+	});
+
+	it("reads one agent's binding with its session id and time", async () => {
+		const { broker, sqlitePath } = build();
+		await broker.stop();
+		const reader = createStateReader(sqlitePath);
+		expect(reader.readBinding(COLLAB_ID, "codex")).toEqual({
+			state: "bound",
+			sessionId: "session_codex",
+			updatedAt: "2026-04-21T00:00:00Z",
+		});
+		expect(reader.readBinding("collab_missing", "codex")).toBeNull();
+	});
+
+	it("treats SQLITE_BUSY, SQLITE_LOCKED and their extended codes as busy, and nothing else", () => {
+		for (const code of ["SQLITE_BUSY", "SQLITE_BUSY_RECOVERY", "SQLITE_BUSY_SNAPSHOT", "SQLITE_LOCKED", "SQLITE_LOCKED_SHAREDCACHE"]) {
+			expect(isBusy(Object.assign(new Error(code), { code }))).toBe(true);
+		}
+		for (const error of [Object.assign(new Error("io"), { code: "SQLITE_IOERR" }), new Error("plain"), null]) {
+			expect(isBusy(error)).toBe(false);
+		}
 	});
 
 	it("reads a workflow with no phase run yet", async () => {

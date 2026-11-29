@@ -24,7 +24,7 @@ import {
 } from "../packages/cli/src/auto-run/wait.ts";
 
 const T0 = Date.parse("2026-11-29T12:00:00.000Z");
-const RUN_ID = "r1";
+const RUN_ID = "ar_20261129120000_0a1";
 
 function record(over: Partial<RunRecord> = {}): RunRecord {
 	return {
@@ -68,6 +68,7 @@ function stubReader(read: () => WorkflowSnapshot | null): StateReader {
 	return {
 		readCollabForWorkspace: () => null,
 		readBoundAgents: () => [],
+		readBinding: () => null,
 		readWorkflow: () => read(),
 	};
 }
@@ -148,6 +149,38 @@ describe("auto-run wait", () => {
 		appendRunEvent(RUN_ID, event("setup_failed"));
 		const r = await wait(() => null);
 		expect(r.outcome).toBe("setup_failed");
+	});
+
+	it("setup_failed carries the event's detail through to the reason line", async () => {
+		appendRunEvent(RUN_ID, event("setup_failed", { detail: "setup command exited 2: missing lockfile" }));
+		const r = await wait(() => null);
+		expect(formatWaitResult(record(), r)).toBe(
+			`auto-run nightly (${RUN_ID}): setup_failed\nreason: setup command exited 2: missing lockfile`,
+		);
+	});
+
+	it("keeps polling through failing reads and returns the outcome once a read succeeds", async () => {
+		let polls = 0;
+		const r = await wait(() => {
+			polls += 1;
+			if (polls <= 2) throw Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY_SNAPSHOT" });
+			return workflow({ status: "halted", haltReason: "max rounds" });
+		});
+		expect(r).toEqual({ outcome: "halted", detail: "max rounds" });
+		expect(polls).toBe(3);
+	});
+
+	it("a failing read is not mistaken for a lost pair", async () => {
+		let polls = 0;
+		const r = await wait(
+			() => {
+				polls += 1;
+				if (polls <= 2) throw new Error("disk I/O error");
+				return workflow({ status: "done" });
+			},
+			{ alive: () => false },
+		);
+		expect(r.outcome).toBe("done");
 	});
 
 	it("keeps waiting on a halted workflow while its live host is in a limit wait, and returns halted after limit_wait_expired", async () => {
@@ -280,10 +313,10 @@ describe("auto-run wait", () => {
 
 	it("formatWaitResult prints the outcome and the reason", () => {
 		expect(formatWaitResult(record(), { outcome: "halted", detail: "why" })).toBe(
-			"auto-run nightly (r1): halted\nreason: why",
+			"auto-run nightly (ar_20261129120000_0a1): halted\nreason: why",
 		);
 		expect(formatWaitResult(record(), { outcome: "done", detail: "" })).toBe(
-			"auto-run nightly (r1): done",
+			"auto-run nightly (ar_20261129120000_0a1): done",
 		);
 	});
 
@@ -293,6 +326,15 @@ describe("auto-run wait", () => {
 		expect(isHostAlive(host, deps)).toBe(false);
 		expect(isHostAlive(host, { ...deps, readStartTime: () => "t0" })).toBe(true);
 		expect(isHostAlive(host, { isPidAlive: () => false, readStartTime: () => "t0" })).toBe(
+			false,
+		);
+	});
+
+	it("isHostAlive reads a live pid as alive when a start time cannot be read", () => {
+		const alive = () => true;
+		expect(isHostAlive({ pid: 100, startTime: "" }, { isPidAlive: alive, readStartTime: () => "t1" })).toBe(true);
+		expect(isHostAlive({ pid: 100, startTime: "t0" }, { isPidAlive: alive, readStartTime: () => null })).toBe(true);
+		expect(isHostAlive({ pid: 100, startTime: "" }, { isPidAlive: () => false, readStartTime: () => null })).toBe(
 			false,
 		);
 	});

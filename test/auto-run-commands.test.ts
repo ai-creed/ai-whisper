@@ -17,8 +17,10 @@ import {
 } from "../packages/cli/src/commands/auto-run/start.ts";
 import { runAutoRunStop } from "../packages/cli/src/commands/auto-run/stop.ts";
 import { runAutoRunWait } from "../packages/cli/src/commands/auto-run/wait.ts";
-import type { WorkflowSnapshot } from "../packages/cli/src/auto-run/run-state.ts";
+import { deriveRunState, type WorkflowSnapshot } from "../packages/cli/src/auto-run/run-state.ts";
+import { observeRun } from "../packages/cli/src/auto-run/wait.ts";
 import {
+	appendRunEvent,
 	readRunEvents,
 	readRunRecord,
 	resolveRun,
@@ -28,6 +30,7 @@ import {
 import type { StateReader } from "../packages/cli/src/auto-run/state-reader.ts";
 
 const T0 = Date.parse("2026-11-29T12:00:00.000Z");
+const RUN = "ar_20261129120000_0a1";
 const dirs: string[] = [];
 
 function git(cwd: string, ...args: string[]): string {
@@ -64,13 +67,14 @@ function stubReader(read: () => WorkflowSnapshot | null = () => null): StateRead
 	return {
 		readCollabForWorkspace: () => null,
 		readBoundAgents: () => [],
+		readBinding: () => null,
 		readWorkflow: () => read(),
 	};
 }
 
 function record(over: Partial<RunRecord> = {}): RunRecord {
 	return {
-		runId: "r1",
+		runId: "ar_20261129120000_0a1",
 		name: "nightly",
 		repoRoot: "/repo",
 		worktree: "/repo/.worktrees/nightly",
@@ -214,6 +218,35 @@ describe("auto-run commands", () => {
 			});
 		});
 
+		it("a setup_failed run that was stopped reads canceled, and reusing its name names the leftover worktree and branch", async () => {
+			const repo = makeRepo();
+			const first = await start(repo).promise;
+			appendRunEvent(first.runId, {
+				at: new Date(T0).toISOString(),
+				type: "setup_failed",
+				detail: "setup command exited 1",
+			});
+			const dead = { isHostAlive: () => false, now: () => new Date(T0 + 3600_000) };
+			await runAutoRunStop({
+				run: "nightly",
+				reader: stubReader(),
+				nowMs: T0 + 3600_000,
+				isHostAlive: dead.isHostAlive,
+				cancelWorkflow: () => Promise.resolve(),
+				killHost: () => undefined,
+				killStrayMounts: () => Promise.resolve(),
+				stopCollab: () => undefined,
+			});
+			const observation = observeRun(first.runId, { reader: stubReader(), nowMs: T0 + 3600_000, isHostAlive: dead.isHostAlive });
+			expect(deriveRunState(observation)).toBe("canceled");
+
+			const second = start(repo, dead);
+			await expect(second.promise).rejects.toThrow(
+				`auto-run nightly: the earlier run ${first.runId} left its worktree ${first.worktree} and branch feat/nightly; pick another name, or remove that worktree and branch first.`,
+			);
+			expect(second.launchHost).not.toHaveBeenCalled();
+		});
+
 		it("start allows reusing the name of a finished run", async () => {
 			const repo = makeRepo();
 			writeRunRecord(record({ name: "nightly" }));
@@ -234,7 +267,7 @@ describe("auto-run commands", () => {
 		});
 
 		it("shows run lines newest first, and parked runs with their reason", () => {
-			writeRunRecord(record({ runId: "old", name: "old", createdAt: new Date(T0 - 2 * 86400_000).toISOString() }));
+			writeRunRecord(record({ runId: "ar_20261127120000_0b2", name: "old", createdAt: new Date(T0 - 2 * 86400_000).toISOString() }));
 			writeRunRecord(record());
 			const reader = stubReader(() => workflow());
 			let out = runAutoRunList({ reader, nowMs: T0, isHostAlive: alive }).split("\n");
@@ -267,7 +300,7 @@ describe("auto-run commands", () => {
 					isHostAlive: alive,
 				}),
 			).toThrow("auto-run nightly is running; there is nothing to park.");
-			expect(readRunEvents("r1")).toEqual([]);
+			expect(readRunEvents("ar_20261129120000_0a1")).toEqual([]);
 		});
 
 		it("park refuses an empty reason", () => {
@@ -281,7 +314,7 @@ describe("auto-run commands", () => {
 					isHostAlive: alive,
 				}),
 			).toThrow(/reason/);
-			expect(readRunEvents("r1")).toEqual([]);
+			expect(readRunEvents("ar_20261129120000_0a1")).toEqual([]);
 		});
 
 		it("park records the condition and a following waitForRun blocks", async () => {
@@ -295,7 +328,7 @@ describe("auto-run commands", () => {
 				isHostAlive: alive,
 			});
 			expect(message).toBe("Parked auto-run nightly: waiting for the operator");
-			const events = readRunEvents("r1");
+			const events = readRunEvents("ar_20261129120000_0a1");
 			expect(events).toHaveLength(1);
 			expect(events[0]).toMatchObject({
 				type: "parked",
@@ -319,7 +352,7 @@ describe("auto-run commands", () => {
 			});
 			expect(reads).toBeGreaterThan(3);
 			expect(result.exitCode).toBe(0);
-			expect(result.text).toContain("nightly (r1): done");
+			expect(result.text).toContain("nightly (ar_20261129120000_0a1): done");
 		});
 	});
 
@@ -328,14 +361,14 @@ describe("auto-run commands", () => {
 			writeRunRecord(record());
 			const clock = fakeClock();
 			const result = await runAutoRunWait({
-				run: "r1",
+				run: "ar_20261129120000_0a1",
 				reader: stubReader(() => workflow({ status: "halted", haltReason: "escalated" })),
 				now: clock.now,
 				sleep: clock.sleep,
 				isHostAlive: () => true,
 			});
 			expect(result.exitCode).toBe(10);
-			expect(result.text).toBe("auto-run nightly (r1): halted\nreason: escalated");
+			expect(result.text).toBe("auto-run nightly (ar_20261129120000_0a1): halted\nreason: escalated");
 		});
 	});
 
@@ -346,6 +379,8 @@ describe("auto-run commands", () => {
 		) {
 			const cancelWorkflow = vi.fn((_record: RunRecord) => Promise.resolve());
 			const killHost = vi.fn();
+			const killStrayMounts = vi.fn((_record: RunRecord) => Promise.resolve());
+			const stopCollab = vi.fn((_record: RunRecord) => undefined);
 			const promise = runAutoRunStop({
 				run: "nightly",
 				reader: stubReader(() => wf),
@@ -353,9 +388,11 @@ describe("auto-run commands", () => {
 				isHostAlive: () => true,
 				cancelWorkflow,
 				killHost,
+				killStrayMounts,
+				stopCollab,
 				...over,
 			});
-			return { promise, cancelWorkflow, killHost };
+			return { promise, cancelWorkflow, killHost, killStrayMounts, stopCollab };
 		}
 
 		it("stop appends stopped, cancels a running workflow and signals the host; it does not delete the worktree or branch", async () => {
@@ -387,7 +424,7 @@ describe("auto-run commands", () => {
 				expect(cancelWorkflow).not.toHaveBeenCalled();
 				expect(killHost).not.toHaveBeenCalled();
 			}
-			expect(readRunEvents("r1")).toEqual([]);
+			expect(readRunEvents("ar_20261129120000_0a1")).toEqual([]);
 		});
 
 		it("stop still succeeds when the workflow cannot be canceled, and says so", async () => {
@@ -396,10 +433,46 @@ describe("auto-run commands", () => {
 				cancelWorkflow: () => Promise.reject(new Error("broker unreachable")),
 			});
 			const out = await promise;
-			expect(readRunEvents("r1").map((e) => e.type)).toEqual(["stopped"]);
+			expect(readRunEvents("ar_20261129120000_0a1").map((e) => e.type)).toEqual(["stopped"]);
 			expect(killHost).toHaveBeenCalledTimes(1);
 			expect(out).toContain("Stopped auto-run nightly.");
 			expect(out).toContain("could not cancel the workflow (broker unreachable)");
+		});
+
+		it("stop on a run whose host is gone ends its stray mounts and stops its collab, after canceling", async () => {
+			writeRunRecord(record());
+			const order: string[] = [];
+			const { promise, killHost } = stop({
+				isHostAlive: () => false,
+				cancelWorkflow: async () => void order.push("cancel"),
+				killStrayMounts: async (r) => void order.push(`mounts:${r.worktree}`),
+				stopCollab: (r) => void order.push(`collab:${r.collabId}`),
+			});
+			const out = await promise;
+			expect(readRunEvents(RUN).map((e) => e.type)).toEqual(["stopped"]);
+			expect(order).toEqual(["cancel", "mounts:/repo/.worktrees/nightly", "collab:c1"]);
+			expect(killHost).not.toHaveBeenCalled();
+			expect(out).toBe("Stopped auto-run nightly. Worktree and branch kept: /repo/.worktrees/nightly (feat/nightly)");
+		});
+
+		it("stop on a run whose host is alive leaves mounts and collab to the host", async () => {
+			writeRunRecord(record());
+			const { promise, killHost, killStrayMounts, stopCollab } = stop();
+			await promise;
+			expect(killHost).toHaveBeenCalledWith({ pid: 100, startTime: "t0" });
+			expect(killStrayMounts).not.toHaveBeenCalled();
+			expect(stopCollab).not.toHaveBeenCalled();
+		});
+
+		it("stop on a dead-host run reports a collab that could not be stopped", async () => {
+			writeRunRecord(record());
+			const { promise } = stop({
+				isHostAlive: () => false,
+				stopCollab: () => {
+					throw new Error("collab stop timed out");
+				},
+			});
+			expect(await promise).toContain("could not stop the collab (collab stop timed out)");
 		});
 
 		it("stop does not cancel a workflow that has not started and does not signal a missing host", async () => {
@@ -408,7 +481,7 @@ describe("auto-run commands", () => {
 			await promise;
 			expect(cancelWorkflow).not.toHaveBeenCalled();
 			expect(killHost).not.toHaveBeenCalled();
-			expect(readRunEvents("r1").map((e) => e.type)).toEqual(["stopped"]);
+			expect(readRunEvents("ar_20261129120000_0a1").map((e) => e.type)).toEqual(["stopped"]);
 		});
 	});
 });

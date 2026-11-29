@@ -66,7 +66,15 @@ export function getAutoRunsDir(): string {
 	return path.join(getStateRoot(), "auto-runs");
 }
 
+const RUN_ID_PATTERN = /^ar_\d{14}_[0-9a-f]+$/;
+
+/** True for an id `newRunId` can produce; only such an id is ever joined into a path. */
+export function isRunId(value: string): boolean {
+	return RUN_ID_PATTERN.test(value);
+}
+
 export function runDir(runId: string): string {
+	if (!isRunId(runId)) throw new Error(`Invalid auto-run id: ${JSON.stringify(runId)}`);
 	return path.join(getAutoRunsDir(), runId);
 }
 
@@ -88,6 +96,7 @@ export function writeRunRecord(record: RunRecord): void {
 }
 
 export function readRunRecord(runId: string): RunRecord | null {
+	if (!isRunId(runId)) return null;
 	try {
 		return JSON.parse(readFileSync(path.join(runDir(runId), RUN_FILE), "utf8")) as RunRecord;
 	} catch {
@@ -136,14 +145,16 @@ export function listRunRecords(): RunRecord[] {
 	}
 	const records: RunRecord[] = [];
 	for (const entry of entries) {
+		if (!isRunId(entry)) continue;
 		const record = readRunRecord(entry);
 		if (record) records.push(record);
 	}
 	return records.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+/** A run by id, or else by name; a name is only compared, never joined into a path. */
 export function resolveRun(idOrName: string): RunRecord {
-	const byId = readRunRecord(idOrName);
+	const byId = isRunId(idOrName) ? readRunRecord(idOrName) : null;
 	if (byId) return byId;
 	const byName = listRunRecords().find((record) => record.name === idOrName);
 	if (!byName) throw new Error(`No auto-run named ${idOrName}`);

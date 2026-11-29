@@ -1,9 +1,16 @@
+import { execFileSync } from "node:child_process";
+import { buildMountEnv } from "../../auto-run/mount-env.js";
 import { deriveRunState } from "../../auto-run/run-state.js";
 import { appendRunEvent, resolveRun, type RunRecord } from "../../auto-run/run-store.js";
 import type { StateReader } from "../../auto-run/state-reader.js";
 import { observeRun } from "../../auto-run/wait.js";
 
 const CANCELABLE_STATUSES: readonly string[] = ["running", "paused", "halted"];
+const COLLAB_STOP_TIMEOUT_MS = 60_000;
+
+function errorText(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
 
 export async function runAutoRunStop(input: {
 	run: string;
@@ -12,6 +19,10 @@ export async function runAutoRunStop(input: {
 	isHostAlive(host: RunRecord["host"]): boolean;
 	cancelWorkflow(record: RunRecord): Promise<void>;
 	killHost(host: NonNullable<RunRecord["host"]>): void;
+	/** Ends the mounts the run's collab still records (only `collab mount` processes for its worktree). */
+	killStrayMounts(record: RunRecord): Promise<void>;
+	/** Runs `whisper collab stop` for the run's worktree. */
+	stopCollab(record: RunRecord): void;
 }): Promise<string> {
 	const record = resolveRun(input.run);
 	const observation = observeRun(record.runId, input);
@@ -28,18 +39,30 @@ export async function runAutoRunStop(input: {
 		try {
 			await input.cancelWorkflow(record);
 		} catch (error) {
-			notes.push(
-				`could not cancel the workflow (${error instanceof Error ? error.message : String(error)})`,
-			);
+			notes.push(`could not cancel the workflow (${errorText(error)})`);
 		}
 	}
-	if (record.host) {
+	if (observation.hostAlive) {
+		// The host's own teardown stops the pair and the collab.
+		if (record.host) {
+			try {
+				input.killHost(record.host);
+			} catch (error) {
+				notes.push(`could not signal the host (${errorText(error)})`);
+			}
+		}
+	} else {
+		// No host is left to tear down: a lost pair, a failed restart or a crashed host keeps its
+		// collab on purpose, so `stop` ends what is left itself.
 		try {
-			input.killHost(record.host);
+			await input.killStrayMounts(record);
 		} catch (error) {
-			notes.push(
-				`could not signal the host (${error instanceof Error ? error.message : String(error)})`,
-			);
+			notes.push(`could not end the run's mounts (${errorText(error)})`);
+		}
+		try {
+			input.stopCollab(record);
+		} catch (error) {
+			notes.push(`could not stop the collab (${errorText(error)})`);
 		}
 	}
 
@@ -48,4 +71,16 @@ export async function runAutoRunStop(input: {
 	];
 	if (notes.length > 0) lines.push(`Note: ${notes.join("; ")}.`);
 	return lines.join("\n");
+}
+
+/** `whisper collab stop` for the run's collab, run in its worktree without the caller's seat variables. */
+export function stopRunCollab(record: RunRecord): void {
+	const args = [process.argv[1]!, "collab", "stop"];
+	if (record.collabId !== null) args.push("--collab", record.collabId);
+	execFileSync(process.execPath, args, {
+		cwd: record.worktree,
+		env: buildMountEnv(process.env, record.runId),
+		stdio: ["ignore", "pipe", "pipe"],
+		timeout: COLLAB_STOP_TIMEOUT_MS,
+	});
 }

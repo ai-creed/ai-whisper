@@ -45,8 +45,10 @@ export async function runAutoRunStart(
 ): Promise<{ runId: string; worktree: string; branch: string }> {
 	validateRunName(input.name);
 
+	let earlier: RunRecord | null = null;
 	for (const existing of listRunRecords()) {
 		if (existing.name !== input.name) continue;
+		earlier ??= existing;
 		const state = deriveRunState(
 			observeRun(existing.runId, {
 				reader: input.reader,
@@ -71,14 +73,29 @@ export async function runAutoRunStart(
 	}
 
 	const branch = input.branch ?? `feat/${input.name}`;
-	const prepared = prepareWorktree({
-		repoRoot: spec.repoRoot,
-		name: input.name,
-		branch,
-		base: input.base ?? "HEAD",
-		specPath: spec.specPath,
-		specBytes: spec.bytes,
-	});
+	let prepared: ReturnType<typeof prepareWorktree>;
+	try {
+		prepared = prepareWorktree({
+			repoRoot: spec.repoRoot,
+			name: input.name,
+			branch,
+			base: input.base ?? "HEAD",
+			specPath: spec.specPath,
+			specBytes: spec.bytes,
+		});
+	} catch (error) {
+		// A finished run keeps its worktree and branch, so its name cannot simply be reused.
+		const leftover =
+			error instanceof Error &&
+			(error.message.startsWith("Worktree folder already exists") ||
+				error.message.startsWith("Branch already exists"));
+		if (earlier && leftover) {
+			throw new Error(
+				`auto-run ${input.name}: the earlier run ${earlier.runId} left its worktree ${earlier.worktree} and branch ${earlier.branch}; pick another name, or remove that worktree and branch first.`,
+			);
+		}
+		throw error;
+	}
 
 	const runId = newRunId(input.now(), () => input.randomHex());
 	writeRunRecord({

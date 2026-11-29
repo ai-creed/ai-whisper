@@ -15,7 +15,7 @@ import {
 	runDir,
 	type RunRecord,
 } from "./run-store.js";
-import type { StateReader } from "./state-reader.js";
+import { tolerantReader, type StateReader } from "./state-reader.js";
 
 const HOST_LAUNCH_GRACE_MS = 60_000;
 const DEFAULT_POLL_MS = 5000;
@@ -29,6 +29,10 @@ interface HostLiveness {
  * A null host means the run host has not recorded itself yet; it counts as
  * alive for the first minute after `launch.createdAt`, and dead afterwards
  * (or when no launch info is given).
+ *
+ * A live pid is this host unless a start time is readable on both sides and
+ * differs: a start time that could not be read (recorded as "" or unreadable
+ * now) must not turn one failed `ps` into a lost pair.
  */
 export function isHostAlive(
 	host: RunRecord["host"],
@@ -39,7 +43,10 @@ export function isHostAlive(
 		if (!launch) return false;
 		return launch.nowMs - Date.parse(launch.createdAt) < HOST_LAUNCH_GRACE_MS;
 	}
-	return deps.isPidAlive(host.pid) && deps.readStartTime(host.pid) === host.startTime;
+	if (!deps.isPidAlive(host.pid)) return false;
+	if (host.startTime === "") return true;
+	const startTime = deps.readStartTime(host.pid);
+	return startTime === null || startTime === host.startTime;
 }
 
 function mtimeMs(file: string): number | null {
@@ -93,12 +100,22 @@ export async function waitForRun(input: {
 	pollMs?: number;
 }): Promise<{ outcome: WaitOutcome; detail: string }> {
 	const pollMs = input.pollMs ?? DEFAULT_POLL_MS;
+	// A failed read is "no data this poll": the run is judged again on the next one.
+	let readFailed = false;
+	const reader = tolerantReader(input.reader, () => {
+		readFailed = true;
+	});
 	for (;;) {
+		readFailed = false;
 		const observation = observeRun(input.runId, {
-			reader: input.reader,
+			reader,
 			nowMs: input.now(),
 			isHostAlive: (host) => input.isHostAlive(host),
 		});
+		if (readFailed) {
+			await input.sleep(pollMs);
+			continue;
+		}
 		const raw = rawOutcome(observation);
 		if (raw && !isParked(observation)) return raw;
 		await input.sleep(pollMs);

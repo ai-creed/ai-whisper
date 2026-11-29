@@ -31,13 +31,14 @@ function readerOf(workflow: WorkflowSnapshot | null): StateReader {
 	return {
 		readCollabForWorkspace: () => null,
 		readBoundAgents: () => [],
+		readBinding: () => null,
 		readWorkflow: () => workflow,
 	};
 }
 
 function makeRecord(over: Partial<RunRecord> = {}): RunRecord {
 	return {
-		runId: "r1",
+		runId: "ar_20261129120000_0a1",
 		name: "nightly",
 		repoRoot: "/repo",
 		worktree: "/repo/.worktrees/nightly",
@@ -79,11 +80,12 @@ describe("auto-run resume", () => {
 	) {
 		const resumeWorkflow = vi.fn(async () => {});
 		const input: Parameters<typeof runAutoRunResume>[0] = {
-			run: "r1",
+			run: "ar_20261129120000_0a1",
 			message: "Use the existing helper.",
 			reason: "Stays within the approved spec.",
 			by: "supervisor",
 			reader: readerOf(workflow),
+			isHostAlive: () => true,
 			resumeWorkflow,
 			now: () => T0,
 			...over,
@@ -95,7 +97,7 @@ describe("auto-run resume", () => {
 
 	function judgementResumes(count: number): void {
 		for (let i = 0; i < count; i++) {
-			appendRunEvent("r1", { at: T0, type: "judgement_resume" });
+			appendRunEvent("ar_20261129120000_0a1", { at: T0, type: "judgement_resume" });
 		}
 	}
 
@@ -118,10 +120,27 @@ describe("auto-run resume", () => {
 	});
 
 	it("refuses while the run waits for a usage limit", async () => {
-		appendRunEvent("r1", { at: T0, type: "limit_wait" });
+		appendRunEvent("ar_20261129120000_0a1", { at: T0, type: "limit_wait" });
 		const { promise } = resume();
 		await expect(promise).rejects.toThrow(
 			"auto-run nightly is waiting for a usage limit to reset; the host resumes it.",
+		);
+	});
+
+	it("refuses when the run has no live pair, after the limit-wait check and before the halted check", async () => {
+		const { promise, resumeWorkflow } = resume({ isHostAlive: () => false });
+		await expect(promise).rejects.toThrow(
+			"auto-run nightly has no live pair; restart it before resuming.",
+		);
+		expect(resumeWorkflow).not.toHaveBeenCalled();
+		expect(readRunEvents("ar_20261129120000_0a1")).toEqual([]);
+		// Not halted and no live pair: the missing pair is what is reported.
+		await expect(resume({ isHostAlive: () => false }, snapshot({ status: "running" })).promise).rejects.toThrow(
+			"has no live pair",
+		);
+		appendRunEvent("ar_20261129120000_0a1", { at: T0, type: "limit_wait" });
+		await expect(resume({ isHostAlive: () => false }).promise).rejects.toThrow(
+			"is waiting for a usage limit to reset",
 		);
 	});
 
@@ -149,7 +168,7 @@ describe("auto-run resume", () => {
 			"auto-run nightly has used its 2 judgement resumes. Park it for the operator.",
 		);
 		expect(resumeWorkflow).not.toHaveBeenCalled();
-		expect(readRunEvents("r1")).toHaveLength(2);
+		expect(readRunEvents("ar_20261129120000_0a1")).toHaveLength(2);
 	});
 
 	it("reports the resume count on success", async () => {
@@ -157,7 +176,7 @@ describe("auto-run resume", () => {
 		const { promise, resumeWorkflow } = resume();
 		await expect(promise).resolves.toBe("Resumed auto-run nightly (judgement resume 2 of 2).");
 		expect(resumeWorkflow).toHaveBeenCalledWith(
-			expect.objectContaining({ runId: "r1" }),
+			expect.objectContaining({ runId: "ar_20261129120000_0a1" }),
 			"Use the existing helper.",
 		);
 	});
@@ -168,7 +187,7 @@ describe("auto-run resume", () => {
 		await expect(promise).resolves.toBe(
 			"Resumed auto-run nightly with the operator's decision.",
 		);
-		const events = readRunEvents("r1");
+		const events = readRunEvents("ar_20261129120000_0a1");
 		expect(events.at(-1)).toEqual({
 			at: T0,
 			type: "operator_resume",
@@ -180,7 +199,7 @@ describe("auto-run resume", () => {
 	it("limit and restart events are not counted", async () => {
 		// The restart's new pair is bound (pair_bound), so the resume is not refused as restarting.
 		for (const type of ["limit_wait", "limit_resumed", "restart", "pair_bound", "limit_wait_expired"] as const) {
-			appendRunEvent("r1", { at: T0, type });
+			appendRunEvent("ar_20261129120000_0a1", { at: T0, type });
 		}
 		await expect(resume().promise).resolves.toBe(
 			"Resumed auto-run nightly (judgement resume 1 of 2).",
@@ -194,15 +213,15 @@ describe("auto-run resume", () => {
 			},
 		});
 		await expect(promise).rejects.toThrow("broker unreachable");
-		expect(readRunEvents("r1")).toEqual([]);
+		expect(readRunEvents("ar_20261129120000_0a1")).toEqual([]);
 	});
 
 	it("a judgement resume ends parking", async () => {
 		const reader = readerOf(snapshot());
 		const observe = () =>
-			observeRun("r1", { reader, nowMs: Date.parse(T0), isHostAlive: () => true });
+			observeRun("ar_20261129120000_0a1", { reader, nowMs: Date.parse(T0), isHostAlive: () => true });
 		const raw = observe();
-		appendRunEvent("r1", {
+		appendRunEvent("ar_20261129120000_0a1", {
 			at: T0,
 			type: "parked",
 			reason: "needs a decision",
@@ -217,7 +236,7 @@ describe("auto-run resume", () => {
 
 	it("the judgement_resume event carries the halt reason, reason and message", async () => {
 		await resume().promise;
-		expect(readRunEvents("r1")).toEqual([
+		expect(readRunEvents("ar_20261129120000_0a1")).toEqual([
 			{
 				at: T0,
 				type: "judgement_resume",

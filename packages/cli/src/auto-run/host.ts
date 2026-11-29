@@ -12,7 +12,7 @@ import {
 	type RunEventType,
 	type RunRecord,
 } from "./run-store.js";
-import type { StateReader } from "./state-reader.js";
+import { tolerantReader, type StateReader } from "./state-reader.js";
 
 export interface HostPty {
 	write(data: string): void;
@@ -24,7 +24,11 @@ export interface HostPty {
 export interface HostDeps {
 	runId: string;
 	spawnMount(agent: AutoRunAgent, cwd: string, env: NodeJS.ProcessEnv): HostPty;
-	runWhisper(args: string[], cwd: string, env: NodeJS.ProcessEnv): { exitCode: number; stdout: string };
+	runWhisper(
+		args: string[],
+		cwd: string,
+		env: NodeJS.ProcessEnv,
+	): { exitCode: number; stdout: string; stderr?: string };
 	runSetup(command: string, cwd: string): { exitCode: number; output: string };
 	grantTrust(paths: readonly string[]): void;
 	reader: StateReader;
@@ -95,6 +99,10 @@ interface Terminal {
 
 class SetupFailure extends Error {}
 
+function errorText(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
 /** Restart mode: the new mounts bound a collab other than the run's. */
 class ForeignCollab extends SetupFailure {}
 
@@ -116,20 +124,30 @@ export async function runAutoRunHost(deps: HostDeps): Promise<HostExit> {
 		appendRunEvent(deps.runId, { at: new Date(deps.now()).toISOString(), type, ...fields });
 	};
 
+	const hostLog = (line: string): void => {
+		try {
+			appendFileSync(
+				join(runDir(deps.runId), "host.log"),
+				`${new Date(deps.now()).toISOString()} ${line}\n`,
+			);
+		} catch {
+			// Nothing more to do.
+		}
+	};
+
+	// The database is shared with other hosts, daemons and waits: a failed read is logged and counts
+	// as "no data this poll", never as the end of a healthy pair.
+	const reader = tolerantReader(deps.reader, (error) =>
+		hostLog(`state read failed: ${errorText(error)}`),
+	);
+
 	const rebuildTimeline = (): void => {
 		if (!deps.onRebuildTimeline) return;
 		try {
 			deps.onRebuildTimeline(deps.runId);
 		} catch (error) {
 			// The timeline is a report; failing to write it must never stop the host.
-			try {
-				appendFileSync(
-					join(runDir(deps.runId), "host.log"),
-					`${new Date(deps.now()).toISOString()} timeline rebuild failed: ${error instanceof Error ? error.message : String(error)}\n`,
-				);
-			} catch {
-				// Nothing more to do.
-			}
+			hostLog(`timeline rebuild failed: ${errorText(error)}`);
 		}
 	};
 
@@ -200,17 +218,27 @@ export async function runAutoRunHost(deps: HostDeps): Promise<HostExit> {
 		return null;
 	};
 
-	/** Resolves to the collab id once `agent` is bound, or null when asked to stop. */
-	const waitBound = async (agent: AutoRunAgent): Promise<string | null> => {
+	/**
+	 * True when `agent`'s binding in `collabId` was made by a mount spawned at `spawnedAtMs` or later. A
+	 * dead mount never unbinds, so a `bound` row alone may be the previous pair's; the mount that binds
+	 * rewrites the row with its own session id and time.
+	 */
+	const boundSince = (collabId: string, agent: AutoRunAgent, spawnedAtMs: number): boolean => {
+		const binding = reader.readBinding(collabId, agent);
+		if (binding?.state !== "bound") return false;
+		const updatedAtMs = Date.parse(binding.updatedAt);
+		return !Number.isNaN(updatedAtMs) && updatedAtMs >= spawnedAtMs;
+	};
+
+	/** Resolves to the collab id once the mount of `agent` spawned at `spawnedAtMs` is bound, or null when asked to stop. */
+	const waitBound = async (agent: AutoRunAgent, spawnedAtMs: number): Promise<string | null> => {
 		const deadline = deps.now() + bindTimeoutMs;
 		for (;;) {
 			if (shouldStop()) return null;
 			const gone = exitedAgent();
 			if (gone) throw new SetupFailure(`${gone} mount exited before the pair was bound`);
-			const collab = deps.reader.readCollabForWorkspace(record.worktree);
-			if (collab && deps.reader.readBoundAgents(collab.collabId).includes(agent)) {
-				return collab.collabId;
-			}
+			const collab = reader.readCollabForWorkspace(record.worktree);
+			if (collab && boundSince(collab.collabId, agent, spawnedAtMs)) return collab.collabId;
 			if (deps.now() >= deadline) {
 				throw new SetupFailure(`${agent} mount did not bind within ${bindTimeoutMs} ms`);
 			}
@@ -223,8 +251,9 @@ export async function runAutoRunHost(deps: HostDeps): Promise<HostExit> {
 		deps.grantTrust([record.worktree]);
 		let collabId: string | null = null;
 		for (const agent of [record.implementer, record.reviewer]) {
+			const spawnedAtMs = deps.now();
 			spawnTerminal(agent);
-			collabId = await waitBound(agent);
+			collabId = await waitBound(agent, spawnedAtMs);
 			if (collabId === null) return null;
 		}
 		return collabId;
@@ -236,7 +265,7 @@ export async function runAutoRunHost(deps: HostDeps): Promise<HostExit> {
 		if (!workflowId) throw new SetupFailure("restart has no workflow to continue");
 		const collabId = await startPair();
 		if (collabId === null) return null;
-		if (deps.reader.readCollabForWorkspace(record.worktree)?.collabId !== record.collabId) {
+		if (collabId !== record.collabId) {
 			throw new ForeignCollab("restart bound a different collab");
 		}
 		event("pair_bound", { collabId });
@@ -303,8 +332,9 @@ export async function runAutoRunHost(deps: HostDeps): Promise<HostExit> {
 		);
 		const workflowId = WORKFLOW_ID_PATTERN.exec(start.stdout)?.[1];
 		if (!workflowId) {
+			const output = `${start.stdout}${start.stderr ?? ""}`.trim();
 			throw new SetupFailure(
-				`workflow start printed no workflow id (exit ${start.exitCode}): ${start.stdout.slice(-SETUP_OUTPUT_CHARS)}`,
+				`workflow start printed no workflow id (exit ${start.exitCode}): ${output.slice(-SETUP_OUTPUT_CHARS)}`,
 			);
 		}
 		record = patchRunRecord(deps.runId, { workflowId });
@@ -357,7 +387,7 @@ export async function runAutoRunHost(deps: HostDeps): Promise<HostExit> {
 			if (shouldStop()) return stopExit();
 			// A finished workflow wins over a mount that exited in the same pass: it must stop its
 			// collab and must not look restartable.
-			const workflow = deps.reader.readWorkflow(workflowId);
+			const workflow = reader.readWorkflow(workflowId);
 			if (workflow) recordStatus(workflow);
 			if (workflow?.status === "done") return "done";
 			if (workflow?.status === "canceled") return "canceled";

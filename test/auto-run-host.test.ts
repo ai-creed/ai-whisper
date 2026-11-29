@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -11,7 +11,11 @@ import {
 import { LIMIT_HALT_RESUME_MESSAGE } from "../packages/cli/src/auto-run/limit-constants.ts";
 import { rawOutcome, type WorkflowSnapshot } from "../packages/cli/src/auto-run/run-state.ts";
 import { observeRun } from "../packages/cli/src/auto-run/wait.ts";
-import { stopKeepsCollabFor } from "../packages/cli/src/commands/auto-run/host.ts";
+import {
+	runAutoRunHostCommand,
+	runWhisper,
+	stopKeepsCollabFor,
+} from "../packages/cli/src/commands/auto-run/host.ts";
 import { runAutoRunRestart } from "../packages/cli/src/commands/auto-run/restart.ts";
 import {
 	appendRunEvent,
@@ -80,6 +84,8 @@ interface Harness {
 	ptys: Partial<Record<AutoRunAgent, FakePty>>;
 	spawns: Array<{ agent: AutoRunAgent; cwd: string; env: NodeJS.ProcessEnv }>;
 	bound: string[];
+	/** Per agent, the session id and time of its binding; an agent in `bound` without one has a stale row. */
+	bindings: Partial<Record<AutoRunAgent, { sessionId: string; updatedAt: string }>>;
 	ticks: number;
 	clock: { t: number };
 }
@@ -87,12 +93,14 @@ interface Harness {
 function makeHarness(options: HarnessOptions = {}): Harness {
 	const statuses = options.statuses ?? ["running", "done"];
 	let workflowReads = 0;
+	let sleeps = 0;
 	const h: Harness = {
 		calls: [],
 		whisperCalls: [],
 		ptys: {},
 		spawns: [],
 		bound: [],
+		bindings: {},
 		ticks: 0,
 		clock: { t: Date.parse("2026-11-29T10:03:00.000Z") },
 		deps: undefined as unknown as HostDeps,
@@ -104,7 +112,7 @@ function makeHarness(options: HarnessOptions = {}): Harness {
 			h.spawns.push({ agent, cwd, env });
 			const pty = createFakePty();
 			h.ptys[agent] = pty;
-			if (!options.neverBind?.includes(agent)) h.bound.push(agent);
+			if (!options.neverBind?.includes(agent)) bindNow(h, agent);
 			return pty;
 		},
 		runWhisper(args) {
@@ -132,6 +140,13 @@ function makeHarness(options: HarnessOptions = {}): Harness {
 			readBoundAgents(collabId) {
 				return collabId === "col_1" ? [...h.bound] : [];
 			},
+			readBinding(collabId, agent) {
+				if (collabId !== "col_1" || !h.bound.includes(agent)) return null;
+				return {
+					state: "bound",
+					...(h.bindings[agent] ?? { sessionId: `stale_${agent}`, updatedAt: STALE_BINDING_AT }),
+				};
+			},
 			readWorkflow(workflowId) {
 				if (workflowId !== "wf_abc123") return null;
 				const status = statuses[Math.min(workflowReads, statuses.length - 1)]!;
@@ -141,6 +156,8 @@ function makeHarness(options: HarnessOptions = {}): Harness {
 		},
 		now: () => h.clock.t,
 		async sleep(ms) {
+			// A host that never finishes must fail the test, not hang it: this sleep never yields to timers.
+			if (++sleeps > MAX_SLEEPS) throw new Error("fake clock: the host did not finish");
 			h.clock.t += ms;
 		},
 		env: { PATH: "/bin", AI_WHISPER_AGENT: "claude" },
@@ -154,6 +171,20 @@ function makeHarness(options: HarnessOptions = {}): Harness {
 		...(options.shouldStop ? { shouldStop: () => options.shouldStop!(h) } : {}),
 	};
 	return h;
+}
+
+const MAX_SLEEPS = 10_000;
+
+/** When the previous pair bound: before every harness clock reading. */
+const STALE_BINDING_AT = "2026-11-29T09:00:00.000Z";
+
+/** The agent's mount binds now, with a new session. */
+function bindNow(h: Harness, agent: AutoRunAgent): void {
+	if (!h.bound.includes(agent)) h.bound.push(agent);
+	h.bindings[agent] = {
+		sessionId: `sess_${agent}_${h.spawns.length}`,
+		updatedAt: new Date(h.clock.t).toISOString(),
+	};
 }
 
 function eventTypes(): string[] {
@@ -273,6 +304,117 @@ describe("auto-run host", () => {
 		expect(h.spawns.map((s) => s.agent)).toEqual(["claude"]);
 		const failed = readRunEvents(RUN_ID).find((event) => event.type === "setup_failed");
 		expect(failed?.detail).toEqual(expect.stringContaining("exited"));
+	});
+
+	describe("binding of a new mount", () => {
+		it("a bound row left by a dead mount does not count: the host waits for the new mount's binding", async () => {
+			const h = makeHarness({ neverBind: ["codex"] });
+			h.bound.push("codex");
+			h.deps.bindTimeoutMs = 5000;
+			expect(await runAutoRunHost(h.deps)).toBe("setup_failed");
+			const failed = readRunEvents(RUN_ID).find((event) => event.type === "setup_failed");
+			expect(failed?.detail).toBe("codex mount did not bind within 5000 ms");
+			expect(eventTypes()).not.toContain("pair_bound");
+		});
+
+		it("returns only once the stale row has been replaced by the new mount", async () => {
+			const h = makeHarness({ neverBind: ["codex"] });
+			h.bound.push("claude", "codex");
+			let sleeps = 0;
+			let replacedAt: number | null = null;
+			const sleep = h.deps.sleep.bind(h.deps);
+			h.deps.sleep = async (ms) => {
+				sleeps++;
+				if (sleeps === 4 && h.spawns.length === 2) {
+					bindNow(h, "codex");
+					replacedAt = h.clock.t;
+				}
+				await sleep(ms);
+			};
+			expect(await runAutoRunHost(h.deps)).toBe("done");
+			expect(replacedAt).not.toBeNull();
+			const bound = readRunEvents(RUN_ID).find((event) => event.type === "pair_bound");
+			expect(Date.parse(bound!.at)).toBeGreaterThanOrEqual(replacedAt!);
+		});
+	});
+
+	describe("a failing state read does not end a healthy pair", () => {
+		const failing = (fails: (call: number) => boolean, read: (call: number) => unknown) => {
+			let call = 0;
+			return (): never => {
+				call++;
+				if (fails(call)) throw Object.assign(new Error("disk I/O error"), { code: "SQLITE_IOERR" });
+				return read(call) as never;
+			};
+		};
+
+		it("in the poll loop: the error is logged and the host finishes done", async () => {
+			const h = makeHarness({ statuses: ["running", "running", "done"] });
+			const real = h.deps.reader.readWorkflow.bind(h.deps.reader);
+			h.deps.reader.readWorkflow = failing((call) => call === 2 || call === 3, () => real("wf_abc123"));
+			expect(await runAutoRunHost(h.deps)).toBe("done");
+			expect(readFileSync(path.join(runDir(RUN_ID), "host.log"), "utf8")).toContain(
+				"state read failed: disk I/O error",
+			);
+			expectBothKilled(h);
+		});
+
+		it("while binding: the host keeps waiting and finishes done", async () => {
+			const h = makeHarness();
+			const real = h.deps.reader.readCollabForWorkspace.bind(h.deps.reader);
+			h.deps.reader.readCollabForWorkspace = failing((call) => call <= 3, () => real(WORKTREE));
+			expect(await runAutoRunHost(h.deps)).toBe("done");
+			expect(eventTypes()).not.toContain("setup_failed");
+		});
+
+		it("a reader that keeps failing while binding ends in the normal bind timeout", async () => {
+			const h = makeHarness();
+			h.deps.bindTimeoutMs = 5000;
+			h.deps.reader.readCollabForWorkspace = failing(() => true, () => null);
+			expect(await runAutoRunHost(h.deps)).toBe("setup_failed");
+			const failed = readRunEvents(RUN_ID).find((event) => event.type === "setup_failed");
+			expect(failed?.detail).toBe("claude mount did not bind within 5000 ms");
+		});
+	});
+
+	it("a failing workflow start reports its stderr in the setup_failed detail", async () => {
+		const h = makeHarness();
+		h.deps.runWhisper = (args) => {
+			h.whisperCalls.push(args);
+			if (args[0] === "workflow") {
+				return { exitCode: 1, stdout: "", stderr: "Error: no active collab for this workspace\n" };
+			}
+			return { exitCode: 0, stdout: "" };
+		};
+		expect(await runAutoRunHost(h.deps)).toBe("setup_failed");
+		const failed = readRunEvents(RUN_ID).find((event) => event.type === "setup_failed");
+		expect(failed?.detail).toBe(
+			"workflow start printed no workflow id (exit 1): Error: no active collab for this workspace",
+		);
+		const observation = observeRun(RUN_ID, { reader: h.deps.reader, nowMs: h.clock.t, isHostAlive: () => false });
+		expect(rawOutcome(observation)).toEqual({ outcome: "setup_failed", detail: failed?.detail });
+	});
+
+	it("the real runWhisper returns the command's stderr with its exit code", () => {
+		const script = path.join(root, "fake-whisper.mjs");
+		writeFileSync(script, 'process.stderr.write("boom: " + process.argv.slice(2).join(" ")); process.exit(3);\n');
+		const saved = process.argv[1];
+		process.argv[1] = script;
+		try {
+			expect(runWhisper(["workflow", "start"], root, process.env)).toEqual({
+				exitCode: 3,
+				stdout: "",
+				stderr: "boom: workflow start",
+			});
+		} finally {
+			process.argv[1] = saved!;
+		}
+	});
+
+	it("the host command refuses a run id that is not one, before touching anything", async () => {
+		const before = readdirSync(root);
+		await expect(runAutoRunHostCommand("../../x")).rejects.toThrow('Invalid auto-run id: "../../x"');
+		expect(readdirSync(root)).toEqual(before);
 	});
 
 	it("returns setup_failed when workflow start prints no workflow id", async () => {
@@ -771,6 +913,21 @@ describe("auto-run host", () => {
 				}),
 			).toBe("Restarted auto-run topic (restart 2).");
 			expect(launched).toEqual([`${RUN_ID}:restart`]);
+		});
+
+		it("a bind timeout is a restart failure even though the dead pair's rows still read bound", async () => {
+			writeRunRecord(restartRecord());
+			const h = restartHarness(
+				{ resume: true, workflowWas: "running", reason: "pair lost" },
+				{ statuses: ["running"], neverBind: ["codex"] },
+			);
+			h.bound.push("claude", "codex");
+			h.deps.bindTimeoutMs = 5000;
+			expect(await runAutoRunHost(h.deps)).toBe("restart_failed");
+			expect(eventTypes()).not.toContain("pair_bound");
+			expect(h.calls.filter((call) => /^(halt|resume):/.test(call))).toEqual([]);
+			const failed = readRunEvents(RUN_ID).find((event) => event.type === "restart_failed");
+			expect(failed?.detail).toBe("codex mount did not bind within 5000 ms");
 		});
 
 		it("a mount that exits while binding is a restart failure, not a setup failure", async () => {

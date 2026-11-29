@@ -6,6 +6,7 @@ import {
 	type RunRecord,
 } from "../../auto-run/run-store.js";
 import type { StateReader } from "../../auto-run/state-reader.js";
+import { observeRun } from "../../auto-run/wait.js";
 
 export async function runAutoRunResume(input: {
 	run: string;
@@ -13,6 +14,7 @@ export async function runAutoRunResume(input: {
 	reason?: string;
 	by: "supervisor" | "operator";
 	reader: StateReader;
+	isHostAlive(host: RunRecord["host"]): boolean;
 	resumeWorkflow(record: RunRecord, message: string): Promise<void>;
 	now(): string;
 }): Promise<string> {
@@ -36,8 +38,16 @@ export async function runAutoRunResume(input: {
 	if (awaitingRestartBind(events)) {
 		throw new Error(`auto-run ${record.name} is restarting; wait for the new pair before resuming.`);
 	}
-	const workflow =
-		record.workflowId === null ? null : input.reader.readWorkflow(record.workflowId);
+	const observation = observeRun(record.runId, {
+		reader: input.reader,
+		nowMs: Date.parse(input.now()),
+		isHostAlive: (host) => input.isHostAlive(host),
+	});
+	// Resuming into no pair would spend the resume on a workflow nobody answers.
+	if (!observation.hostAlive) {
+		throw new Error(`auto-run ${record.name} has no live pair; restart it before resuming.`);
+	}
+	const workflow = observation.workflow;
 	if (workflow?.status !== "halted") {
 		throw new Error(
 			`auto-run ${record.name} is not halted (workflow is ${workflow?.status ?? "not started"}).`,

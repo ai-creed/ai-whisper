@@ -1,12 +1,21 @@
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { join } from "node:path";
 import Database from "better-sqlite3";
-import { countEvents, deriveRunState, inLimitWait, rawOutcome } from "../../auto-run/run-state.js";
+import {
+	awaitingRestartResume,
+	countEvents,
+	deriveRunState,
+	inLimitWait,
+	rawOutcome,
+} from "../../auto-run/run-state.js";
 import {
 	appendRunEvent,
 	patchRunRecord,
 	readRunEvents,
 	resolveRun,
+	runDir,
+	type RunEvent,
 	type RunRecord,
 } from "../../auto-run/run-store.js";
 import type { StateReader } from "../../auto-run/state-reader.js";
@@ -16,6 +25,45 @@ import { getSharedSqlitePath } from "../../runtime/state-root.js";
 const RESUMABLE_STATUSES: readonly string[] = ["running", "paused"];
 const KILL_GRACE_MS = 15_000;
 const KILL_POLL_MS = 250;
+const RESTART_LOCK = "restart.lock";
+/** A lock older than this was left by a restart that died; it no longer holds. */
+const STALE_LOCK_MS = 5 * 60_000;
+
+/**
+ * Takes the run's restart lock, so two supervisor sessions cannot both launch a host. Returns the
+ * release function; throws when another restart holds a live lock.
+ */
+function takeRestartLock(record: RunRecord, nowMs: number): () => void {
+	const lock = join(runDir(record.runId), RESTART_LOCK);
+	const take = (): boolean => {
+		try {
+			mkdirSync(lock);
+			return true;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+			return false;
+		}
+	};
+	if (!take()) {
+		let ageMs: number;
+		try {
+			ageMs = nowMs - statSync(lock).mtimeMs;
+		} catch {
+			ageMs = Infinity;
+		}
+		if (ageMs <= STALE_LOCK_MS) {
+			throw new Error(`auto-run ${record.name} is already being restarted.`);
+		}
+		rmSync(lock, { recursive: true, force: true });
+		if (!take()) throw new Error(`auto-run ${record.name} is already being restarted.`);
+	}
+	return () => rmSync(lock, { recursive: true, force: true });
+}
+
+/** The latest `restart` event, when its host halted the workflow for recovery and never resumed it. */
+function unresumedRestart(events: RunEvent[]): RunEvent | null {
+	return awaitingRestartResume(events) ? (events.filter((e) => e.type === "restart").at(-1) ?? null) : null;
+}
 
 export async function runAutoRunRestart(input: {
 	run: string;
@@ -27,6 +75,18 @@ export async function runAutoRunRestart(input: {
 	launchHost(runId: string, mode: "restart"): void;
 }): Promise<string> {
 	const record = resolveRun(input.run);
+	const release = takeRestartLock(record, input.nowMs);
+	try {
+		return await restartLocked(record, input);
+	} finally {
+		release();
+	}
+}
+
+async function restartLocked(
+	record: RunRecord,
+	input: Parameters<typeof runAutoRunRestart>[0],
+): Promise<string> {
 	const observation = observeRun(record.runId, input);
 	const raw = rawOutcome(observation);
 	if (raw?.outcome !== "pair_lost" && raw?.outcome !== "stalled") {
@@ -54,14 +114,20 @@ export async function runAutoRunRestart(input: {
 	const events = readRunEvents(record.runId);
 	const limitWait = inLimitWait(events);
 	const status = observation.workflow?.status ?? "none";
-	const resume = RESUMABLE_STATUSES.includes(status) || (status === "halted" && limitWait);
+	// A previous restart's host halted the workflow for recovery and died before resuming it: that
+	// halt is ours to undo, so the workflow is resumed as the earlier restart would have.
+	const pending = status === "halted" ? unresumedRestart(events) : null;
+	const resume =
+		RESUMABLE_STATUSES.includes(status) || (status === "halted" && limitWait) || pending !== null;
+	const workflowWas =
+		pending && typeof pending.workflowWas === "string" ? pending.workflowWas : status;
 	const at = new Date(input.nowMs).toISOString();
 	if (limitWait) appendRunEvent(record.runId, { at, type: "limit_wait_abandoned" });
 	appendRunEvent(record.runId, {
 		at,
 		type: "restart",
 		resume,
-		workflowWas: status,
+		workflowWas,
 		reason: raw.outcome === "stalled" ? "stalled" : "pair lost",
 	});
 	patchRunRecord(record.runId, { host: null });

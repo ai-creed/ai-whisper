@@ -1,9 +1,10 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import * as pty from "node-pty";
 import { runAutoRunHost, type HostPty } from "../../auto-run/host.js";
 import {
+	isRunId,
 	readRunEvents,
 	readRunRecord,
 	runDir,
@@ -33,24 +34,23 @@ function spawnMount(agent: AutoRunAgent, cwd: string, env: NodeJS.ProcessEnv): H
 	};
 }
 
-function runWhisper(
+export function runWhisper(
 	args: string[],
 	cwd: string,
 	env: NodeJS.ProcessEnv,
-): { exitCode: number; stdout: string } {
-	try {
-		const stdout = execFileSync(process.execPath, [process.argv[1]!, ...args], {
-			cwd,
-			env,
-			encoding: "utf8",
-			stdio: ["ignore", "pipe", "pipe"],
-			timeout: WHISPER_TIMEOUT_MS,
-		});
-		return { exitCode: 0, stdout };
-	} catch (error) {
-		const failed = error as { status?: number | null; stdout?: string | null };
-		return { exitCode: failed.status ?? 1, stdout: failed.stdout ?? "" };
-	}
+): { exitCode: number; stdout: string; stderr: string } {
+	const result = spawnSync(process.execPath, [process.argv[1]!, ...args], {
+		cwd,
+		env,
+		encoding: "utf8",
+		stdio: ["ignore", "pipe", "pipe"],
+		timeout: WHISPER_TIMEOUT_MS,
+	});
+	return {
+		exitCode: result.status ?? 1,
+		stdout: result.stdout ?? "",
+		stderr: `${result.stderr ?? ""}${result.error ? result.error.message : ""}`,
+	};
 }
 
 function runSetup(command: string, cwd: string): { exitCode: number; output: string } {
@@ -87,6 +87,7 @@ export async function runAutoRunHostCommand(
 	runId: string,
 	opts: { restart?: boolean } = {},
 ): Promise<number> {
+	if (!isRunId(runId)) throw new Error(`Invalid auto-run id: ${JSON.stringify(runId)}`);
 	// The host must outlive the terminal of the supervisor that launched it.
 	process.on("SIGHUP", () => undefined);
 	let stopRequested = false;

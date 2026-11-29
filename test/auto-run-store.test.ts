@@ -92,28 +92,45 @@ describe("auto-run run-store", () => {
 	it("readRunRecord returns null for a folder with unparsable run.json, and listRunRecords omits it", () => {
 		const good = makeRecord();
 		writeRunRecord(good);
-		const badDir = runDir("ar_bad");
+		const badDir = runDir("ar_20261129090000_bad");
 		mkdirSync(badDir, { recursive: true });
 		writeFileSync(path.join(badDir, "run.json"), "{not json");
-		expect(readRunRecord("ar_bad")).toBeNull();
+		expect(readRunRecord("ar_20261129090000_bad")).toBeNull();
 		expect(listRunRecords()).toEqual([good]);
 	});
 
 	it("listRunRecords returns newest first", () => {
-		const older = makeRecord({ runId: "ar_1", createdAt: "2026-11-29T10:00:00.000Z" });
-		const newer = makeRecord({ runId: "ar_2", createdAt: "2026-11-29T11:00:00.000Z" });
+		const older = makeRecord({ runId: "ar_20261129100000_1", createdAt: "2026-11-29T10:00:00.000Z" });
+		const newer = makeRecord({ runId: "ar_20261129110000_2", createdAt: "2026-11-29T11:00:00.000Z" });
 		writeRunRecord(older);
 		writeRunRecord(newer);
-		expect(listRunRecords().map((r) => r.runId)).toEqual(["ar_2", "ar_1"]);
+		expect(listRunRecords().map((r) => r.runId)).toEqual(["ar_20261129110000_2", "ar_20261129100000_1"]);
 	});
 
 	it("resolveRun prefers an id, then the newest run with the name, and throws for an unknown name", () => {
-		writeRunRecord(makeRecord({ runId: "ar_1", name: "alpha", createdAt: "2026-11-29T10:00:00.000Z" }));
-		writeRunRecord(makeRecord({ runId: "ar_2", name: "alpha", createdAt: "2026-11-29T11:00:00.000Z" }));
-		writeRunRecord(makeRecord({ runId: "ar_3", name: "ar_1", createdAt: "2026-11-29T12:00:00.000Z" }));
-		expect(resolveRun("ar_1").runId).toBe("ar_1");
-		expect(resolveRun("alpha").runId).toBe("ar_2");
+		writeRunRecord(makeRecord({ runId: "ar_20261129100000_1", name: "alpha", createdAt: "2026-11-29T10:00:00.000Z" }));
+		writeRunRecord(makeRecord({ runId: "ar_20261129110000_2", name: "alpha", createdAt: "2026-11-29T11:00:00.000Z" }));
+		writeRunRecord(makeRecord({ runId: "ar_20261129120000_3", name: "ar_20261129100000_1", createdAt: "2026-11-29T12:00:00.000Z" }));
+		expect(resolveRun("ar_20261129100000_1").runId).toBe("ar_20261129100000_1");
+		expect(resolveRun("alpha").runId).toBe("ar_20261129110000_2");
 		expect(() => resolveRun("nope")).toThrow("No auto-run named nope");
+	});
+
+	it("an id that is not a run id is never joined into a path: resolveRun treats it as a name", () => {
+		writeRunRecord(makeRecord());
+		expect(() => runDir("../../x")).toThrow('Invalid auto-run id: "../../x"');
+		expect(readRunRecord("../../x")).toBeNull();
+		expect(() => resolveRun("../../x")).toThrow("No auto-run named ../../x");
+		expect(readRunEvents("../../x")).toEqual([]);
+	});
+
+	it("listRunRecords skips folders whose name is not a run id", () => {
+		const good = makeRecord();
+		writeRunRecord(good);
+		const stray = path.join(getAutoRunsDir(), "notes");
+		mkdirSync(stray, { recursive: true });
+		writeFileSync(path.join(stray, "run.json"), JSON.stringify(makeRecord({ runId: "notes" })));
+		expect(listRunRecords()).toEqual([good]);
 	});
 
 	it("newRunId formats timestamp and suffix", () => {

@@ -106,13 +106,20 @@ export function rawOutcome(
 	o: RunObservation,
 ): { outcome: WaitOutcome; detail: string } | null {
 	const { workflow } = o;
-	if (countEvents(o.events, "setup_failed") > 0) {
-		return { outcome: "setup_failed", detail: "setup command failed" };
+	const stopped = countEvents(o.events, "stopped") > 0;
+	// A stopped run reads canceled even after a setup failure: `stop` is the operator giving it up.
+	const setupFailed = o.events[lastIndexWhere(o.events, ["setup_failed"])];
+	if (setupFailed && !stopped) {
+		const detail =
+			typeof setupFailed.detail === "string" && setupFailed.detail.trim()
+				? setupFailed.detail
+				: "setup failed";
+		return { outcome: "setup_failed", detail };
 	}
 	if (workflow?.status === "done") {
 		return { outcome: "done", detail: "workflow is done" };
 	}
-	if (workflow?.status === "canceled" || countEvents(o.events, "stopped") > 0) {
+	if (workflow?.status === "canceled" || stopped) {
 		return { outcome: "canceled", detail: "run was canceled" };
 	}
 	if (!o.hostAlive) {
