@@ -115,4 +115,34 @@ describe("cli command wiring", () => {
 		expect(stats).toBeDefined();
 		expect(stats!.options.map((o) => o.long)).toContain("--json");
 	});
+
+	it("registers auto-run subcommands, keeping host hidden from --help", () => {
+		const cli = createCli();
+		const autoRun = cli.commands.find((c) => c.name() === "auto-run");
+		expect(autoRun).toBeDefined();
+		expect(autoRun!.commands.map((c) => c.name()).sort()).toEqual([
+			"host",
+			"list",
+			"park",
+			"start",
+			"stop",
+			"wait",
+		]);
+
+		const help = autoRun!.helpInformation();
+		for (const name of ["start", "wait", "list", "park", "stop"]) {
+			expect(help).toMatch(new RegExp(`^\\s+${name}\\b`, "m"));
+		}
+		expect(help).not.toMatch(/^\s+host\b/m);
+	});
+
+	it("auto-run start accepts only the supported agents", () => {
+		const cli = createCli();
+		const autoRun = cli.commands.find((c) => c.name() === "auto-run")!;
+		const start = autoRun.commands.find((c) => c.name() === "start")!;
+		for (const flag of ["--implementer", "--reviewer"]) {
+			const option = start.options.find((o) => o.long === flag);
+			expect(option?.argChoices).toEqual(["claude", "codex"]);
+		}
+	});
 });

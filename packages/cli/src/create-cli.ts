@@ -2,7 +2,7 @@ import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import type { AgentType } from "@ai-whisper/shared";
 import { createBrokerRuntime } from "@ai-whisper/broker";
-import { Command, Option } from "commander";
+import { Command, InvalidArgumentError, Option } from "commander";
 import { waitForBrokerReady } from "./runtime/wait-for-broker-ready.js";
 import { runCollabMount } from "./commands/collab/mount.js";
 import { runCollabInspect } from "./commands/collab/inspect.js";
@@ -46,6 +46,20 @@ import { buildEnvReport, renderEnvReportText } from "./commands/env/report.js";
 import { connectAgentCommand, connectToWorkspaceBroker } from "./runtime/broker-connect.js";
 import { CollabResolverError } from "./runtime/collab-resolver.js";
 import { resolveCliVersion } from "./runtime/cli-package-info.js";
+import { AUTO_RUN_AGENTS, type AutoRunAgent } from "./auto-run/run-store.js";
+import { createStateReader } from "./auto-run/state-reader.js";
+import { isHostAlive } from "./auto-run/wait.js";
+import { runAutoRunHostCommand } from "./commands/auto-run/host.js";
+import { runAutoRunList } from "./commands/auto-run/list.js";
+import { runAutoRunPark } from "./commands/auto-run/park.js";
+import {
+	formatAutoRunStart,
+	launchAutoRunHost,
+	runAutoRunStart,
+} from "./commands/auto-run/start.js";
+import { runAutoRunStop } from "./commands/auto-run/stop.js";
+import { runAutoRunWait } from "./commands/auto-run/wait.js";
+import { randomBytes } from "node:crypto";
 export { resolveCliVersion } from "./runtime/cli-package-info.js";
 
 interface WorkspaceOpts {
@@ -68,6 +82,20 @@ interface TellOpts {
 
 function collectArtifact(value: string, previous: string[] = []): string[] {
 	return [...previous, value];
+}
+
+/** Wraps an auto-run action so a thrown error prints its message and exits 1. */
+function autoRunAction<Args extends unknown[]>(
+	fn: (...args: Args) => void | Promise<void>,
+): (...args: Args) => Promise<void> {
+	return async (...args) => {
+		try {
+			await fn(...args);
+		} catch (error) {
+			console.error(error instanceof Error ? error.message : String(error));
+			process.exitCode = 1;
+		}
+	};
 }
 
 export function createCli(): Command {
@@ -801,6 +829,169 @@ export function createCli(): Command {
 				await broker.stop();
 			}
 		});
+
+	const autoRun = cli
+		.command("auto-run")
+		.description("Run a spec-driven workflow unattended in its own worktree");
+
+	const agentOption = (flags: string, description: string) =>
+		new Option(flags, description).choices([...AUTO_RUN_AGENTS]);
+
+	autoRun
+		.command("start")
+		.description("Create a worktree and launch a run host for a spec")
+		.requiredOption("--spec <path>", "Spec file path (inside the repo)")
+		.requiredOption("--name <topic>", "Run name (lowercase letters, digits, dashes)")
+		.option("--branch <name>", "Branch name (default feat/<name>)")
+		.option("--base <ref>", "Base ref (default HEAD)")
+		.addOption(agentOption("--implementer <agent>", "Implementer agent (default claude)"))
+		.addOption(agentOption("--reviewer <agent>", "Reviewer agent (default codex)"))
+		.option("--setup <command>", "Command to run in the worktree before the pair starts")
+		.option(
+			"--max-judgement-resumes <n>",
+			"Cap on supervisor judgement resumes (default 2)",
+			(value: string) => {
+				const n = Number(value);
+				if (!Number.isInteger(n) || n < 0) {
+					throw new InvalidArgumentError("Expected a non-negative integer.");
+				}
+				return n;
+			},
+		)
+		.option("--workspace <path>", "Repo to start the run from", process.cwd())
+		.action(
+			autoRunAction(
+				async (
+					opts: WorkspaceOpts & {
+						spec: string;
+						name: string;
+						branch?: string;
+						base?: string;
+						implementer?: AutoRunAgent;
+						reviewer?: AutoRunAgent;
+						setup?: string;
+						maxJudgementResumes?: number;
+					},
+				) => {
+					const result = await runAutoRunStart({
+						cwd: opts.workspace,
+						spec: opts.spec,
+						name: opts.name,
+						...(opts.branch !== undefined ? { branch: opts.branch } : {}),
+						...(opts.base !== undefined ? { base: opts.base } : {}),
+						...(opts.implementer ? { implementer: opts.implementer } : {}),
+						...(opts.reviewer ? { reviewer: opts.reviewer } : {}),
+						...(opts.setup !== undefined ? { setup: opts.setup } : {}),
+						...(opts.maxJudgementResumes !== undefined
+							? { maxJudgementResumes: opts.maxJudgementResumes }
+							: {}),
+						reader: createStateReader(),
+						isHostAlive: (host) => isHostAlive(host),
+						launchHost: launchAutoRunHost,
+						now: () => new Date(),
+						randomHex: () => randomBytes(4).toString("hex"),
+					});
+					console.log(formatAutoRunStart(result));
+				},
+			),
+		);
+
+	autoRun
+		.command("wait")
+		.description("Block while the run is healthy; the exit code reports the outcome")
+		.argument("<run>", "Run id or name")
+		.action(
+			autoRunAction(async (run: string) => {
+				const result = await runAutoRunWait({
+					run,
+					reader: createStateReader(),
+					now: () => Date.now(),
+					sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+					isHostAlive: (host) => isHostAlive(host),
+				});
+				console.log(result.text);
+				process.exitCode = result.exitCode;
+			}),
+		);
+
+	autoRun
+		.command("list")
+		.description("List auto-runs, newest first")
+		.action(
+			autoRunAction(() => {
+				console.log(
+					runAutoRunList({
+						reader: createStateReader(),
+						nowMs: Date.now(),
+						isHostAlive: (host) => isHostAlive(host),
+					}),
+				);
+			}),
+		);
+
+	autoRun
+		.command("park")
+		.description("Record that the run waits for the operator in its current condition")
+		.argument("<run>", "Run id or name")
+		.requiredOption("--reason <text>", "Why the run is parked")
+		.action(
+			autoRunAction((run: string, opts: { reason: string }) => {
+				console.log(
+					runAutoRunPark({
+						run,
+						reason: opts.reason,
+						reader: createStateReader(),
+						nowMs: Date.now(),
+						isHostAlive: (host) => isHostAlive(host),
+					}),
+				);
+			}),
+		);
+
+	autoRun
+		.command("stop")
+		.description("Cancel the workflow and shut the pair down; keeps worktree and branch")
+		.argument("<run>", "Run id or name")
+		.action(
+			autoRunAction(async (run: string) => {
+				console.log(
+					await runAutoRunStop({
+						run,
+						reader: createStateReader(),
+						nowMs: Date.now(),
+						isHostAlive: (host) => isHostAlive(host),
+						cancelWorkflow: async (record) => {
+							const { broker } = await connectToWorkspaceBroker({
+								cwd: record.worktree,
+							});
+							try {
+								await runWorkflowCancel({
+									broker,
+									workflowId: record.workflowId!,
+									now: new Date().toISOString(),
+								});
+							} finally {
+								await broker.stop();
+							}
+						},
+						killHost: (host) => {
+							// Never signal a bare pid: it may have been reused.
+							if (isHostAlive(host)) process.kill(host.pid, "SIGTERM");
+						},
+					}),
+				);
+			}),
+		);
+
+	autoRun
+		.command("host", { hidden: true })
+		.description("Run host process (launched by auto-run start)")
+		.argument("<runId>", "Run id")
+		.action(
+			autoRunAction(async (runId: string) => {
+				process.exitCode = await runAutoRunHostCommand(runId);
+			}),
+		);
 
 	const skill = cli.command("skill").description("Manage bundled agent skills");
 
