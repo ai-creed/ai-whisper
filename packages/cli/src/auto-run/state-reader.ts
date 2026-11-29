@@ -321,13 +321,17 @@ export function createStateReader(
 					})
 					.map((entry) => ({ eventName: entry.event_name, at: entry.created_at }));
 
-				// The verdict comes from the evaluator diagnostics, the source `collab inspect --verdicts`
-				// shows: the latest recorded verdict for the handoff.
+				// The verdict comes from the handoff's own row, which is permanent. The evaluator
+				// diagnostics are swept after 30 days, so they are only a fallback for a handoff whose
+				// column is empty.
 				const handoffs = db
 					.prepare(
 						`SELECT h.handoff_id, p.phase_name, h.round_number, h.handoff_step, h.sender_agent,
 						        h.target_agent, h.request_text, h.created_at, h.handback_text, h.resolved_at,
-						        h.last_activity_at, v.verdict, v.created_at AS verdict_at
+						        h.last_activity_at,
+						        COALESCE(h.evaluator_verdict, v.verdict) AS verdict,
+						        CASE WHEN h.evaluator_verdict IS NOT NULL THEN h.evaluator_evaluated_at
+						             ELSE v.created_at END AS verdict_at
 						 FROM relay_handoff h
 						 LEFT JOIN workflow_phases p ON p.phase_run_id = h.phase_run_id
 						 LEFT JOIN relay_evaluator_diagnostics v ON v.evaluator_id = (

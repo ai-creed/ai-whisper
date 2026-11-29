@@ -784,9 +784,9 @@ describe("timeline against a real database", () => {
 
 	const haltLines = (lines: string[]): string[] => lines.filter((line) => line.includes("] halted"));
 
-	it("readWorkflowHistory returns handoffs with request, handback and verdict", async () => {
-		const { broker, sqlitePath, workflowId } = openBroker(dir);
-		const { handoffId, phaseRunId, chainId } = broker.control.beginPhaseRun({
+	/** A review handoff on a fresh phase run, accepted and handed back; no verdict applied yet. */
+	function handedBackReview(broker: Broker, workflowId: string) {
+		const run = broker.control.beginPhaseRun({
 			workflowId,
 			phaseIndex: 0,
 			phaseName: "spec-refining",
@@ -797,20 +797,41 @@ describe("timeline against a real database", () => {
 			maxRounds: 3,
 			now: at("10:01:00"),
 		});
-		broker.control.acceptRelayHandoff({ handoffId, acceptedAt: at("10:01:05") });
+		broker.control.acceptRelayHandoff({ handoffId: run.handoffId, acceptedAt: at("10:01:05") });
 		broker.control.handoffBackRelay({
-			handoffId,
+			handoffId: run.handoffId,
 			senderAgent: "codex",
 			targetAgent: "claude",
 			requestText: "Not approved: section 2 is vague.",
 			now: at("10:05:00"),
 		});
-		broker.control.recordEvaluatorDiagnostic({
+		return run;
+	}
+
+	function applyFindings(broker: Broker, handoffId: string): void {
+		broker.control.applyOrchestratorVerdict({
 			handoffId,
+			verdict: "findings",
+			confidence: 0.9,
+			reason: "vague",
+			followUpMessage: "Make section 2 concrete.",
+			now: at("10:05:03"),
+		});
+	}
+
+	function recordDiagnostic(
+		broker: Broker,
+		workflowId: string,
+		run: { handoffId: string; phaseRunId: string; chainId: string },
+		verdict: string,
+		now: string,
+	): void {
+		broker.control.recordEvaluatorDiagnostic({
+			handoffId: run.handoffId,
 			collabId: COLLAB_ID,
-			chainId,
+			chainId: run.chainId,
 			workflowId,
-			phaseRunId,
+			phaseRunId: run.phaseRunId,
 			evaluatorBranch: "review",
 			evaluatorPromptKey: "review-loop",
 			handoffStep: "review",
@@ -818,7 +839,7 @@ describe("timeline against a real database", () => {
 			callGroupId: "cg_1",
 			provider: "anthropic",
 			outcome: "ok",
-			verdict: "findings",
+			verdict,
 			confidence: 0.9,
 			reason: "vague",
 			followUpMessageLen: null,
@@ -828,16 +849,14 @@ describe("timeline against a real database", () => {
 			outputTokens: null,
 			promptSample: null,
 			responseSample: null,
-			now: at("10:05:02"),
+			now,
 		});
-		broker.control.applyOrchestratorVerdict({
-			handoffId,
-			verdict: "findings",
-			confidence: 0.9,
-			reason: "vague",
-			followUpMessage: "Make section 2 concrete.",
-			now: at("10:05:03"),
-		});
+	}
+
+	it("readWorkflowHistory returns handoffs with request, handback and verdict", async () => {
+		const { broker, sqlitePath, workflowId } = openBroker(dir);
+		const { handoffId } = handedBackReview(broker, workflowId);
+		applyFindings(broker, handoffId);
 		await broker.stop();
 
 		const history = createStateReader(sqlitePath).readWorkflowHistory(workflowId, [])!;
@@ -864,7 +883,7 @@ describe("timeline against a real database", () => {
 			handbackText: "Not approved: section 2 is vague.",
 			handedBackAt: at("10:05:00"),
 			verdict: "findings",
-			verdictAt: at("10:05:02"),
+			verdictAt: at("10:05:03"),
 		});
 		expect(history.handoffs[1]).toMatchObject({
 			phaseName: "spec-refining",
@@ -879,6 +898,29 @@ describe("timeline against a real database", () => {
 			verdict: null,
 			verdictAt: null,
 		});
+	});
+
+	it("keeps an applied verdict after the evaluator diagnostics are swept", async () => {
+		const { broker, sqlitePath, workflowId } = openBroker(dir);
+		const run = handedBackReview(broker, workflowId);
+		recordDiagnostic(broker, workflowId, run, "findings", at("10:05:02"));
+		applyFindings(broker, run.handoffId);
+		broker.db.prepare("DELETE FROM relay_evaluator_diagnostics").run();
+		await broker.stop();
+
+		const history = createStateReader(sqlitePath).readWorkflowHistory(workflowId, [])!;
+		expect(history.handoffs[0]).toMatchObject({ verdict: "findings", verdictAt: at("10:05:03") });
+	});
+
+	it("falls back to the newest diagnostics verdict when the handoff row has none", async () => {
+		const { broker, sqlitePath, workflowId } = openBroker(dir);
+		const run = handedBackReview(broker, workflowId);
+		recordDiagnostic(broker, workflowId, run, "approve", at("10:05:01"));
+		recordDiagnostic(broker, workflowId, run, "findings", at("10:05:02"));
+		await broker.stop();
+
+		const history = createStateReader(sqlitePath).readWorkflowHistory(workflowId, [])!;
+		expect(history.handoffs[0]).toMatchObject({ verdict: "findings", verdictAt: at("10:05:02") });
 	});
 
 	for (const withHostEvents of [true, false]) {
@@ -923,7 +965,7 @@ describe("timeline against a real database", () => {
 		const name = withHostEvent
 			? "a resumed halt keeps its reason through completion and rebuilds"
 			: "a resumed halt keeps its reason through completion and rebuilds, without the host event";
-		it(name, () => {
+		it(name, async () => {
 			// The reader reads while the broker is still open (WAL), as the host does mid-run.
 			const { broker, sqlitePath, workflowId } = openBroker(dir);
 			writeRunRecord(makeRecord({ workflowId }));
@@ -969,7 +1011,7 @@ describe("timeline against a real database", () => {
 				expect(lines.at(-1)).toMatch(/^\d\d:\d\d:\d\d \[ai-whisper\] workflow done$/);
 				expect(lines.filter((line) => line.endsWith("workflow done"))).toHaveLength(1);
 			} finally {
-				void broker.stop();
+				await broker.stop();
 			}
 		});
 	}

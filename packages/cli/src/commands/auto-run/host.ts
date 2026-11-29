@@ -78,7 +78,7 @@ export async function runAutoRunHostCommand(runId: string): Promise<number> {
 			runSetup,
 			grantTrust: (paths) => grantFolderTrust(paths),
 			reader,
-			onRebuildTimeline: (id) => void rebuildTimeline(id, { reader }),
+			onRebuildTimeline: (id) => rebuildTimeline(id, { reader }),
 			now: () => Date.now(),
 			sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 			env: process.env,
