@@ -1,0 +1,108 @@
+import { execFile } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { defaultTrustConfig, grantFolderTrust, type TrustConfig } from "../packages/cli/src/auto-run/trust.ts";
+
+const execFileAsync = promisify(execFile);
+
+let root: string;
+let config: TrustConfig;
+
+beforeEach(() => {
+	root = mkdtempSync(join(tmpdir(), "auto-run-trust-"));
+	config = {
+		claudeJson: join(root, "claude.json"),
+		codexToml: join(root, "codex", "config.toml"),
+		lockDir: join(root, "locks"),
+	};
+});
+
+afterEach(() => {
+	rmSync(root, { recursive: true, force: true });
+});
+
+interface ClaudeFile {
+	projects: Record<string, Record<string, unknown>>;
+	[key: string]: unknown;
+}
+
+const readClaude = (): ClaudeFile => JSON.parse(readFileSync(config.claudeJson, "utf8")) as ClaudeFile;
+
+describe("defaultTrustConfig", () => {
+	it("points at the real provider configs and the state-root lock dir", () => {
+		const cfg = defaultTrustConfig();
+		expect(cfg.claudeJson).toBe(join(homedir(), ".claude.json"));
+		expect(cfg.codexToml).toBe(join(homedir(), ".codex", "config.toml"));
+		expect(cfg.lockDir.endsWith(join("locks"))).toBe(true);
+	});
+});
+
+describe("grantFolderTrust", () => {
+	it("adds a claude project entry and keeps existing projects and keys", () => {
+		writeFileSync(
+			config.claudeJson,
+			JSON.stringify({ theme: "dark", projects: { "/old": { hasTrustDialogAccepted: true, allowedTools: ["x"] } } }),
+		);
+		grantFolderTrust(["/new"], config);
+		const cfg = readClaude();
+		expect(cfg.theme).toBe("dark");
+		expect(cfg.projects["/old"]).toEqual({ hasTrustDialogAccepted: true, allowedTools: ["x"] });
+		expect(cfg.projects["/new"]).toEqual({ hasTrustDialogAccepted: true });
+	});
+
+	it("sets hasTrustDialogAccepted on an existing entry that had it false", () => {
+		writeFileSync(config.claudeJson, JSON.stringify({ projects: { "/p": { hasTrustDialogAccepted: false, keep: 1 } } }));
+		grantFolderTrust(["/p"], config);
+		expect(readClaude().projects["/p"]).toEqual({ hasTrustDialogAccepted: true, keep: 1 });
+	});
+
+	it("appends a codex table once and does not duplicate it on a second call", () => {
+		mkdirSync(join(root, "codex"), { recursive: true });
+		writeFileSync(config.codexToml, 'model = "x"\n');
+		grantFolderTrust(["/p"], config);
+		grantFolderTrust(["/p"], config);
+		const text = readFileSync(config.codexToml, "utf8");
+		expect(text).toContain('model = "x"');
+		expect(text.split('[projects."/p"]').length - 1).toBe(1);
+		expect(text).toContain('trust_level = "trusted"');
+	});
+
+	it("creates both files when they do not exist", () => {
+		grantFolderTrust(["/p"], config);
+		expect(readClaude().projects["/p"]).toEqual({ hasTrustDialogAccepted: true });
+		expect(readFileSync(config.codexToml, "utf8")).toContain('[projects."/p"]');
+		expect(existsSync(join(config.lockDir, "trust.lock"))).toBe(false);
+	});
+
+	it("breaks a lock older than 30 seconds", () => {
+		const lock = join(config.lockDir, "trust.lock");
+		mkdirSync(lock, { recursive: true });
+		const old = new Date(Date.now() - 60_000);
+		utimesSync(lock, old, old);
+		grantFolderTrust(["/p"], config);
+		expect(readClaude().projects["/p"]).toBeDefined();
+		expect(existsSync(lock)).toBe(false);
+	});
+
+	it("ten concurrent grants for ten paths all land", async () => {
+		const child = join(import.meta.dirname, "fixtures", "auto-run", "grant-trust-child.ts");
+		const tsx = join(import.meta.dirname, "..", "node_modules", ".bin", "tsx");
+		const folders = Array.from({ length: 10 }, (_, i) => `/work/tree-${i}`);
+		await Promise.all(
+			folders.map((folder) =>
+				execFileAsync(process.execPath, ["--import", "tsx", child, config.claudeJson, config.codexToml, config.lockDir, folder], {
+					env: { ...process.env, PATH: `${join(tsx, "..")}:${process.env.PATH ?? ""}` },
+				}),
+			),
+		);
+		const claude = readClaude();
+		const codex = readFileSync(config.codexToml, "utf8");
+		for (const folder of folders) {
+			expect(claude.projects[folder]?.hasTrustDialogAccepted).toBe(true);
+			expect(codex).toContain(`[projects."${folder}"]`);
+		}
+	}, 60_000);
+});
