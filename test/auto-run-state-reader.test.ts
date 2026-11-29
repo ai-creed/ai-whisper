@@ -1,0 +1,106 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { createBrokerRuntime } from "../packages/broker/src/index.ts";
+import { createStateReader } from "../packages/cli/src/auto-run/state-reader.ts";
+
+const COLLAB_ID = "collab_c1";
+const dirs: string[] = [];
+
+afterEach(() => {
+	while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
+});
+
+function build() {
+	const dir = mkdtempSync(join(tmpdir(), "aiw-state-reader-"));
+	dirs.push(dir);
+	const sqlitePath = join(dir, "state.db");
+	const broker = createBrokerRuntime({ sqlitePath, host: "127.0.0.1", port: 4321, runWorkflowDriver: false });
+	broker.control.startCollab({
+		collabId: COLLAB_ID,
+		workspaceRoot: "/work/space",
+		displayName: "c1",
+		orchestratorEnabled: true,
+		orchestratorMaxRounds: 3,
+		now: "2026-04-21T00:00:00Z",
+	});
+	for (const agent of ["claude", "codex"] as const) {
+		broker.control.setSessionBinding({
+			collabId: COLLAB_ID,
+			agentType: agent,
+			sessionId: `session_${agent}`,
+			bindingSource: "adopted",
+			now: "2026-04-21T00:00:00Z",
+		});
+	}
+	const { workflowId } = broker.control.createWorkflow({
+		collabId: COLLAB_ID,
+		workflowType: "spec-driven-development",
+		specPath: "docs/spec.md",
+		roleBindings: { implementer: "claude", reviewer: "codex" },
+		now: "2026-04-21T00:00:00Z",
+	});
+	const beginPhase = () =>
+		broker.control.beginPhaseRun({
+			workflowId,
+			phaseIndex: 0,
+			phaseName: "spec-refining",
+			initialHandoffStep: "review",
+			kickoffText: "Review the spec.",
+			sender: "claude",
+			target: "codex",
+			maxRounds: 5,
+			now: "2026-04-21T00:01:00Z",
+		});
+	return { broker, sqlitePath, workflowId, beginPhase };
+}
+
+describe("createStateReader", () => {
+	it("reads the collab for a workspace and its bound agents", async () => {
+		const { broker, sqlitePath } = build();
+		await broker.stop();
+		const reader = createStateReader(sqlitePath);
+		expect(reader.readCollabForWorkspace("/work/space")).toEqual({
+			collabId: COLLAB_ID,
+			status: expect.any(String),
+		});
+		expect(reader.readCollabForWorkspace("/elsewhere")).toBeNull();
+		expect(reader.readBoundAgents(COLLAB_ID)).toEqual(["claude", "codex"]);
+		expect(reader.readBoundAgents("collab_missing")).toEqual([]);
+	});
+
+	it("reads a workflow with no phase run yet", async () => {
+		const { broker, sqlitePath, workflowId } = build();
+		await broker.stop();
+		const snapshot = createStateReader(sqlitePath).readWorkflow(workflowId);
+		expect(snapshot).toMatchObject({
+			status: "running",
+			haltReason: null,
+			updatedAt: "2026-04-21T00:00:00Z",
+			phaseName: null,
+			round: null,
+			latestPhaseRun: null,
+		});
+		expect(createStateReader(sqlitePath).readWorkflow("wf_missing")).toBeNull();
+	});
+
+	it("reports the phase name, round and latest phase run once a phase run exists", async () => {
+		const { broker, sqlitePath, workflowId, beginPhase } = build();
+		const { phaseRunId } = beginPhase();
+		await broker.stop();
+		const snapshot = createStateReader(sqlitePath).readWorkflow(workflowId);
+		expect(snapshot).toMatchObject({
+			phaseName: "spec-refining",
+			round: 1,
+			latestPhaseRun: { phaseRunId, outcome: null },
+		});
+	});
+
+	it("returns null or empty when the database file does not exist", () => {
+		const reader = createStateReader(join(tmpdir(), "aiw-no-such-dir", "state.db"));
+		expect(reader.readCollabForWorkspace("/work/space")).toBeNull();
+		expect(reader.readBoundAgents(COLLAB_ID)).toEqual([]);
+		expect(reader.readWorkflow("wf_x")).toBeNull();
+	});
+});
