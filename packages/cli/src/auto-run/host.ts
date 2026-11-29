@@ -1,0 +1,275 @@
+import { closeSync, mkdirSync, openSync, writeSync } from "node:fs";
+import { join } from "node:path";
+import { buildMountEnv } from "./mount-env.js";
+import type { WorkflowSnapshot } from "./run-state.js";
+import {
+	appendRunEvent,
+	patchRunRecord,
+	runDir,
+	type AutoRunAgent,
+	type RunEventType,
+	type RunRecord,
+} from "./run-store.js";
+import type { StateReader } from "./state-reader.js";
+
+export interface HostPty {
+	write(data: string): void;
+	onData(cb: (data: string) => void): void;
+	onExit(cb: (e: { exitCode: number }) => void): void;
+	kill(signal?: string): void;
+}
+
+export interface HostDeps {
+	runId: string;
+	spawnMount(agent: AutoRunAgent, cwd: string, env: NodeJS.ProcessEnv): HostPty;
+	runWhisper(args: string[], cwd: string, env: NodeJS.ProcessEnv): { exitCode: number; stdout: string };
+	runSetup(command: string, cwd: string): { exitCode: number; output: string };
+	grantTrust(paths: readonly string[]): void;
+	reader: StateReader;
+	now(): number;
+	sleep(ms: number): Promise<void>;
+	env: NodeJS.ProcessEnv;
+	hostIdentity: { pid: number; startTime: string };
+	onTick?(ctx: HostTickContext): Promise<void>;
+	/** Checked at the top of every poll and while waiting for an agent to bind. */
+	shouldStop?(): boolean;
+	pollMs?: number;
+	bindTimeoutMs?: number;
+}
+
+export interface HostTickContext {
+	record: RunRecord;
+	workflow: WorkflowSnapshot | null;
+	ptys: Record<AutoRunAgent, HostPty>;
+	/** The last 4000 characters of that terminal's output. */
+	recentOutput(agent: AutoRunAgent): string;
+	lastOutputAt(agent: AutoRunAgent): number;
+}
+
+export type HostExit = "done" | "canceled" | "setup_failed" | "agent_exited" | "stopped";
+
+const DEFAULT_POLL_MS = 2000;
+const DEFAULT_BIND_TIMEOUT_MS = 120_000;
+const BIND_POLL_MS = 500;
+const KILL_GRACE_MS = 10_000;
+const KILL_POLL_MS = 200;
+const RECENT_OUTPUT_CHARS = 4000;
+const SETUP_OUTPUT_CHARS = 2000;
+const WORKFLOW_ID_PATTERN = /Workflow started: (wf_[a-z0-9]+)/;
+
+/**
+ * Exits after which the collab is stopped. After `agent_exited` or a thrown error the collab stays
+ * active, so that a restart can mount into the collab that owns the workflow.
+ */
+const STOPS_COLLAB: readonly HostExit[] = ["done", "canceled", "stopped", "setup_failed"];
+
+interface Terminal {
+	pty: HostPty;
+	exited: boolean;
+	recent: string;
+	lastOutputAt: number;
+	logFd: number | null;
+}
+
+class SetupFailure extends Error {}
+
+/**
+ * The run host's lifetime: setup, trust, the pair, the workflow start, then a poll loop that lasts until
+ * the workflow finishes, an agent exits, or the host is asked to stop.
+ */
+export async function runAutoRunHost(deps: HostDeps): Promise<HostExit> {
+	const pollMs = deps.pollMs ?? DEFAULT_POLL_MS;
+	const bindTimeoutMs = deps.bindTimeoutMs ?? DEFAULT_BIND_TIMEOUT_MS;
+	const terminals = new Map<AutoRunAgent, Terminal>();
+	const mountEnv = buildMountEnv(deps.env, deps.runId);
+	const shouldStop = (): boolean => deps.shouldStop?.() ?? false;
+	const event = (type: RunEventType, fields: Record<string, unknown> = {}): void => {
+		appendRunEvent(deps.runId, { at: new Date(deps.now()).toISOString(), type, ...fields });
+	};
+
+	let record = patchRunRecord(deps.runId, { host: deps.hostIdentity });
+	event("host_started", { pid: deps.hostIdentity.pid });
+
+	const spawnTerminal = (agent: AutoRunAgent): void => {
+		const dir = runDir(deps.runId);
+		mkdirSync(dir, { recursive: true });
+		const pty = deps.spawnMount(agent, record.worktree, mountEnv);
+		const terminal: Terminal = {
+			pty,
+			exited: false,
+			recent: "",
+			lastOutputAt: deps.now(),
+			logFd: openSync(join(dir, `mount-${agent}.log`), "a"),
+		};
+		terminals.set(agent, terminal);
+		pty.onData((data) => {
+			terminal.recent = (terminal.recent + data).slice(-RECENT_OUTPUT_CHARS);
+			terminal.lastOutputAt = deps.now();
+			if (terminal.logFd !== null) writeSync(terminal.logFd, data);
+		});
+		pty.onExit(() => {
+			terminal.exited = true;
+		});
+	};
+
+	const exitedAgent = (): AutoRunAgent | null => {
+		for (const [agent, terminal] of terminals) {
+			if (terminal.exited) return agent;
+		}
+		return null;
+	};
+
+	/** Resolves to the collab id once `agent` is bound, or null when asked to stop. */
+	const waitBound = async (agent: AutoRunAgent): Promise<string | null> => {
+		const deadline = deps.now() + bindTimeoutMs;
+		for (;;) {
+			if (shouldStop()) return null;
+			const gone = exitedAgent();
+			if (gone) throw new SetupFailure(`${gone} mount exited before the pair was bound`);
+			const collab = deps.reader.readCollabForWorkspace(record.worktree);
+			if (collab && deps.reader.readBoundAgents(collab.collabId).includes(agent)) {
+				return collab.collabId;
+			}
+			if (deps.now() >= deadline) {
+				throw new SetupFailure(`${agent} mount did not bind within ${bindTimeoutMs} ms`);
+			}
+			await deps.sleep(Math.min(pollMs, BIND_POLL_MS));
+		}
+	};
+
+	const startPairAndWorkflow = async (): Promise<string | null> => {
+		if (record.setupCommand) {
+			const setup = deps.runSetup(record.setupCommand, record.worktree);
+			if (setup.exitCode !== 0) {
+				throw new SetupFailure(
+					`setup command exited ${setup.exitCode}: ${setup.output.slice(-SETUP_OUTPUT_CHARS)}`,
+				);
+			}
+		}
+		deps.grantTrust([record.worktree]);
+
+		let collabId: string | null = null;
+		for (const agent of [record.implementer, record.reviewer]) {
+			spawnTerminal(agent);
+			collabId = await waitBound(agent);
+			if (collabId === null) return null;
+		}
+		record = patchRunRecord(deps.runId, { collabId });
+		event("pair_bound", { collabId });
+
+		const start = deps.runWhisper(
+			[
+				"workflow",
+				"start",
+				"--type",
+				"spec-driven-development",
+				"--spec",
+				join(record.worktree, record.specPath),
+				"--implementer",
+				record.implementer,
+				"--reviewer",
+				record.reviewer,
+			],
+			record.worktree,
+			mountEnv,
+		);
+		const workflowId = WORKFLOW_ID_PATTERN.exec(start.stdout)?.[1];
+		if (!workflowId) {
+			throw new SetupFailure(
+				`workflow start printed no workflow id (exit ${start.exitCode}): ${start.stdout.slice(-SETUP_OUTPUT_CHARS)}`,
+			);
+		}
+		record = patchRunRecord(deps.runId, { workflowId });
+		event("workflow_started", { workflowId });
+		return workflowId;
+	};
+
+	const tickContext = (workflow: WorkflowSnapshot | null): HostTickContext => {
+		const terminal = (agent: AutoRunAgent): Terminal => {
+			const found = terminals.get(agent);
+			if (!found) throw new Error(`No terminal for ${agent}`);
+			return found;
+		};
+		return {
+			record,
+			workflow,
+			ptys: {
+				[record.implementer]: terminal(record.implementer).pty,
+				[record.reviewer]: terminal(record.reviewer).pty,
+			} as Record<AutoRunAgent, HostPty>,
+			recentOutput: (agent) => terminal(agent).recent,
+			lastOutputAt: (agent) => terminal(agent).lastOutputAt,
+		};
+	};
+
+	const run = async (): Promise<HostExit> => {
+		let workflowId: string | null;
+		try {
+			workflowId = await startPairAndWorkflow();
+		} catch (error) {
+			if (!(error instanceof SetupFailure)) throw error;
+			event("setup_failed", { detail: error.message });
+			return "setup_failed";
+		}
+		if (workflowId === null) return "stopped";
+
+		for (;;) {
+			if (shouldStop()) return "stopped";
+			const gone = exitedAgent();
+			if (gone) {
+				event("agent_exited", { agent: gone });
+				return "agent_exited";
+			}
+			const workflow = deps.reader.readWorkflow(workflowId);
+			if (workflow?.status === "done") return "done";
+			if (workflow?.status === "canceled") return "canceled";
+			await deps.onTick?.(tickContext(workflow));
+			await deps.sleep(pollMs);
+		}
+	};
+
+	const killTerminals = async (): Promise<void> => {
+		const kill = (terminal: Terminal, signal?: string): void => {
+			try {
+				terminal.pty.kill(signal);
+			} catch {
+				// Already gone.
+			}
+		};
+		for (const terminal of terminals.values()) kill(terminal);
+		const alive = (): Terminal[] => [...terminals.values()].filter((t) => !t.exited);
+		const deadline = deps.now() + KILL_GRACE_MS;
+		while (alive().length > 0 && deps.now() < deadline) await deps.sleep(KILL_POLL_MS);
+		for (const terminal of alive()) kill(terminal, "SIGKILL");
+		for (const terminal of terminals.values()) {
+			if (terminal.logFd === null) continue;
+			closeSync(terminal.logFd);
+			terminal.logFd = null;
+		}
+	};
+
+	let exit: HostExit | null = null;
+	let failure: unknown = null;
+	try {
+		exit = await run();
+		return exit;
+	} catch (error) {
+		failure = error;
+		throw error;
+	} finally {
+		await killTerminals();
+		if (exit !== null && STOPS_COLLAB.includes(exit)) {
+			try {
+				deps.runWhisper(["collab", "stop"], record.worktree, mountEnv);
+			} catch {
+				// Best effort: the run's outcome is already decided.
+			}
+		}
+		event(
+			"host_exited",
+			exit !== null
+				? { exit }
+				: { exit: "error", error: failure instanceof Error ? failure.message : String(failure) },
+		);
+	}
+}

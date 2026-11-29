@@ -1,0 +1,475 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+	runAutoRunHost,
+	type HostDeps,
+	type HostExit,
+	type HostTickContext,
+} from "../packages/cli/src/auto-run/host.ts";
+import type { WorkflowSnapshot } from "../packages/cli/src/auto-run/run-state.ts";
+import {
+	readRunEvents,
+	readRunRecord,
+	runDir,
+	writeRunRecord,
+	type AutoRunAgent,
+	type RunRecord,
+} from "../packages/cli/src/auto-run/run-store.ts";
+import { createFakePty } from "./helpers/fake-pty.ts";
+
+type FakePty = ReturnType<typeof createFakePty>;
+
+const RUN_ID = "ar_20261129100211_a1b2c3";
+const WORKTREE = "/repo/.worktrees/topic";
+
+function makeRecord(overrides: Partial<RunRecord> = {}): RunRecord {
+	return {
+		runId: RUN_ID,
+		name: "topic",
+		repoRoot: "/repo",
+		worktree: WORKTREE,
+		branch: "feat/topic",
+		baseCommit: "abc123",
+		specPath: "docs/superpowers/specs/spec.md",
+		specSha256: "deadbeef",
+		implementer: "claude",
+		reviewer: "codex",
+		maxJudgementResumes: 2,
+		setupCommand: "pnpm install",
+		createdAt: "2026-11-29T10:02:11.000Z",
+		host: null,
+		collabId: null,
+		workflowId: null,
+		...overrides,
+	};
+}
+
+function snapshot(status: WorkflowSnapshot["status"]): WorkflowSnapshot {
+	return {
+		status,
+		haltReason: status === "halted" ? "needs input" : null,
+		updatedAt: "2026-11-29T10:05:00.000Z",
+		phaseName: "plan-execution",
+		round: 1,
+		latestPhaseRun: null,
+	};
+}
+
+interface HarnessOptions {
+	setupExitCode?: number;
+	/** Agents that never bind. */
+	neverBind?: AutoRunAgent[];
+	workflowStartStdout?: string;
+	/** Status per readWorkflow call; the last entry repeats. */
+	statuses?: Array<WorkflowSnapshot["status"]>;
+	onTick?: (ctx: HostTickContext, tick: number, h: Harness) => Promise<void> | void;
+	shouldStop?: (h: Harness) => boolean;
+}
+
+interface Harness {
+	deps: HostDeps;
+	calls: string[];
+	whisperCalls: string[][];
+	ptys: Partial<Record<AutoRunAgent, FakePty>>;
+	spawns: Array<{ agent: AutoRunAgent; cwd: string; env: NodeJS.ProcessEnv }>;
+	bound: string[];
+	ticks: number;
+	clock: { t: number };
+}
+
+function makeHarness(options: HarnessOptions = {}): Harness {
+	const statuses = options.statuses ?? ["running", "done"];
+	let workflowReads = 0;
+	const h: Harness = {
+		calls: [],
+		whisperCalls: [],
+		ptys: {},
+		spawns: [],
+		bound: [],
+		ticks: 0,
+		clock: { t: Date.parse("2026-11-29T10:03:00.000Z") },
+		deps: undefined as unknown as HostDeps,
+	};
+	h.deps = {
+		runId: RUN_ID,
+		spawnMount(agent, cwd, env) {
+			h.calls.push(`mount:${agent}`);
+			h.spawns.push({ agent, cwd, env });
+			const pty = createFakePty();
+			h.ptys[agent] = pty;
+			if (!options.neverBind?.includes(agent)) h.bound.push(agent);
+			return pty;
+		},
+		runWhisper(args) {
+			h.whisperCalls.push(args);
+			h.calls.push(`whisper:${args.slice(0, 2).join(" ")}`);
+			if (args[0] === "workflow" && args[1] === "start") {
+				return {
+					exitCode: 0,
+					stdout: options.workflowStartStdout ?? "Workflow started: wf_abc123\n",
+				};
+			}
+			return { exitCode: 0, stdout: "" };
+		},
+		runSetup(command) {
+			h.calls.push(`setup:${command}`);
+			return { exitCode: options.setupExitCode ?? 0, output: "setup output" };
+		},
+		grantTrust(paths) {
+			h.calls.push(`trust:${paths.join(",")}`);
+		},
+		reader: {
+			readCollabForWorkspace(workspaceRoot) {
+				return workspaceRoot === WORKTREE ? { collabId: "col_1", status: "active" } : null;
+			},
+			readBoundAgents(collabId) {
+				return collabId === "col_1" ? [...h.bound] : [];
+			},
+			readWorkflow(workflowId) {
+				if (workflowId !== "wf_abc123") return null;
+				const status = statuses[Math.min(workflowReads, statuses.length - 1)]!;
+				workflowReads++;
+				return snapshot(status);
+			},
+		},
+		now: () => h.clock.t,
+		async sleep(ms) {
+			h.clock.t += ms;
+		},
+		env: { PATH: "/bin", AI_WHISPER_AGENT: "claude" },
+		hostIdentity: { pid: 4242, startTime: "Sun Nov 29 10:03:00 2026" },
+		async onTick(ctx) {
+			h.ticks++;
+			await options.onTick?.(ctx, h.ticks, h);
+		},
+		pollMs: 2000,
+		bindTimeoutMs: 120_000,
+		...(options.shouldStop ? { shouldStop: () => options.shouldStop!(h) } : {}),
+	};
+	return h;
+}
+
+function eventTypes(): string[] {
+	return readRunEvents(RUN_ID).map((event) => event.type);
+}
+
+function hostExitedEvent() {
+	return readRunEvents(RUN_ID).find((event) => event.type === "host_exited");
+}
+
+function collabStopped(h: Harness): boolean {
+	return h.whisperCalls.some((args) => args[0] === "collab" && args[1] === "stop");
+}
+
+function expectBothKilled(h: Harness): void {
+	expect(h.ptys.claude!.kills.length).toBeGreaterThan(0);
+	expect(h.ptys.codex!.kills.length).toBeGreaterThan(0);
+}
+
+describe("auto-run host", () => {
+	const originalEnv = process.env.AI_WHISPER_STATE_ROOT;
+	let root: string;
+
+	beforeEach(() => {
+		root = mkdtempSync(path.join(os.tmpdir(), "auto-run-host-"));
+		process.env.AI_WHISPER_STATE_ROOT = root;
+		writeRunRecord(makeRecord());
+	});
+	afterEach(() => {
+		if (originalEnv !== undefined) process.env.AI_WHISPER_STATE_ROOT = originalEnv;
+		else delete process.env.AI_WHISPER_STATE_ROOT;
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	it("runs setup, trust, both mounts and workflow start in order", async () => {
+		const h = makeHarness();
+		expect(await runAutoRunHost(h.deps)).toBe("done");
+		expect(h.calls.slice(0, 5)).toEqual([
+			"setup:pnpm install",
+			`trust:${WORKTREE}`,
+			"mount:claude",
+			"mount:codex",
+			"whisper:workflow start",
+		]);
+		expect(h.whisperCalls[0]).toEqual([
+			"workflow",
+			"start",
+			"--type",
+			"spec-driven-development",
+			"--spec",
+			path.join(WORKTREE, "docs/superpowers/specs/spec.md"),
+			"--implementer",
+			"claude",
+			"--reviewer",
+			"codex",
+		]);
+		for (const spawn of h.spawns) {
+			expect(spawn.cwd).toBe(WORKTREE);
+			expect(spawn.env.AI_WHISPER_AUTO_RUN_ID).toBe(RUN_ID);
+			expect(spawn.env.AI_WHISPER_AGENT).toBeUndefined();
+		}
+		expect(readRunRecord(RUN_ID)).toMatchObject({
+			host: { pid: 4242, startTime: "Sun Nov 29 10:03:00 2026" },
+			collabId: "col_1",
+			workflowId: "wf_abc123",
+		});
+		expect(eventTypes()).toEqual([
+			"host_started",
+			"pair_bound",
+			"workflow_started",
+			"host_exited",
+		]);
+	});
+
+	it("starts the reviewer's mount only after the implementer binds", async () => {
+		writeRunRecord(makeRecord({ implementer: "codex", reviewer: "claude" }));
+		const h = makeHarness({ neverBind: ["codex"] });
+		h.deps.bindTimeoutMs = 5000;
+		expect(await runAutoRunHost(h.deps)).toBe("setup_failed");
+		expect(h.spawns.map((spawn) => spawn.agent)).toEqual(["codex"]);
+	});
+
+	it("skips the setup command when the record has none", async () => {
+		writeRunRecord(makeRecord({ setupCommand: null }));
+		const h = makeHarness();
+		expect(await runAutoRunHost(h.deps)).toBe("done");
+		expect(h.calls.some((call) => call.startsWith("setup:"))).toBe(false);
+	});
+
+	it("returns setup_failed when the setup command exits non-zero, and starts no mount", async () => {
+		const h = makeHarness({ setupExitCode: 1 });
+		expect(await runAutoRunHost(h.deps)).toBe("setup_failed");
+		expect(h.spawns).toEqual([]);
+		const failed = readRunEvents(RUN_ID).find((event) => event.type === "setup_failed");
+		expect(failed?.detail).toEqual(expect.stringContaining("exited 1"));
+	});
+
+	it("returns setup_failed when a mount does not bind within the timeout", async () => {
+		const h = makeHarness({ neverBind: ["codex"] });
+		h.deps.bindTimeoutMs = 5000;
+		expect(await runAutoRunHost(h.deps)).toBe("setup_failed");
+		expect(h.whisperCalls.some((args) => args[0] === "workflow")).toBe(false);
+		const failed = readRunEvents(RUN_ID).find((event) => event.type === "setup_failed");
+		expect(failed?.detail).toEqual(expect.stringContaining("codex"));
+	});
+
+	it("returns setup_failed when a mount exits before binding", async () => {
+		const h = makeHarness({ neverBind: ["claude"] });
+		const sleep = h.deps.sleep.bind(h.deps);
+		h.deps.sleep = async (ms) => {
+			h.ptys.claude?.emitExit(1);
+			await sleep(ms);
+		};
+		expect(await runAutoRunHost(h.deps)).toBe("setup_failed");
+		expect(h.spawns.map((s) => s.agent)).toEqual(["claude"]);
+		const failed = readRunEvents(RUN_ID).find((event) => event.type === "setup_failed");
+		expect(failed?.detail).toEqual(expect.stringContaining("exited"));
+	});
+
+	it("returns setup_failed when workflow start prints no workflow id", async () => {
+		const h = makeHarness({ workflowStartStdout: "something went wrong\n" });
+		expect(await runAutoRunHost(h.deps)).toBe("setup_failed");
+		expect(readRunRecord(RUN_ID)?.workflowId).toBeNull();
+		expect(eventTypes()).toContain("setup_failed");
+		expect(eventTypes()).not.toContain("workflow_started");
+	});
+
+	it("returns done when the workflow becomes done", async () => {
+		const h = makeHarness({ statuses: ["running", "running", "done"] });
+		expect(await runAutoRunHost(h.deps)).toBe("done");
+	});
+
+	it("returns canceled when the workflow is canceled", async () => {
+		const h = makeHarness({ statuses: ["running", "canceled"] });
+		expect(await runAutoRunHost(h.deps)).toBe("canceled");
+	});
+
+	it("stays alive while the workflow is halted or paused", async () => {
+		const h = makeHarness({
+			statuses: ["halted", "halted", "paused", "halted", "halted", "done"],
+		});
+		expect(await runAutoRunHost(h.deps)).toBe("done");
+		expect(h.ticks).toBe(5);
+	});
+
+	it("returns agent_exited when a mount exits mid-run and appends an agent_exited event naming the agent", async () => {
+		const h = makeHarness({
+			statuses: ["running"],
+			onTick: (_ctx, tick, harness) => {
+				if (tick === 2) harness.ptys.codex!.emitExit(1);
+			},
+		});
+		expect(await runAutoRunHost(h.deps)).toBe("agent_exited");
+		const exited = readRunEvents(RUN_ID).find((event) => event.type === "agent_exited");
+		expect(exited?.agent).toBe("codex");
+	});
+
+	it("returns stopped when shouldStop becomes true", async () => {
+		const h = makeHarness({ statuses: ["running"], shouldStop: (harness) => harness.ticks >= 3 });
+		expect(await runAutoRunHost(h.deps)).toBe("stopped");
+		expect(h.ticks).toBe(3);
+		expect(hostExitedEvent()?.exit).toBe("stopped");
+	});
+
+	it("returns stopped when shouldStop becomes true while waiting for an agent to bind", async () => {
+		const h = makeHarness({
+			neverBind: ["codex"],
+			shouldStop: (harness) => harness.spawns.length === 2,
+		});
+		expect(await runAutoRunHost(h.deps)).toBe("stopped");
+		expect(h.whisperCalls.some((args) => args[0] === "workflow")).toBe(false);
+	});
+
+	describe("kills both terminals and appends host_exited on every exit", () => {
+		it("on done", async () => {
+			const h = makeHarness();
+			expect(await runAutoRunHost(h.deps)).toBe("done");
+			expectBothKilled(h);
+			expect(hostExitedEvent()?.exit).toBe("done");
+		});
+
+		it("on agent_exited", async () => {
+			const h = makeHarness({
+				statuses: ["running"],
+				onTick: (_ctx, tick, harness) => {
+					if (tick === 1) harness.ptys.claude!.emitExit(0);
+				},
+			});
+			expect(await runAutoRunHost(h.deps)).toBe("agent_exited");
+			expectBothKilled(h);
+			expect(hostExitedEvent()?.exit).toBe("agent_exited");
+		});
+
+		it("on a thrown error inside the loop, which still reaches the caller", async () => {
+			const h = makeHarness({
+				statuses: ["running"],
+				onTick: (_ctx, tick) => {
+					if (tick === 2) throw new Error("boom");
+				},
+			});
+			await expect(runAutoRunHost(h.deps)).rejects.toThrow("boom");
+			expectBothKilled(h);
+			expect(hostExitedEvent()).toMatchObject({ exit: "error", error: "boom" });
+		});
+
+		it("sends SIGKILL to a terminal still alive 10 s after the first kill", async () => {
+			const h = makeHarness();
+			const start = h.clock.t;
+			await runAutoRunHost(h.deps);
+			expect(h.ptys.claude!.kills).toEqual([undefined, "SIGKILL"]);
+			expect(h.ptys.codex!.kills).toEqual([undefined, "SIGKILL"]);
+			expect(h.clock.t - start).toBeGreaterThanOrEqual(10_000);
+		});
+
+		it("does not SIGKILL a terminal that exits after the first kill", async () => {
+			const h = makeHarness();
+			const spawn = h.deps.spawnMount.bind(h.deps);
+			h.deps.spawnMount = (agent, cwd, env) => {
+				const pty = spawn(agent, cwd, env) as FakePty;
+				pty.kill = (signal?: string) => {
+					pty.kills.push(signal);
+					pty.emitExit(0);
+				};
+				return pty;
+			};
+			await runAutoRunHost(h.deps);
+			expect(h.ptys.claude!.kills).toEqual([undefined]);
+			expect(h.ptys.codex!.kills).toEqual([undefined]);
+		});
+	});
+
+	describe("stops the collab on done, canceled, stopped and setup_failed", () => {
+		const cases: Array<[HostExit, HarnessOptions]> = [
+			["done", { statuses: ["done"] }],
+			["canceled", { statuses: ["canceled"] }],
+			["stopped", { statuses: ["running"], shouldStop: (h) => h.ticks >= 1 }],
+			["setup_failed", { setupExitCode: 2 }],
+		];
+		for (const [exit, options] of cases) {
+			it(exit, async () => {
+				const h = makeHarness(options);
+				expect(await runAutoRunHost(h.deps)).toBe(exit);
+				expect(collabStopped(h)).toBe(true);
+				expect(h.whisperCalls.at(-1)).toEqual(["collab", "stop"]);
+			});
+		}
+	});
+
+	describe("does not stop the collab on agent_exited or on a thrown error", () => {
+		it("agent_exited", async () => {
+			const h = makeHarness({
+				statuses: ["running"],
+				onTick: (_ctx, _tick, harness) => harness.ptys.claude!.emitExit(1),
+			});
+			expect(await runAutoRunHost(h.deps)).toBe("agent_exited");
+			expect(collabStopped(h)).toBe(false);
+		});
+
+		it("thrown error", async () => {
+			const h = makeHarness({
+				statuses: ["running"],
+				onTick: () => {
+					throw new Error("boom");
+				},
+			});
+			await expect(runAutoRunHost(h.deps)).rejects.toThrow("boom");
+			expect(collabStopped(h)).toBe(false);
+		});
+	});
+
+	it("writes each terminal's output to its mount log", async () => {
+		const h = makeHarness({
+			statuses: ["running", "done"],
+			onTick: (_ctx, _tick, harness) => {
+				harness.ptys.claude!.emitData("hello from claude\r\n");
+				harness.ptys.codex!.emitData("hello from codex\r\n");
+			},
+		});
+		await runAutoRunHost(h.deps);
+		expect(readFileSync(path.join(runDir(RUN_ID), "mount-claude.log"), "utf8")).toBe(
+			"hello from claude\r\n",
+		);
+		expect(readFileSync(path.join(runDir(RUN_ID), "mount-codex.log"), "utf8")).toBe(
+			"hello from codex\r\n",
+		);
+	});
+
+	it("calls onTick once per poll with the live terminals", async () => {
+		const seen: Array<{ status: string | undefined; claude: boolean; codex: boolean }> = [];
+		const recent: string[] = [];
+		const outputAt: number[] = [];
+		const h = makeHarness({
+			statuses: ["running", "halted", "running", "done"],
+			onTick: (ctx, tick, harness) => {
+				seen.push({
+					status: ctx.workflow?.status,
+					claude: ctx.ptys.claude === harness.ptys.claude,
+					codex: ctx.ptys.codex === harness.ptys.codex,
+				});
+				expect(ctx.record.workflowId).toBe("wf_abc123");
+				if (tick === 1) harness.ptys.claude!.emitData("x".repeat(5000) + "tail");
+				if (tick === 2) {
+					recent.push(ctx.recentOutput("claude"));
+					outputAt.push(ctx.lastOutputAt("claude"));
+				}
+			},
+		});
+		const tickAt: number[] = [];
+		const sleep = h.deps.sleep.bind(h.deps);
+		h.deps.sleep = async (ms) => {
+			tickAt.push(h.clock.t);
+			await sleep(ms);
+		};
+		expect(await runAutoRunHost(h.deps)).toBe("done");
+		expect(seen).toEqual([
+			{ status: "running", claude: true, codex: true },
+			{ status: "halted", claude: true, codex: true },
+			{ status: "running", claude: true, codex: true },
+		]);
+		expect(recent[0]).toHaveLength(4000);
+		expect(recent[0]!.endsWith("tail")).toBe(true);
+		expect(outputAt[0]).toBe(tickAt[0]);
+	});
+});
