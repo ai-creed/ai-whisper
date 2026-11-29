@@ -93,13 +93,22 @@ export async function runAutoRunHost(deps: HostDeps): Promise<HostExit> {
 	const spawnTerminal = (agent: AutoRunAgent): void => {
 		const dir = runDir(deps.runId);
 		mkdirSync(dir, { recursive: true });
-		const pty = deps.spawnMount(agent, record.worktree, mountEnv);
+		// The log is opened before the spawn, so nothing can throw between spawning a terminal and
+		// registering it for teardown.
+		const logFd = openSync(join(dir, `mount-${agent}.log`), "a");
+		let pty: HostPty;
+		try {
+			pty = deps.spawnMount(agent, record.worktree, mountEnv);
+		} catch (error) {
+			closeSync(logFd);
+			throw error;
+		}
 		const terminal: Terminal = {
 			pty,
 			exited: false,
 			recent: "",
 			lastOutputAt: deps.now(),
-			logFd: openSync(join(dir, `mount-${agent}.log`), "a"),
+			logFd,
 		};
 		terminals.set(agent, terminal);
 		pty.onData((data) => {
@@ -207,22 +216,24 @@ export async function runAutoRunHost(deps: HostDeps): Promise<HostExit> {
 		try {
 			workflowId = await startPairAndWorkflow();
 		} catch (error) {
-			if (!(error instanceof SetupFailure)) throw error;
-			event("setup_failed", { detail: error.message });
+			// Any error before the workflow started is a setup failure, so the collab is stopped.
+			event("setup_failed", { detail: error instanceof Error ? error.message : String(error) });
 			return "setup_failed";
 		}
 		if (workflowId === null) return "stopped";
 
 		for (;;) {
 			if (shouldStop()) return "stopped";
+			// A finished workflow wins over a mount that exited in the same pass: it must stop its
+			// collab and must not look restartable.
+			const workflow = deps.reader.readWorkflow(workflowId);
+			if (workflow?.status === "done") return "done";
+			if (workflow?.status === "canceled") return "canceled";
 			const gone = exitedAgent();
 			if (gone) {
 				event("agent_exited", { agent: gone });
 				return "agent_exited";
 			}
-			const workflow = deps.reader.readWorkflow(workflowId);
-			if (workflow?.status === "done") return "done";
-			if (workflow?.status === "canceled") return "canceled";
 			await deps.onTick?.(tickContext(workflow));
 			await deps.sleep(pollMs);
 		}

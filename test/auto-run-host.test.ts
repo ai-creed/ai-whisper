@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -274,6 +274,61 @@ describe("auto-run host", () => {
 		expect(readRunRecord(RUN_ID)?.workflowId).toBeNull();
 		expect(eventTypes()).toContain("setup_failed");
 		expect(eventTypes()).not.toContain("workflow_started");
+	});
+
+	describe("treats an error thrown during setup as a setup failure", () => {
+		const expectSetupFailed = async (h: Harness, message: string): Promise<void> => {
+			expect(await runAutoRunHost(h.deps)).toBe("setup_failed");
+			const failed = readRunEvents(RUN_ID).find((event) => event.type === "setup_failed");
+			expect(failed?.detail).toBe(message);
+			expect(collabStopped(h)).toBe(true);
+		};
+
+		it("when grantTrust throws", async () => {
+			const h = makeHarness();
+			h.deps.grantTrust = () => {
+				throw new Error("trust lock timed out");
+			};
+			await expectSetupFailed(h, "trust lock timed out");
+			expect(h.spawns).toEqual([]);
+		});
+
+		it("when spawnMount throws for the second agent after the first bound", async () => {
+			const h = makeHarness();
+			const spawn = h.deps.spawnMount.bind(h.deps);
+			h.deps.spawnMount = (agent, cwd, env) => {
+				if (agent === "codex") throw new Error("pty spawn failed");
+				return spawn(agent, cwd, env);
+			};
+			await expectSetupFailed(h, "pty spawn failed");
+			expect(h.ptys.claude!.kills.length).toBeGreaterThan(0);
+		});
+
+		it("when runSetup throws", async () => {
+			const h = makeHarness();
+			h.deps.runSetup = () => {
+				throw new Error("setup crashed");
+			};
+			await expectSetupFailed(h, "setup crashed");
+		});
+
+		it("when a mount log cannot be opened, before any terminal is spawned", async () => {
+			mkdirSync(path.join(runDir(RUN_ID), "mount-claude.log"), { recursive: true });
+			const h = makeHarness();
+			expect(await runAutoRunHost(h.deps)).toBe("setup_failed");
+			expect(h.spawns).toEqual([]);
+			expect(collabStopped(h)).toBe(true);
+		});
+	});
+
+	it("returns done when a mount exits in the same pass the workflow reads done", async () => {
+		const h = makeHarness({
+			statuses: ["running", "done"],
+			onTick: (_ctx, _tick, harness) => harness.ptys.codex!.emitExit(1),
+		});
+		expect(await runAutoRunHost(h.deps)).toBe("done");
+		expect(collabStopped(h)).toBe(true);
+		expect(eventTypes()).not.toContain("agent_exited");
 	});
 
 	it("returns done when the workflow becomes done", async () => {
