@@ -1,5 +1,16 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -85,6 +96,35 @@ describe("grantFolderTrust", () => {
 		grantFolderTrust(["/p"], config);
 		expect(readClaude().projects["/p"]).toBeDefined();
 		expect(existsSync(lock)).toBe(false);
+	});
+
+	it("keeps the mode of existing config files and creates new ones 0600", () => {
+		mkdirSync(join(root, "codex"), { recursive: true });
+		writeFileSync(config.claudeJson, "{}", { mode: 0o600 });
+		writeFileSync(config.codexToml, 'model = "x"\n', { mode: 0o640 });
+		grantFolderTrust(["/p"], config);
+		expect(statSync(config.claudeJson).mode & 0o777).toBe(0o600);
+		expect(statSync(config.codexToml).mode & 0o777).toBe(0o640);
+
+		const fresh: TrustConfig = { ...config, claudeJson: join(root, "new.json"), codexToml: join(root, "new", "c.toml") };
+		grantFolderTrust(["/p"], fresh);
+		expect(statSync(fresh.claudeJson).mode & 0o777).toBe(0o600);
+		expect(statSync(fresh.codexToml).mode & 0o777).toBe(0o600);
+	});
+
+	it("writes through a symlinked config and leaves the link in place", () => {
+		const real = join(root, "dotfiles");
+		mkdirSync(real);
+		mkdirSync(join(root, "codex"), { recursive: true });
+		writeFileSync(join(real, "claude.json"), "{}");
+		writeFileSync(join(real, "config.toml"), "");
+		symlinkSync(join(real, "claude.json"), config.claudeJson);
+		symlinkSync(join(real, "config.toml"), config.codexToml);
+		grantFolderTrust(["/p"], config);
+		expect(lstatSync(config.claudeJson).isSymbolicLink()).toBe(true);
+		expect(lstatSync(config.codexToml).isSymbolicLink()).toBe(true);
+		expect(readFileSync(join(real, "claude.json"), "utf8")).toContain('"/p"');
+		expect(readFileSync(join(real, "config.toml"), "utf8")).toContain('[projects."/p"]');
 	});
 
 	it("ten concurrent grants for ten paths all land", async () => {

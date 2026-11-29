@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { getStateRoot } from "../runtime/state-root.js";
@@ -61,10 +61,19 @@ function withLock<T>(lockDir: string, fn: () => T): T {
 }
 
 function writeAtomic(path: string, text: string): void {
-	mkdirSync(dirname(path), { recursive: true });
-	const tmp = `${path}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
-	writeFileSync(tmp, text);
-	renameSync(tmp, path);
+	// Write through symlinks (dotfile managers) and keep the operator's file mode; new files are private.
+	const target = existsSync(path) ? realpathSync(path) : path;
+	const mode = existsSync(target) ? statSync(target).mode & 0o777 : 0o600;
+	mkdirSync(dirname(target), { recursive: true });
+	const tmp = `${target}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+	try {
+		writeFileSync(tmp, text, { mode });
+		chmodSync(tmp, mode);
+		renameSync(tmp, target);
+	} catch (error) {
+		rmSync(tmp, { force: true });
+		throw error;
+	}
 }
 
 type ClaudeProjects = Record<string, Record<string, unknown>>;
