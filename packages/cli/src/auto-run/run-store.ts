@@ -8,9 +8,11 @@ import {
 } from "node:fs";
 import { randomBytes } from "node:crypto";
 import path from "node:path";
+import type { AgentType } from "@ai-whisper/shared";
 import { getStateRoot } from "../runtime/state-root.js";
 
-export type AutoRunAgent = "claude" | "codex";
+export const AUTO_RUN_AGENTS = ["claude", "codex"] as const satisfies readonly AgentType[];
+export type AutoRunAgent = (typeof AUTO_RUN_AGENTS)[number];
 
 export interface RunRecord {
 	runId: string;
