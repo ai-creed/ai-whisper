@@ -1,13 +1,24 @@
 import {
+	closeSync,
 	copyFileSync,
 	mkdirSync,
+	openSync,
 	readdirSync,
 	readFileSync,
+	readSync,
 	statSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { AUTO_RUN_AGENTS, runDir, type AutoRunAgent, type RunRecord } from "./run-store.js";
+import {
+	AUTO_RUN_AGENTS,
+	readRunEvents,
+	runDir,
+	type AutoRunAgent,
+	type RunEvent,
+	type RunEventType,
+	type RunRecord,
+} from "./run-store.js";
 
 export interface TimelineEntry {
 	at: string;
@@ -102,6 +113,12 @@ export function parseCodexRollout(lines: Iterable<string>, agent: AutoRunAgent):
 	return entries;
 }
 
+const SUBAGENTS_DIR = "subagents";
+/** A file's cwd is decided from this much of its head; a transcript states it in its first lines. */
+const HEAD_BYTES = 64 * 1024;
+/** Transcripts written this long after the run's host exited still belong to the run. */
+const AFTER_EXIT_MS = 5 * 60_000;
+
 function walk(dir: string, accept: (name: string) => boolean, out: string[]): void {
 	let dirents;
 	try {
@@ -111,9 +128,26 @@ function walk(dir: string, accept: (name: string) => boolean, out: string[]): vo
 	}
 	for (const dirent of dirents) {
 		const full = path.join(dir, dirent.name);
-		if (dirent.isDirectory()) walk(full, accept, out);
-		else if (dirent.isFile() && accept(dirent.name)) out.push(full);
+		if (dirent.isDirectory()) {
+			// A subagent's transcript is part of its parent session, not a session of its own.
+			if (dirent.name !== SUBAGENTS_DIR) walk(full, accept, out);
+		} else if (dirent.isFile() && accept(dirent.name)) out.push(full);
 	}
+}
+
+/** The complete lines within the first HEAD_BYTES of a file; a line cut off at the limit is dropped. */
+function headLines(file: string): string[] {
+	const buffer = Buffer.alloc(HEAD_BYTES);
+	const fd = openSync(file, "r");
+	let length: number;
+	try {
+		length = readSync(fd, buffer, 0, HEAD_BYTES, 0);
+	} finally {
+		closeSync(fd);
+	}
+	const lines = buffer.subarray(0, length).toString("utf8").split("\n");
+	if (length === HEAD_BYTES) lines.pop();
+	return lines;
 }
 
 function claudeCwd(lines: string[]): string | null {
@@ -134,16 +168,33 @@ function codexCwd(lines: string[]): string | null {
 	return null;
 }
 
+/** Claude Code's project folder name for a working directory: every character other than a letter, digit or dash becomes a dash. */
+export function claudeProjectFolder(cwd: string): string {
+	return cwd.replace(/[^A-Za-z0-9-]/g, "-");
+}
+
+function isDirectory(dir: string): boolean {
+	try {
+		return statSync(dir).isDirectory();
+	} catch {
+		return false;
+	}
+}
+
 export function findTranscriptFiles(input: {
 	home?: string;
 	agent: AutoRunAgent;
 	cwd: string;
 	sinceMs: number;
+	/** Files modified after this are not the run's; no end while the run's host is alive. */
+	untilMs?: number;
 }): string[] {
 	const home = input.home ?? os.homedir();
 	const files: string[] = [];
 	if (input.agent === "claude") {
-		walk(path.join(home, ".claude", "projects"), (name) => name.endsWith(".jsonl"), files);
+		const projects = path.join(home, ".claude", "projects");
+		const own = path.join(projects, claudeProjectFolder(input.cwd));
+		walk(isDirectory(own) ? own : projects, (name) => name.endsWith(".jsonl"), files);
 	} else {
 		walk(
 			path.join(home, ".codex", "sessions"),
@@ -155,13 +206,28 @@ export function findTranscriptFiles(input: {
 	const matches: string[] = [];
 	for (const file of files.sort()) {
 		try {
-			if (statSync(file).mtimeMs < input.sinceMs) continue;
-			if (cwdOf(readFileSync(file, "utf8").split("\n")) === input.cwd) matches.push(file);
+			const { mtimeMs } = statSync(file);
+			if (mtimeMs < input.sinceMs) continue;
+			if (input.untilMs !== undefined && mtimeMs > input.untilMs) continue;
+			if (cwdOf(headLines(file)) === input.cwd) matches.push(file);
 		} catch {
 			continue;
 		}
 	}
 	return matches;
+}
+
+const HOST_EVENTS: readonly RunEventType[] = ["host_started", "host_exited", "restart"];
+
+/**
+ * The end of the run's transcript window: five minutes after its host exited, or none while a host
+ * is (or is about to be) running, that is when the latest host event is not an exit.
+ */
+export function transcriptWindowEnd(events: RunEvent[]): number | undefined {
+	const last = events.filter((e) => HOST_EVENTS.includes(e.type)).at(-1);
+	if (last?.type !== "host_exited") return undefined;
+	const exitedAt = Date.parse(last.at);
+	return Number.isNaN(exitedAt) ? undefined : exitedAt + AFTER_EXIT_MS;
 }
 
 export function copyTranscripts(input: {
@@ -171,6 +237,7 @@ export function copyTranscripts(input: {
 }): { agent: AutoRunAgent; files: string[] }[] {
 	const destDir = path.join(runDir(input.runId), TRANSCRIPTS_DIR);
 	const sinceMs = Date.parse(input.record.createdAt);
+	const untilMs = transcriptWindowEnd(readRunEvents(input.runId));
 	return AUTO_RUN_AGENTS.map((agent) => {
 		const copied: string[] = [];
 		try {
@@ -179,6 +246,7 @@ export function copyTranscripts(input: {
 				agent,
 				cwd: input.record.worktree,
 				sinceMs: Number.isNaN(sinceMs) ? 0 : sinceMs,
+				...(untilMs === undefined ? {} : { untilMs }),
 			});
 			mkdirSync(destDir, { recursive: true });
 			for (const file of found) {

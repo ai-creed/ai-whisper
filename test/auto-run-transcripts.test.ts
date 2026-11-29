@@ -3,13 +3,20 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync
 import os from "node:os";
 import path from "node:path";
 import {
+	claudeProjectFolder,
 	copyTranscripts,
 	findTranscriptFiles,
 	parseClaudeTranscript,
 	parseCodexRollout,
 	readCopiedTranscripts,
+	transcriptWindowEnd,
 } from "../packages/cli/src/auto-run/transcripts.ts";
-import { runDir, type RunRecord } from "../packages/cli/src/auto-run/run-store.ts";
+import {
+	appendRunEvent,
+	readRunEvents,
+	runDir,
+	type RunRecord,
+} from "../packages/cli/src/auto-run/run-store.ts";
 
 const FIXTURES = path.join(import.meta.dirname, "fixtures", "auto-run");
 const claudeLines = () => readFileSync(path.join(FIXTURES, "claude-session.jsonl"), "utf8").split("\n");
@@ -140,6 +147,78 @@ describe("transcript files", () => {
 		const sinceMs = NOW - 60_000;
 		expect(findTranscriptFiles({ home, agent: "claude", cwd: "/work/topic", sinceMs })).toEqual([match]);
 		expect(findTranscriptFiles({ home, agent: "codex", cwd: "/work/topic", sinceMs })).toEqual([codexMatch]);
+	});
+
+	it("claudeProjectFolder encodes a path the way Claude Code names its project folders", () => {
+		expect(claudeProjectFolder("/Users/me/Dev/repo")).toBe("-Users-me-Dev-repo");
+		expect(claudeProjectFolder("/Users/me/Dev/repo/.worktrees/more-search")).toBe(
+			"-Users-me-Dev-repo--worktrees-more-search",
+		);
+		expect(claudeProjectFolder("/private/tmp/x_y z")).toBe("-private-tmp-x-y-z");
+	});
+
+	it("looks only in the worktree's own claude project folder when it exists", () => {
+		const match = put(".claude/projects/-work-topic/a.jsonl", claudeFile, NOW);
+		// Another project's session that happens to name the same cwd is never opened.
+		put(".claude/projects/-work-elsewhere/b.jsonl", claudeFile, NOW);
+		const sinceMs = NOW - 60_000;
+		expect(findTranscriptFiles({ home, agent: "claude", cwd: "/work/topic", sinceMs })).toEqual([match]);
+	});
+
+	it("falls back to every claude project folder when the worktree's folder does not exist", () => {
+		const elsewhere = put(".claude/projects/-renamed-folder/b.jsonl", claudeFile, NOW);
+		put(".claude/projects/-other/c.jsonl", claudeFile.replaceAll("/work/topic", "/work/other"), NOW);
+		expect(findTranscriptFiles({ home, agent: "claude", cwd: "/work/topic", sinceMs: NOW - 60_000 })).toEqual([
+			elsewhere,
+		]);
+	});
+
+	it("decides a file's cwd from its first 64 KB only", () => {
+		const padding = `${JSON.stringify({ type: "summary", summary: "x".repeat(70 * 1024) })}\n`;
+		put(".claude/projects/-work-topic/late.jsonl", padding + claudeFile, NOW);
+		const early = put(".claude/projects/-work-topic/early.jsonl", claudeFile + padding, NOW);
+		put(".codex/sessions/2026/11/29/rollout-late.jsonl", padding + codexFile, NOW);
+		const codexEarly = put(".codex/sessions/2026/11/29/rollout-early.jsonl", codexFile + padding, NOW);
+		const sinceMs = NOW - 60_000;
+		expect(findTranscriptFiles({ home, agent: "claude", cwd: "/work/topic", sinceMs })).toEqual([early]);
+		expect(findTranscriptFiles({ home, agent: "codex", cwd: "/work/topic", sinceMs })).toEqual([codexEarly]);
+	});
+
+	it("skips subagent transcripts", () => {
+		const match = put(".claude/projects/-work-topic/a.jsonl", claudeFile, NOW);
+		put(".claude/projects/-work-topic/a/subagents/agent-1.jsonl", claudeFile, NOW);
+		put(".claude/projects/-other/s/subagents/agent-2.jsonl", claudeFile, NOW);
+		expect(findTranscriptFiles({ home, agent: "claude", cwd: "/work/topic", sinceMs: NOW - 60_000 })).toEqual([
+			match,
+		]);
+		rmSync(path.join(home, ".claude/projects/-work-topic"), { recursive: true });
+		expect(findTranscriptFiles({ home, agent: "claude", cwd: "/work/topic", sinceMs: NOW - 60_000 })).toEqual([]);
+	});
+
+	it("ends the window five minutes after the host exited, and leaves it open while a host runs", () => {
+		const record = makeRecord({ createdAt: new Date(NOW - 3600_000).toISOString() });
+		const exitedAt = NOW - 30 * 60_000;
+		put(".claude/projects/-work-topic/inside.jsonl", claudeFile, exitedAt + 4 * 60_000);
+		put(".claude/projects/-work-topic/after.jsonl", claudeFile, exitedAt + 6 * 60_000);
+		const copied = () =>
+			copyTranscripts({ runId: record.runId, home, record })
+				.find((r) => r.agent === "claude")!
+				.files.map((file) => path.basename(file))
+				.sort();
+		const at = (ms: number) => new Date(ms).toISOString();
+		appendRunEvent(record.runId, { at: at(NOW - 3500_000), type: "host_started" });
+		expect(copied()).toEqual(["claude-after.jsonl", "claude-inside.jsonl"]);
+		rmSync(path.join(runDir(record.runId), "transcripts"), { recursive: true });
+
+		appendRunEvent(record.runId, { at: at(exitedAt), type: "host_exited", exit: "agent_exited" });
+		expect(transcriptWindowEnd(readRunEvents(record.runId))).toBe(exitedAt + 5 * 60_000);
+		expect(copied()).toEqual(["claude-inside.jsonl"]);
+		rmSync(path.join(runDir(record.runId), "transcripts"), { recursive: true });
+
+		// A restart launches a new host: the window is open again.
+		appendRunEvent(record.runId, { at: at(NOW - 60_000), type: "restart" });
+		expect(transcriptWindowEnd(readRunEvents(record.runId))).toBeUndefined();
+		expect(copied()).toEqual(["claude-after.jsonl", "claude-inside.jsonl"]);
 	});
 
 	it("copyTranscripts survives a missing home directory", () => {
