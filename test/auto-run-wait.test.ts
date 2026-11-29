@@ -74,9 +74,15 @@ function stubReader(read: () => WorkflowSnapshot | null): StateReader {
 
 function fakeClock(start = T0) {
 	let now = start;
+	let sleeps = 0;
 	return {
 		now: () => now,
 		sleep: async (ms: number) => {
+			sleeps += 1;
+			if (sleeps > 1000) {
+				throw new Error("fake clock: more than 1000 sleeps — waitForRun did not terminate");
+			}
+			await new Promise((resolve) => setImmediate(resolve));
 			now += ms;
 		},
 	};
@@ -195,11 +201,22 @@ describe("auto-run wait", () => {
 		const r = await wait(() => {
 			polls += 1;
 			if (polls === 3) appendRunEvent(RUN_ID, event("operator_resume"));
-			if (polls >= 3) return workflow({ status: "halted", haltReason: "second" });
+			if (polls === 3) return workflow({ status: "running" });
+			if (polls > 3) {
+				return workflow({
+					status: "halted",
+					haltReason: "second",
+					updatedAt: new Date(T0 + 60_000).toISOString(),
+				});
+			}
 			return halted;
 		});
 		expect(r).toEqual({ outcome: "halted", detail: "second" });
-		expect(polls).toBe(3);
+		expect(polls).toBe(4);
+	});
+
+	it("rejects instead of hanging when no outcome ever appears", async () => {
+		await expect(wait(() => workflow({ status: "paused" }))).rejects.toThrow("did not terminate");
 	});
 
 	it("two concurrent waiters on one run both return the same outcome", async () => {
