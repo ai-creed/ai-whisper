@@ -111,6 +111,8 @@ function zonedInstant(timeZone: string | undefined, year: number, month: number,
 export function parseResetTime(detail: string, nowMs: number): number | null {
 	const m = RESET_TIME.exec(detail);
 	if (!m) return null;
+	// A date this parser does not read ("on Dec 3", "Dec 3", "3 Dec") would make the next-occurrence rule wrong.
+	if (/^\s*(?:on\b|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\d)/i.test(detail.slice(m.index + m[0].length))) return null;
 	const [, weekdayText, hourText, minuteText, meridiem, zone] = m;
 	let hour = Number(hourText);
 	const minute = minuteText === undefined ? 0 : Number(minuteText);
@@ -148,11 +150,15 @@ export interface SeenLimit {
 /** Like UsageLimitWatcher, but reports each separate limit message once, so a later limit is seen after take(). */
 export class RearmingLimitWatcher {
 	private inner = new UsageLimitWatcher();
-	private pending: { detail: string; seenAtMs: number } | null = null;
+	private pending: { detail: string; seenAtMs: number; lastSeenAtMs: number } | null = null;
+	// Tail of the previous chunk, so a repaint split across chunks is still seen while a limit is pending.
+	private carry = "";
 	private last: { detail: string; atMs: number } | null = null;
 
 	feed(chunk: string, nowMs: number): void {
 		this.inner.feed(chunk);
+		if (this.pending) this.refreshPending(chunk, nowMs);
+		else this.carry = "";
 		const hit = this.inner.hit;
 		if (hit === null) return;
 		if (this.pending) {
@@ -166,7 +172,18 @@ export class RearmingLimitWatcher {
 			this.inner = new UsageLimitWatcher();
 			return;
 		}
-		this.pending = { detail: hit, seenAtMs: nowMs };
+		this.pending = { detail: hit, seenAtMs: nowMs, lastSeenAtMs: nowMs };
+		this.carry = "";
+	}
+
+	/** The inner watcher stops reading after the first match, so repaints of a pending limit are scanned here. */
+	private refreshPending(chunk: string, nowMs: number): void {
+		const pending = this.pending;
+		if (!pending) return;
+		const carry = detectUsageLimit(this.carry) === null ? this.carry : "";
+		this.carry = chunk.slice(-60);
+		const seen = detectUsageLimit(carry + chunk);
+		if (seen !== null && (seen.startsWith(pending.detail) || pending.detail.startsWith(seen))) pending.lastSeenAtMs = nowMs;
 	}
 
 	/** A limit seen since the last take(); null otherwise. Clears on take. */
@@ -174,7 +191,7 @@ export class RearmingLimitWatcher {
 		const p = this.pending;
 		if (!p) return null;
 		this.pending = null;
-		this.last = { detail: p.detail, atMs: p.seenAtMs };
+		this.last = { detail: p.detail, atMs: p.lastSeenAtMs };
 		this.inner = new UsageLimitWatcher();
 		return { detail: p.detail, seenAtMs: p.seenAtMs, resetAtMs: parseResetTime(p.detail, p.seenAtMs) };
 	}

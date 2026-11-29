@@ -43,8 +43,9 @@ describe("parseResetTime", () => {
 		process.env.TZ = "UTC";
 		// 4pm Saigon (UTC+7) is 09:00 UTC; now is 10:00 UTC, so it has passed and rolls to tomorrow
 		expect(parseResetTime("You've hit your limit · resets 4pm (Asia/Saigon)", now)).toBe(Date.UTC(2026, 10, 30, 9));
-		// 5pm Saigon is 10:00 UTC, equal to now, so it also rolls
 		expect(parseResetTime("resets 6pm (Asia/Saigon)", now)).toBe(Date.UTC(2026, 10, 29, 11));
+		// 5pm Saigon is 10:00 UTC, equal to now, so it rolls to tomorrow
+		expect(parseResetTime("resets 5pm (Asia/Saigon)", now)).toBe(Date.UTC(2026, 10, 30, 10));
 	});
 	it("handles a zone with daylight saving", () => {
 		process.env.TZ = "UTC";
@@ -54,6 +55,26 @@ describe("parseResetTime", () => {
 	it("reads a weekday prefix as the next such day", () => {
 		process.env.TZ = "UTC";
 		expect(parseResetTime("You've hit your weekly limit · resets Mon 9am", now)).toBe(Date.UTC(2026, 10, 30, 9));
+	});
+	it("reads the other spike formats", () => {
+		process.env.TZ = "UTC";
+		expect(parseResetTime("Claude usage limit reached. Your limit will reset at 3pm.", now)).toBe(Date.UTC(2026, 10, 29, 15));
+		expect(parseResetTime("5-hour limit reached ∙ resets 3pm", now)).toBe(Date.UTC(2026, 10, 29, 15));
+	});
+	it("rolls over a daylight-saving change using the wall clock", () => {
+		process.env.TZ = "UTC";
+		// 2026-10-31 16:00 EDT; New York falls back on 2026-11-01, so 3pm there next day is EST (UTC-5)
+		const before = Date.UTC(2026, 9, 31, 20);
+		expect(parseResetTime("resets 3pm (America/New_York)", before)).toBe(Date.UTC(2026, 10, 1, 20));
+	});
+	it("returns null when the time is followed by a date it does not read", () => {
+		process.env.TZ = "UTC";
+		expect(parseResetTime("resets 3pm on Dec 3", now)).toBeNull();
+		expect(parseResetTime("resets 3pm (Asia/Saigon) on Dec 3", now)).toBeNull();
+		expect(parseResetTime("resets 3pm Dec 3", now)).toBeNull();
+		expect(parseResetTime("resets 3pm 3 Dec", now)).toBeNull();
+		expect(parseResetTime("resets 3pm", now)).toBe(Date.UTC(2026, 10, 29, 15));
+		expect(parseResetTime("resets Mon 9am", now)).toBe(Date.UTC(2026, 10, 30, 9));
 	});
 	it("returns null for garbage, an unknown zone, or no reset hint", () => {
 		expect(parseResetTime("", now)).toBeNull();
@@ -101,6 +122,26 @@ describe("RearmingLimitWatcher", () => {
 		w.take();
 		w.feed(msg, t0 + 61_000);
 		expect(w.take()?.detail).toBe(detectUsageLimit(msg));
+	});
+	it("keeps the repaint window alive for repaints seen while the limit is pending", () => {
+		const w = new RearmingLimitWatcher();
+		w.feed(msg, t0);
+		w.feed(msg, t0 + 50_000);
+		w.feed(msg, t0 + 100_000);
+		expect(w.take()?.seenAtMs).toBe(t0);
+		w.feed(msg, t0 + 110_000);
+		expect(w.take()).toBeNull();
+		// last sighting was +110 s; more than 60 s later it is a new limit
+		w.feed(msg, t0 + 171_000);
+		expect(w.take()?.seenAtMs).toBe(t0 + 171_000);
+	});
+	it("reports a different message right after a pending repaint window", () => {
+		const w = new RearmingLimitWatcher();
+		w.feed(msg, t0);
+		w.feed(msg, t0 + 50_000);
+		w.take();
+		w.feed("You've hit your weekly limit · resets Mon 9am", t0 + 60_000);
+		expect(w.take()?.detail).toContain("weekly limit");
 	});
 	it("reports a limit split across chunks", () => {
 		const w = new RearmingLimitWatcher();
