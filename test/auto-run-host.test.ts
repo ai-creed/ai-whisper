@@ -9,7 +9,10 @@ import {
 	type HostTickContext,
 } from "../packages/cli/src/auto-run/host.ts";
 import { LIMIT_HALT_RESUME_MESSAGE } from "../packages/cli/src/auto-run/limit-constants.ts";
-import type { WorkflowSnapshot } from "../packages/cli/src/auto-run/run-state.ts";
+import { rawOutcome, type WorkflowSnapshot } from "../packages/cli/src/auto-run/run-state.ts";
+import { observeRun } from "../packages/cli/src/auto-run/wait.ts";
+import { stopKeepsCollabFor } from "../packages/cli/src/commands/auto-run/host.ts";
+import { runAutoRunRestart } from "../packages/cli/src/commands/auto-run/restart.ts";
 import {
 	appendRunEvent,
 	readRunEvents,
@@ -601,6 +604,31 @@ describe("auto-run host", () => {
 		expect(hostExitedEvent()?.exit).toBe("terminated");
 	});
 
+	it("stops the collab on a bare signal before the run has a workflow", async () => {
+		const h = makeHarness({
+			neverBind: ["codex"],
+			shouldStop: (harness) => harness.spawns.length === 2,
+		});
+		h.deps.stopKeepsCollab = () => true;
+		expect(await runAutoRunHost(h.deps)).toBe("stopped");
+		expect(collabStopped(h)).toBe(true);
+	});
+
+	it("the real stopKeepsCollab wiring still stops the collab after auto-run stop", async () => {
+		expect(stopKeepsCollabFor(RUN_ID)).toBe(true);
+		const h = makeHarness({
+			statuses: ["running"],
+			onTick: (_ctx, tick) => {
+				if (tick === 1) appendRunEvent(RUN_ID, { at: "2026-11-29T10:04:00.000Z", type: "stopped" });
+			},
+			shouldStop: () => readRunEvents(RUN_ID).some((event) => event.type === "stopped"),
+		});
+		h.deps.stopKeepsCollab = () => stopKeepsCollabFor(RUN_ID);
+		expect(await runAutoRunHost(h.deps)).toBe("stopped");
+		expect(stopKeepsCollabFor(RUN_ID)).toBe(false);
+		expect(collabStopped(h)).toBe(true);
+	});
+
 	describe("restart mode", () => {
 		const restartRecord = (overrides: Partial<RunRecord> = {}): RunRecord =>
 			makeRecord({
@@ -711,6 +739,81 @@ describe("auto-run host", () => {
 			expect(failed?.detail).toBe("restart bound a different collab");
 			expect(h.calls.filter((call) => /^(halt|resume):/.test(call))).toEqual([]);
 			expect(readRunRecord(RUN_ID)?.collabId).toBe("col_old");
+		});
+
+		it("a bind failure keeps the collab, records restart_failed, and the run can be restarted again", async () => {
+			writeRunRecord(restartRecord());
+			const h = restartHarness(
+				{ resume: true, workflowWas: "running", reason: "pair lost" },
+				{ statuses: ["running"], neverBind: ["codex"] },
+			);
+			h.deps.bindTimeoutMs = 5000;
+			expect(await runAutoRunHost(h.deps)).toBe("restart_failed");
+			expect(collabStopped(h)).toBe(false);
+			expect(eventTypes()).not.toContain("setup_failed");
+			const failed = readRunEvents(RUN_ID).find((event) => event.type === "restart_failed");
+			expect(failed?.detail).toEqual(expect.stringContaining("codex mount did not bind"));
+			expect(h.calls.filter((call) => /^(halt|resume):/.test(call))).toEqual([]);
+
+			// The host is gone and the workflow is unfinished: a lost pair, which restart accepts.
+			const observation = observeRun(RUN_ID, { reader: h.deps.reader, nowMs: h.clock.t, isHostAlive: () => false });
+			expect(rawOutcome(observation)?.outcome).toBe("pair_lost");
+			const launched: string[] = [];
+			expect(
+				await runAutoRunRestart({
+					run: RUN_ID,
+					reader: h.deps.reader,
+					nowMs: h.clock.t,
+					isHostAlive: () => false,
+					killHost: async () => undefined,
+					killStrayMounts: async () => undefined,
+					launchHost: (runId, mode) => launched.push(`${runId}:${mode}`),
+				}),
+			).toBe("Restarted auto-run topic (restart 2).");
+			expect(launched).toEqual([`${RUN_ID}:restart`]);
+		});
+
+		it("a mount that exits while binding is a restart failure, not a setup failure", async () => {
+			writeRunRecord(restartRecord());
+			const h = restartHarness(
+				{ resume: true, workflowWas: "running", reason: "pair lost" },
+				{ statuses: ["running"], neverBind: ["claude"] },
+			);
+			const sleep = h.deps.sleep.bind(h.deps);
+			h.deps.sleep = async (ms) => {
+				h.ptys.claude?.emitExit(1);
+				await sleep(ms);
+			};
+			expect(await runAutoRunHost(h.deps)).toBe("restart_failed");
+			expect(collabStopped(h)).toBe(false);
+			expect(eventTypes()).not.toContain("setup_failed");
+		});
+
+		it("does not halt for recovery when the restart saw a halted workflow that was resumed before the pair bound", async () => {
+			writeRunRecord(restartRecord());
+			const h = restartHarness(
+				{ resume: false, workflowWas: "halted", reason: "pair lost" },
+				// The supervisor's resume landed before bind: the live status is running.
+				{ statuses: ["running", "running", "done"] },
+			);
+			expect(await runAutoRunHost(h.deps)).toBe("done");
+			expect(h.calls.filter((call) => /^(halt|resume):/.test(call))).toEqual([]);
+		});
+
+		it("a host that dies between the recovery halt and the resume reads as pair_lost", async () => {
+			writeRunRecord(restartRecord());
+			const h = restartHarness(
+				{ resume: true, workflowWas: "running", reason: "pair lost" },
+				{ statuses: ["running"] },
+			);
+			h.deps.resumeWorkflow = async () => {
+				throw new Error("host killed");
+			};
+			await expect(runAutoRunHost(h.deps)).rejects.toThrow("host killed");
+			expect(collabStopped(h)).toBe(false);
+			const halted = { ...h.deps.reader, readWorkflow: () => ({ ...snapshot("halted"), haltReason: "pair lost" }) };
+			const observation = observeRun(RUN_ID, { reader: halted, nowMs: h.clock.t, isHostAlive: () => false });
+			expect(rawOutcome(observation)).toEqual({ outcome: "pair_lost", detail: "workflow is halted; halted: pair lost" });
 		});
 
 		it("a failing recovery halt ends the host without stopping the collab", async () => {

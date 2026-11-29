@@ -161,6 +161,8 @@ function runEventEntry(event: RunEvent): TimelineEntry | null {
 			return supervisor(`operator decision passed on: "${text(event.message)}"`);
 		case "parked":
 			return supervisor(`parked for the operator: ${text(event.reason)}`);
+		case "restart_failed":
+			return plain(`restart failed: ${text(event.detail)}`);
 		case "agent_exited":
 			return plain(`${text(event.agent)} exited`);
 		default:

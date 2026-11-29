@@ -46,6 +46,7 @@ export type RunEventType =
 	| "operator_resume"
 	| "restart"
 	| "restart_resumed"
+	| "restart_failed"
 	| "stopped"
 	| "limit_wait"
 	| "limit_resumed"

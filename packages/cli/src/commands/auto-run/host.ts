@@ -61,6 +61,14 @@ function runSetup(command: string, cwd: string): { exitCode: number; output: str
 	};
 }
 
+/**
+ * A signal without a `stopped` event (`auto-run restart` replacing this host) keeps the collab; `auto-run
+ * stop` records its event before it signals, so its stop still stops the collab.
+ */
+export function stopKeepsCollabFor(runId: string): boolean {
+	return !readRunEvents(runId).some((event) => event.type === "stopped");
+}
+
 /** Runs `fn` against the broker of the worktree's collab and always releases the handle. */
 async function withWorktreeBroker(
 	worktree: string,
@@ -116,9 +124,7 @@ export async function runAutoRunHostCommand(
 			hostIdentity: { pid: process.pid, startTime: readProcessStartTime(process.pid) ?? "" },
 			// `auto-run stop` before the host recorded its pid sends no signal; its event still counts.
 			shouldStop: () => stopRequested || hasStoppedEvent(),
-			// `auto-run stop` records its event before it signals; a signal without one (`auto-run
-			// restart` replacing this host) must leave the collab for the new host.
-			stopKeepsCollab: () => !hasStoppedEvent(),
+			stopKeepsCollab: () => stopKeepsCollabFor(runId),
 			mode: opts.restart ? "restart" : "start",
 			haltForRecovery: (workflowId, reason) =>
 				withWorktreeBroker(worktree(), (broker) =>

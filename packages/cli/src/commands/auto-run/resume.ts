@@ -1,4 +1,4 @@
-import { countEvents, inLimitWait } from "../../auto-run/run-state.js";
+import { awaitingRestartBind, countEvents, inLimitWait } from "../../auto-run/run-state.js";
 import {
 	appendRunEvent,
 	readRunEvents,
@@ -32,6 +32,9 @@ export async function runAutoRunResume(input: {
 		throw new Error(
 			`auto-run ${record.name} is waiting for a usage limit to reset; the host resumes it.`,
 		);
+	}
+	if (awaitingRestartBind(events)) {
+		throw new Error(`auto-run ${record.name} is restarting; wait for the new pair before resuming.`);
 	}
 	const workflow =
 		record.workflowId === null ? null : input.reader.readWorkflow(record.workflowId);

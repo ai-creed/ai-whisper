@@ -178,7 +178,8 @@ describe("auto-run resume", () => {
 	});
 
 	it("limit and restart events are not counted", async () => {
-		for (const type of ["limit_wait", "limit_resumed", "restart", "limit_wait_expired"] as const) {
+		// The restart's new pair is bound (pair_bound), so the resume is not refused as restarting.
+		for (const type of ["limit_wait", "limit_resumed", "restart", "pair_bound", "limit_wait_expired"] as const) {
 			appendRunEvent("r1", { at: T0, type });
 		}
 		await expect(resume().promise).resolves.toBe(

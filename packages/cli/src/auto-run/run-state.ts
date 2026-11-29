@@ -91,6 +91,16 @@ export function awaitingRestartResume(events: RunEvent[]): boolean {
 	return lastIndexWhere(events, ["restart_resumed"]) < restartAt;
 }
 
+/**
+ * True from a `restart` until its new pair is bound (or its host exits). A halt in that window is
+ * not reported and not resumable: the new host has yet to act on it.
+ */
+export function awaitingRestartBind(events: RunEvent[]): boolean {
+	const restartAt = lastIndexWhere(events, ["restart"]);
+	if (restartAt < 0) return false;
+	return lastIndexWhere(events, ["pair_bound", "host_exited"]) < restartAt;
+}
+
 /** The outcome `wait` would report right now, ignoring parking; null while the run is healthy. */
 export function rawOutcome(
 	o: RunObservation,
@@ -112,7 +122,9 @@ export function rawOutcome(
 	}
 	const limitWait = inLimitWait(o.events);
 	if (workflow?.status === "halted") {
-		if (limitWait || awaitingRestartResume(o.events)) return null;
+		if (limitWait || awaitingRestartBind(o.events) || awaitingRestartResume(o.events)) {
+			return null;
+		}
 		return { outcome: "halted", detail: workflow.haltReason ?? "halted" };
 	}
 	if (

@@ -66,7 +66,8 @@ export type HostExit =
 	| "setup_failed"
 	| "agent_exited"
 	| "stopped"
-	| "terminated";
+	| "terminated"
+	| "restart_failed";
 
 const DEFAULT_POLL_MS = 2000;
 const DEFAULT_BIND_TIMEOUT_MS = 120_000;
@@ -94,6 +95,9 @@ interface Terminal {
 
 class SetupFailure extends Error {}
 
+/** Restart mode: the new mounts bound a collab other than the run's. */
+class ForeignCollab extends SetupFailure {}
+
 /**
  * The run host's lifetime: setup, trust, the pair, the workflow start, then a poll loop that lasts until
  * the workflow finishes, an agent exits, or the host is asked to stop.
@@ -104,7 +108,10 @@ export async function runAutoRunHost(deps: HostDeps): Promise<HostExit> {
 	const terminals = new Map<AutoRunAgent, Terminal>();
 	const mountEnv = buildMountEnv(deps.env, deps.runId);
 	const shouldStop = (): boolean => deps.shouldStop?.() ?? false;
-	const stopExit = (): HostExit => (deps.stopKeepsCollab?.() ? "terminated" : "stopped");
+	// A bare signal keeps the collab only once it owns the run's workflow; before that nothing could
+	// continue in it, so it is stopped as before.
+	const stopExit = (): HostExit =>
+		deps.stopKeepsCollab?.() && record.workflowId ? "terminated" : "stopped";
 	const event = (type: RunEventType, fields: Record<string, unknown> = {}): void => {
 		appendRunEvent(deps.runId, { at: new Date(deps.now()).toISOString(), type, ...fields });
 	};
@@ -230,7 +237,7 @@ export async function runAutoRunHost(deps: HostDeps): Promise<HostExit> {
 		const collabId = await startPair();
 		if (collabId === null) return null;
 		if (deps.reader.readCollabForWorkspace(record.worktree)?.collabId !== record.collabId) {
-			throw new SetupFailure("restart bound a different collab");
+			throw new ForeignCollab("restart bound a different collab");
 		}
 		event("pair_bound", { collabId });
 		return workflowId;
@@ -242,8 +249,16 @@ export async function runAutoRunHost(deps: HostDeps): Promise<HostExit> {
 			.filter((e) => e.type === "restart")
 			.at(-1);
 		const reason = typeof restart?.reason === "string" ? restart.reason : "pair lost";
+		// Decided by what the restart saw, not the live status: a workflow that was halted may have been
+		// resumed by the supervisor since, and must not be halted again.
 		const status = deps.reader.readWorkflow(workflowId)?.status;
-		if (status && RECOVERY_HALT_STATUSES.includes(status)) {
+		const was = typeof restart?.workflowWas === "string" ? restart.workflowWas : null;
+		if (
+			was &&
+			RECOVERY_HALT_STATUSES.includes(was) &&
+			status &&
+			RECOVERY_HALT_STATUSES.includes(status)
+		) {
 			if (!deps.haltForRecovery) throw new Error("restart mode needs haltForRecovery");
 			await deps.haltForRecovery(workflowId, reason);
 		}
@@ -321,9 +336,16 @@ export async function runAutoRunHost(deps: HostDeps): Promise<HostExit> {
 		try {
 			workflowId = restarting ? await rejoinPair() : await startPairAndWorkflow();
 		} catch (error) {
-			// Any error before the workflow started (or, on a restart, before the pair rejoined its
-			// collab) is a setup failure, so the collab is stopped.
-			event("setup_failed", { detail: error instanceof Error ? error.message : String(error) });
+			const detail = error instanceof Error ? error.message : String(error);
+			// On a restart only a foreign collab is a setup failure (that collab is the one stopped).
+			// Any other failure keeps the run's collab: the run reads as a lost pair and can be
+			// restarted again.
+			if (restarting && !(error instanceof ForeignCollab)) {
+				event("restart_failed", { detail });
+				return "restart_failed";
+			}
+			// Any error before the workflow started is a setup failure, so the collab is stopped.
+			event("setup_failed", { detail });
 			return "setup_failed";
 		}
 		if (workflowId === null) return stopExit();

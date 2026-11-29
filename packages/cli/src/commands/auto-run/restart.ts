@@ -156,7 +156,10 @@ export async function killRecordedMounts(
 	if (record.collabId === null) return;
 	const isMountOfRun = (pid: number): boolean => {
 		const command = deps.commandOf(pid);
-		return command !== null && command.includes("collab mount") && command.includes(record.worktree);
+		if (command === null || !command.includes("collab mount")) return false;
+		// The exact argument: a sibling worktree whose path starts with this one must not match.
+		const workspace = `--workspace ${record.worktree}`;
+		return command.endsWith(workspace) || command.includes(`${workspace} `);
 	};
 	await Promise.all(
 		deps.readMountPids(record.collabId).map((pid) => terminate(pid, () => isMountOfRun(pid), deps)),

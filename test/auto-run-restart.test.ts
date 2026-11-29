@@ -14,11 +14,13 @@ import {
 	type RunRecord,
 } from "../packages/cli/src/auto-run/run-store.ts";
 import { createStateReader, type StateReader } from "../packages/cli/src/auto-run/state-reader.ts";
+import { runEventEntries } from "../packages/cli/src/auto-run/timeline.ts";
 import { observeRun } from "../packages/cli/src/auto-run/wait.ts";
 import {
 	killRecordedMounts,
 	runAutoRunRestart,
 } from "../packages/cli/src/commands/auto-run/restart.ts";
+import { runAutoRunResume } from "../packages/cli/src/commands/auto-run/resume.ts";
 
 const T0 = Date.parse("2026-11-29T12:00:00.000Z");
 const WORKTREE = "/repo/.worktrees/nightly";
@@ -258,17 +260,60 @@ describe("auto-run restart", () => {
 		await runAutoRunRestart(deps(workflow()).input);
 		const halted = workflow({ status: "halted", haltReason: "pair lost" });
 		const observe = () => observeRun("r1", { reader: reader(halted), nowMs: T0 + 5000, isHostAlive: () => true });
+		appendRunEvent("r1", { at: new Date(T0 + 3000).toISOString(), type: "pair_bound", collabId: "c1" });
 		expect(rawOutcome(observe())).toBeNull();
 		appendRunEvent("r1", { at: new Date(T0 + 4000).toISOString(), type: "restart_resumed" });
 		expect(rawOutcome(observe())).toEqual({ outcome: "halted", detail: "pair lost" });
 	});
 
-	it("a restart with resume:false reports the halt straight away", async () => {
+	it("a halt is reported only once the restarted pair is bound, and a dead host in that window is pair_lost", async () => {
 		writeRunRecord(record());
 		const halted = workflow({ status: "halted", haltReason: "needs input" });
 		await runAutoRunRestart(deps(halted).input);
-		const o = observeRun("r1", { reader: reader(halted), nowMs: T0 + 5000, isHostAlive: () => true });
-		expect(rawOutcome(o)).toEqual({ outcome: "halted", detail: "needs input" });
+		const observe = (alive: boolean) =>
+			observeRun("r1", { reader: reader(halted), nowMs: T0 + 5000, isHostAlive: () => alive });
+		writeRunRecord(record({ host: { pid: 200, startTime: "t1" } }));
+		expect(rawOutcome(observe(true))).toBeNull();
+		expect(rawOutcome(observe(false))?.outcome).toBe("pair_lost");
+		appendRunEvent("r1", { at: new Date(T0 + 4000).toISOString(), type: "pair_bound", collabId: "c1" });
+		expect(rawOutcome(observe(true))).toEqual({ outcome: "halted", detail: "needs input" });
+	});
+
+	it("auto-run resume is refused while the restarted pair is not bound", async () => {
+		writeRunRecord(record());
+		const halted = workflow({ status: "halted", haltReason: "needs input" });
+		await runAutoRunRestart(deps(halted).input);
+		const resumed: string[] = [];
+		const resume = () =>
+			runAutoRunResume({
+				run: "nightly",
+				message: "Use per-process caching.",
+				reason: "Spec section 4.",
+				by: "supervisor",
+				reader: reader(halted),
+				resumeWorkflow: async (_r, message) => {
+					resumed.push(message);
+				},
+				now: () => new Date(T0 + 5000).toISOString(),
+			});
+		await expect(resume()).rejects.toThrow(
+			"auto-run nightly is restarting; wait for the new pair before resuming.",
+		);
+		expect(resumed).toEqual([]);
+		appendRunEvent("r1", { at: new Date(T0 + 4000).toISOString(), type: "pair_bound", collabId: "c1" });
+		await resume();
+		expect(resumed).toEqual(["Use per-process caching."]);
+	});
+});
+
+describe("restart_failed in the timeline", () => {
+	it("renders as a plain line with its detail", () => {
+		const at = new Date(T0).toISOString();
+		expect(
+			runEventEntries([{ at, type: "restart_failed", detail: "codex mount did not bind within 120000 ms" }]),
+		).toEqual([
+			{ at, actor: "ai-whisper", kind: "event", text: "restart failed: codex mount did not bind within 120000 ms" },
+		]);
 	});
 });
 
@@ -301,6 +346,8 @@ describe("killRecordedMounts", () => {
 		const h = harness({
 			1: mountCommand("claude"),
 			2: mountCommand("codex", "/repo/.worktrees/other"),
+			6: mountCommand("codex", `${WORKTREE}-2`),
+			7: `${mountCommand("codex", `${WORKTREE}-2`)} --verbose`,
 			4: "/bin/zsh",
 			5: null,
 		});
