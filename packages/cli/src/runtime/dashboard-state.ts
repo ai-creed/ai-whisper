@@ -607,7 +607,11 @@ export function buildInspectorState(input: {
 		.map((d) => d.confidence)
 		.filter((c): c is number => typeof c === "number");
 	const declining = confs.length >= 2 && confs[confs.length - 1]! < confs[0]!;
-	const captureBad = input.captureDiags.some((d) => d.captureStatus !== "ok");
+	// A capture held back during an auto-run limit wait is not a capture problem.
+	const captureIssues = input.captureDiags.filter(
+		(d) => d.captureStatus !== "ok" && d.captureStatus !== "auto_run_limit_wait",
+	);
+	const captureBad = captureIssues.length > 0;
 	const rounds = input.snapshot.chain?.currentRound ?? 0;
 	const maxR = input.snapshot.chain?.maxRounds ?? 0;
 	let likelyCause: string;
@@ -619,7 +623,7 @@ export function buildInspectorState(input: {
 	) {
 		likelyCause = `${rounds}/${maxR} rounds, verdict never reached approve, confidence declining → likely under-specified input or maxRounds too low`;
 	} else if (captureBad) {
-		likelyCause = `capture issues (${input.captureDiags.filter((d) => d.captureStatus !== "ok").length}) — provider output may be truncated/low-confidence`;
+		likelyCause = `capture issues (${captureIssues.length}) — provider output may be truncated/low-confidence`;
 	} else if (live.stuck) {
 		likelyCause = `stuck: ${live.why ?? "see status"}`;
 	} else {
