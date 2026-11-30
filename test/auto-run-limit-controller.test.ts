@@ -356,6 +356,56 @@ describe("limit controller", () => {
 		expect(h.resumeWorkflow).toHaveBeenCalledTimes(1);
 	});
 
+	it("a limit shown after an unrelated halt leaves the halt alone", async () => {
+		const h = makeHarness();
+		await h.tick();
+		// The evaluator escalates on max rounds; the halt waits for the supervisor.
+		h.status.value = "halted";
+		await h.tick();
+		h.advance(MINUTE);
+		await hitLimit(h);
+		h.advance(HOUR);
+		await h.tick();
+		expect(types()).toEqual([]);
+		expect(h.resumeWorkflow).not.toHaveBeenCalled();
+	});
+
+	it("after a halted resume, a halt with no new limit message is left alone", async () => {
+		const h = makeHarness();
+		h.pauseWorkflow.mockRejectedValueOnce(new Error("broker unreachable"));
+		await hitLimit(h, LIMIT_NO_RESET);
+		h.advance(10 * MINUTE);
+		h.status.value = "halted";
+		await h.tick();
+		h.advance(LIMIT_RETRY_MS);
+		await h.tick();
+		expect(h.resumeWorkflow).toHaveBeenCalledWith(WORKFLOW_ID, LIMIT_HALT_RESUME_MESSAGE);
+		expect(h.status.value).toBe("running");
+		await h.tick();
+		const before = types();
+		// The fresh handoff goes unanswered and the workflow halts again, with no new limit message.
+		h.advance(10 * MINUTE);
+		h.status.value = "halted";
+		await h.tick();
+		h.advance(HOUR);
+		await h.tick();
+		expect(types()).toEqual(before);
+		expect(h.resumeWorkflow).toHaveBeenCalledTimes(1);
+	});
+
+	it("does not resume a halt that came after someone else paused the workflow", async () => {
+		const h = makeHarness();
+		h.status.value = "paused";
+		await hitLimit(h);
+		h.status.value = "halted";
+		await h.tick();
+		h.advance(RESET_AT - h.clock.t);
+		await h.tick();
+		expect(h.resumeWorkflow).not.toHaveBeenCalled();
+		expect(h.status.value).toBe("halted");
+		expect(types()).toEqual(["limit_wait", "limit_resumed"]);
+	});
+
 	it("does not resume a workflow that someone else paused", async () => {
 		const h = makeHarness();
 		h.status.value = "paused";

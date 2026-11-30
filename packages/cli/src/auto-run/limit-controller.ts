@@ -121,9 +121,9 @@ interface AgentMemory {
 	limitShownAt: number | null;
 	/** The last output that was the agent's own and not the limit message. */
 	workOutputAt: number | null;
-	/** The last limit taken from the watcher. */
+	/** The last limit taken from the watcher; cleared once a halted resume has used it. */
 	limit: SeenLimit | null;
-	/** When this agent's last limit wait was resumed. */
+	/** When this agent's last limit wait was resumed into a running workflow (the watch). */
 	resumedAt: number | null;
 }
 
@@ -147,6 +147,8 @@ export function createLimitController(deps: LimitControllerDeps): LimitControlle
 	const memory = new Map<AutoRunAgent, AgentMemory>();
 	let state: State = { kind: "idle" };
 	let lastStatus: string | null = null;
+	/** When the current halt happened: the workflow's update time when the controller first saw it halted. */
+	let haltAt: number | null = null;
 
 	const agentMemory = (agent: AutoRunAgent): AgentMemory => {
 		let found = memory.get(agent);
@@ -227,11 +229,14 @@ export function createLimitController(deps: LimitControllerDeps): LimitControlle
 		}
 	};
 
+	/** True when the limit was seen at or before the current halt, so it can have caused it. */
+	const limitBeforeHalt = (limit: SeenLimit): boolean => haltAt !== null && limit.seenAtMs <= haltAt;
+
 	/** The agent whose recent limit explains a halt that just arrived, if any. */
 	const limitHaltAgent = (ctx: HostTickContext, nowMs: number): AutoRunAgent | null => {
 		for (const agent of [ctx.record.implementer, ctx.record.reviewer]) {
 			const m = agentMemory(agent);
-			if (!m.limit) continue;
+			if (!m.limit || !limitBeforeHalt(m.limit)) continue;
 			const anchor = Math.max(m.limit.seenAtMs, m.resumedAt ?? -Infinity);
 			if (nowMs - anchor > LIMIT_HALT_WINDOW_MS) continue;
 			if (outputSince(agent, anchor)) continue;
@@ -263,7 +268,8 @@ export function createLimitController(deps: LimitControllerDeps): LimitControlle
 		if (nowMs < wait.targetMs) return;
 
 		const halted = status === "halted";
-		if (halted || (status === "paused" && wait.workflowWas !== "paused")) {
+		// A workflow someone else paused is theirs to resume, and so is a halt that came after it.
+		if (wait.workflowWas !== "paused" && (halted || status === "paused")) {
 			try {
 				await deps.resumeWorkflow(workflowId, halted ? LIMIT_HALT_RESUME_MESSAGE : undefined);
 			} catch (error) {
@@ -272,9 +278,17 @@ export function createLimitController(deps: LimitControllerDeps): LimitControlle
 			}
 		}
 		event("limit_resumed", { agent: wait.agent });
-		agentMemory(wait.agent).resumedAt = nowMs;
-		// A halted resume sends a fresh handoff, which is its own prompt: there is nothing to watch.
-		state = halted ? { kind: "idle" } : { kind: "watching", agent: wait.agent, resumedAt: nowMs };
+		const m = agentMemory(wait.agent);
+		if (halted) {
+			// A halted resume sends a fresh handoff, which is its own prompt: there is nothing to watch. The
+			// limit is used up, so a later halt counts as a limit halt only after a new limit message.
+			m.limit = null;
+			m.resumedAt = null;
+			state = { kind: "idle" };
+			return;
+		}
+		m.resumedAt = nowMs;
+		state = { kind: "watching", agent: wait.agent, resumedAt: nowMs };
 	};
 
 	const tickWatching = (
@@ -319,6 +333,12 @@ export function createLimitController(deps: LimitControllerDeps): LimitControlle
 			const status = workflow.status;
 			const becameHalted = status === "halted" && lastStatus !== "halted";
 			lastStatus = status;
+			if (becameHalted) {
+				const updatedAt = Date.parse(workflow.updatedAt);
+				haltAt = Number.isNaN(updatedAt) ? nowMs : Math.min(updatedAt, nowMs);
+			} else if (status !== "halted") {
+				haltAt = null;
+			}
 			const seen = takeLimits(ctx);
 			if (status === "done" || status === "canceled") return;
 
@@ -329,7 +349,10 @@ export function createLimitController(deps: LimitControllerDeps): LimitControlle
 
 			if (seen) {
 				const { agent, limit } = seen;
-				if (status === "halted" && outputSince(agent, limit.seenAtMs)) return;
+				// A limit shown after the halt, or followed by output, did not cause it.
+				if (status === "halted" && (!limitBeforeHalt(limit) || outputSince(agent, limit.seenAtMs))) {
+					return;
+				}
 				await beginWait(workflowId, agent, limit, status);
 				return;
 			}
