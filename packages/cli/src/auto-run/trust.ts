@@ -164,7 +164,10 @@ function readBasicKey(text: string, start: number): { key: string; end: number }
 			const length = next === "u" ? 4 : next === "U" ? 8 : 2;
 			const hex = text.slice(i + 1, i + 1 + length);
 			if (!/^[0-9A-Fa-f]+$/.test(hex) || hex.length !== length) return null;
-			key += String.fromCodePoint(Number.parseInt(hex, 16));
+			const code = Number.parseInt(hex, 16);
+			// Beyond Unicode, or a surrogate: not a valid key, so not a match.
+			if (code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return null;
+			key += String.fromCodePoint(code);
 			i += length;
 		} else if (next in BASIC_ESCAPES) {
 			key += BASIC_ESCAPES[next];
@@ -179,7 +182,9 @@ function readBasicKey(text: string, start: number): { key: string; end: number }
  * The dotted key of a `[table]` header line, with quotes and escapes resolved, whitespace around the
  * parts and a trailing comment allowed; null for anything else (an `[[array of tables]]` included).
  */
-function tableHeaderKey(line: string): string[] | null {
+function tableHeaderKey(raw: string): string[] | null {
+	// A CRLF file's lines keep their \r after the split on \n.
+	const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
 	let i = 0;
 	const skipSpace = (): void => {
 		while (line[i] === " " || line[i] === "\t") i++;
@@ -255,17 +260,21 @@ function grantCodex(path: string, folders: readonly string[]): void {
 	const pending = codexMissing(path, folders);
 	if (pending.length === 0) return;
 	let text = readCodex(path);
+	// Lines are added in the file's own line ending; a replaced line keeps its own.
+	const cr = text.includes("\r\n") ? "\r" : "";
+	const eol = `${cr}\n`;
 	for (const folder of pending) {
 		const lines = text.split("\n");
 		const table = findCodexTable(lines, folder);
 		if (table === null) {
-			text = `${text.length > 0 && !text.endsWith("\n") ? `${text}\n` : text}\n${codexHeader(folder)}\n${TRUSTED_LINE}\n`;
+			text = `${text.length > 0 && !text.endsWith("\n") ? `${text}${eol}` : text}${eol}${codexHeader(folder)}${eol}${TRUSTED_LINE}${eol}`;
 		} else if (table.trustLine === null) {
-			lines.splice(table.header + 1, 0, TRUSTED_LINE);
+			lines.splice(table.header + 1, 0, `${TRUSTED_LINE}${cr}`);
 			text = lines.join("\n");
 		} else {
-			const indent = TRUST_LINE.exec(lines[table.trustLine]!)![1]!;
-			lines[table.trustLine] = `${indent}${TRUSTED_LINE}`;
+			const old = lines[table.trustLine]!;
+			const indent = TRUST_LINE.exec(old)![1]!;
+			lines[table.trustLine] = `${indent}${TRUSTED_LINE}${old.endsWith("\r") ? "\r" : ""}`;
 			text = lines.join("\n");
 		}
 	}

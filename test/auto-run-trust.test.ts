@@ -149,6 +149,26 @@ describe("grantFolderTrust", () => {
 			);
 		});
 
+		it("keeps a CRLF file's line endings when it replaces, inserts or appends, with one table per folder", () => {
+			const crlf = (text: string): string => text.replace(/\n/g, "\r\n");
+			seed(crlf('model = "x"\n\n[projects."/a"] \ntrust_level = "untrusted"\n\n[projects."/b"]\nnote = 1\n'));
+			grantFolderTrust(["/a", "/b", "/c"], config);
+			expect(read()).toBe(
+				crlf(
+					'model = "x"\n\n[projects."/a"] \ntrust_level = "trusted"\n\n[projects."/b"]\ntrust_level = "trusted"\nnote = 1\n\n[projects."/c"]\ntrust_level = "trusted"\n',
+				),
+			);
+			expect(read()).not.toMatch(/[^\r]\n/);
+			grantFolderTrust(["/a", "/b", "/c"], config);
+			expect(headers(read()).map((h) => h.trim())).toEqual(['[projects."/a"]', '[projects."/b"]', '[projects."/c"]']);
+		});
+
+		it("does not throw on a \\U escape beyond Unicode in a header, and treats it as no match", () => {
+			seed('[projects."\\U00110000"]\ntrust_level = "untrusted"\n');
+			expect(() => grantFolderTrust(["/p"], config)).not.toThrow();
+			expect(read()).toBe('[projects."\\U00110000"]\ntrust_level = "untrusted"\n\n[projects."/p"]\ntrust_level = "trusted"\n');
+		});
+
 		it("still ends the table body at a [[array-of-tables]] header", () => {
 			seed('[projects."/p"]\nother = true\n\n[[profiles]]\ntrust_level = "untrusted"\n');
 			grantFolderTrust(["/p"], config);
