@@ -1,0 +1,146 @@
+import { spawn } from "node:child_process";
+import { deriveRunState } from "../../auto-run/run-state.js";
+import {
+	listRunRecords,
+	newRunId,
+	readRunRecord,
+	writeRunRecord,
+	type AutoRunAgent,
+	type RunRecord,
+} from "../../auto-run/run-store.js";
+import type { StateReader } from "../../auto-run/state-reader.js";
+import { observeRun } from "../../auto-run/wait.js";
+import {
+	prepareWorktree,
+	resolveSpec,
+	validateRunName,
+} from "../../auto-run/worktree.js";
+
+const DEFAULT_IMPLEMENTER: AutoRunAgent = "claude";
+const DEFAULT_REVIEWER: AutoRunAgent = "codex";
+const DEFAULT_MAX_JUDGEMENT_RESUMES = 2;
+const FINISHED_STATES: readonly string[] = ["done", "canceled"];
+
+export interface AutoRunStartInput {
+	cwd: string;
+	spec: string;
+	name: string;
+	branch?: string;
+	base?: string;
+	implementer?: AutoRunAgent;
+	reviewer?: AutoRunAgent;
+	setup?: string;
+	maxJudgementResumes?: number;
+	reader: StateReader;
+	isHostAlive(host: RunRecord["host"]): boolean;
+	launchHost(runId: string): void;
+	now(): Date;
+	randomHex(): string;
+}
+
+// The start steps are synchronous; async keeps the command interface uniform.
+// eslint-disable-next-line @typescript-eslint/require-await
+export async function runAutoRunStart(
+	input: AutoRunStartInput,
+): Promise<{ runId: string; worktree: string; branch: string }> {
+	validateRunName(input.name);
+
+	let earlier: RunRecord | null = null;
+	for (const existing of listRunRecords()) {
+		if (existing.name !== input.name) continue;
+		earlier ??= existing;
+		const state = deriveRunState(
+			observeRun(existing.runId, {
+				reader: input.reader,
+				nowMs: input.now().getTime(),
+				isHostAlive: (host) => input.isHostAlive(host),
+			}),
+		);
+		if (!FINISHED_STATES.includes(state)) {
+			throw new Error(
+				`auto-run ${input.name} is already ${state} (${existing.runId}); stop it or pick another name.`,
+			);
+		}
+	}
+
+	const spec = resolveSpec({ cwd: input.cwd, spec: input.spec });
+	const implementer = input.implementer ?? DEFAULT_IMPLEMENTER;
+	const reviewer = input.reviewer ?? DEFAULT_REVIEWER;
+	if (implementer === reviewer) {
+		throw new Error(
+			`Implementer and reviewer must be different agents (both are ${implementer}).`,
+		);
+	}
+
+	const branch = input.branch ?? `feat/${input.name}`;
+	let prepared: ReturnType<typeof prepareWorktree>;
+	try {
+		prepared = prepareWorktree({
+			repoRoot: spec.repoRoot,
+			name: input.name,
+			branch,
+			base: input.base ?? "HEAD",
+			specPath: spec.specPath,
+			specBytes: spec.bytes,
+		});
+	} catch (error) {
+		// A finished run keeps its worktree and branch, so its name cannot simply be reused.
+		const leftover =
+			error instanceof Error &&
+			(error.message.startsWith("Worktree folder already exists") ||
+				error.message.startsWith("Branch already exists"));
+		if (earlier && leftover) {
+			throw new Error(
+				`auto-run ${input.name}: the earlier run ${earlier.runId} left its worktree ${earlier.worktree} and branch ${earlier.branch}; pick another name, or remove that worktree and branch first.`,
+			);
+		}
+		throw error;
+	}
+
+	const runId = newRunId(input.now(), () => input.randomHex());
+	writeRunRecord({
+		runId,
+		name: input.name,
+		repoRoot: spec.repoRoot,
+		worktree: prepared.worktree,
+		branch,
+		baseCommit: prepared.baseCommit,
+		specPath: spec.specPath,
+		specSha256: spec.sha256,
+		implementer,
+		reviewer,
+		maxJudgementResumes: input.maxJudgementResumes ?? DEFAULT_MAX_JUDGEMENT_RESUMES,
+		setupCommand: input.setup ?? null,
+		createdAt: input.now().toISOString(),
+		host: null,
+		collabId: null,
+		workflowId: null,
+	});
+	input.launchHost(runId);
+	return { runId, worktree: prepared.worktree, branch };
+}
+
+export function formatAutoRunStart(result: {
+	runId: string;
+	worktree: string;
+	branch: string;
+}): string {
+	return [
+		`Auto-run started: ${result.runId}`,
+		`worktree: ${result.worktree}`,
+		`branch: ${result.branch}`,
+	].join("\n");
+}
+
+/** Spawns the detached run host for a run whose record is already written. */
+export function launchAutoRunHost(runId: string, mode: "start" | "restart" = "start"): void {
+	const record = readRunRecord(runId);
+	if (!record) throw new Error(`No auto-run record for ${runId}`);
+	const args = [process.argv[1]!, "auto-run", "host", runId];
+	if (mode === "restart") args.push("--restart");
+	spawn(process.execPath, args, {
+		detached: true,
+		stdio: "ignore",
+		cwd: record.worktree,
+	}).unref();
+}

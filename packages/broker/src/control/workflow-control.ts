@@ -44,6 +44,8 @@ import {
 	resetStrandedOrchestrationForWorkflow,
 	prependToPendingHandoffRequestText,
 	listRelayHandoffsForChain,
+	queryRelayHandoff,
+	failRelayHandoffOnDisconnectTxn,
 } from "../storage/repositories/relay-handoff-repository.js";
 import { upsertRelayTurnState } from "../storage/repositories/relay-turn-state-repository.js";
 import {
@@ -1332,6 +1334,111 @@ export function createWorkflowControl(deps: WorkflowControlDeps) {
 	}
 
 	/**
+	 * Halts a running or paused workflow whose agents are gone so the halted
+	 * resume can start the phase over. Unlike haltWorkflow it also ends the open
+	 * attempt the way an escalate verdict does: the unresolved handoff is failed
+	 * (refusing a late reply or capture), the chain escalated and the phase run
+	 * closed. Halted, done and canceled workflows are left untouched.
+	 */
+	function haltWorkflowForRecovery(input: {
+		workflowId: string;
+		reason: string;
+		now: string;
+	}): { halted: boolean; failedHandoffId: string | null; closedPhaseRunId: string | null } {
+		if (!getWorkflowById(db, input.workflowId)) {
+			throw new Error(`haltWorkflowForRecovery: unknown workflowId ${input.workflowId}`);
+		}
+
+		const tx = db.transaction(() => {
+			const result = {
+				halted: false,
+				failedHandoffId: null as string | null,
+				closedPhaseRunId: null as string | null,
+			};
+			const workflow = getWorkflowById(db, input.workflowId)!;
+			if (workflow.status !== "running" && workflow.status !== "paused") return result;
+
+			const latestRun = getLatestPhaseRunForIndex(db, {
+				workflowId: workflow.workflowId,
+				phaseIndex: workflow.currentPhaseIndex,
+			});
+			const openRun = latestRun && latestRun.endedAt === null ? latestRun : null;
+			const chain = openRun ? getRelayChainRepo(db, openRun.chainId) : null;
+			if (openRun) {
+				// Only the chain's newest handoff can still be unresolved; earlier
+				// ones were handed back before their continuation was created.
+				const latestHandoffId =
+					listRelayHandoffsForChain(db, openRun.chainId).at(-1)?.handoffId ?? null;
+				const latestHandoff = latestHandoffId ? queryRelayHandoff(db, latestHandoffId) : null;
+				if (
+					latestHandoff &&
+					(latestHandoff.status === "pending" ||
+						latestHandoff.status === "deferred" ||
+						latestHandoff.status === "accepted")
+				) {
+					failRelayHandoffOnDisconnectTxn(db, {
+						handoffId: latestHandoff.handoffId,
+						now: input.now,
+					});
+					result.failedHandoffId = latestHandoff.handoffId;
+				}
+				setChainTerminal(db, {
+					chainId: openRun.chainId,
+					status: "escalated",
+					terminalHandoffId: latestHandoffId,
+					terminalReason: input.reason,
+					now: input.now,
+				});
+				closeWorkflowPhaseRun(db, {
+					phaseRunId: openRun.phaseRunId,
+					outcome: "escalated",
+					now: input.now,
+				});
+				result.closedPhaseRunId = openRun.phaseRunId;
+			}
+			setWorkflowStatus(db, {
+				workflowId: workflow.workflowId,
+				status: "halted",
+				haltReason: input.reason,
+				now: input.now,
+			});
+			if (workflow.status === "paused") {
+				updateWorkflowContext(db, {
+					workflowId: workflow.workflowId,
+					patch: { pausedAt: null, pauseSnapshotRef: null },
+					now: input.now,
+				});
+			}
+			if (openRun) {
+				const collab = getCollab(db, workflow.collabId);
+				upsertRelayTurnState(db, {
+					collabId: workflow.collabId,
+					turnOwner: "none",
+					waitingAgent: null,
+					unresolvedHandoffId: null,
+					handoffState: "idle",
+					updatedAt: input.now,
+					orchestratorEnabled: true,
+					currentRound: chain?.currentRound ?? 1,
+					maxRounds: chain?.maxRounds ?? collab?.orchestratorMaxRounds ?? 3,
+					chainStatus: "escalated",
+				});
+			}
+			result.halted = true;
+			return result;
+		});
+		const result = tx.immediate();
+
+		if (result.halted) {
+			events.emit("workflow.halted", {
+				workflowId: input.workflowId,
+				reason: input.reason,
+			});
+		}
+		return result;
+	}
+
+	/**
 	 * Capture the quiesce-boundary snapshot iff the workflow is paused, not yet
 	 * snapshotted, and has no in-flight accepted handoff. Synchronous: the ref is
 	 * persisted before this returns, so a resume right after the boundary always
@@ -1761,6 +1868,7 @@ export function createWorkflowControl(deps: WorkflowControlDeps) {
 		applyOrchestratorVerdict,
 		escalateNoticeHandoff,
 		haltWorkflow,
+		haltWorkflowForRecovery,
 		pauseWorkflow,
 		maybeCaptureQuiesceSnapshot,
 		consumeResumeNotice,

@@ -550,6 +550,17 @@ describe("buildInspectorState — evidence", () => {
 		});
 		expect(s.evidence.likelyCause).toMatch(/capture issues/);
 	});
+	it("a capture held for an auto-run limit wait is listed but is not a capture issue", () => {
+		const s = buildInspectorState({
+			snapshot: { ...liveSnap, chain: { currentRound: 2, maxRounds: 5, status: "active" } },
+			phaseRuns: [], phaseMaxRounds: {}, costRows: [], workflowCreatedAt: "2026-05-20T00:00:00.000Z", chainId: "ch1",
+			evidenceHandoffs: handoffs.slice(0, 1),
+			evaluatorDiags: [], captureDiags: [{ captureStatus: "auto_run_limit_wait", turnConfidence: "low" }],
+			focusedPhaseRunId: "pr2",
+		});
+		expect(s.evidence.diagnostics).toContainEqual({ kind: "capture", text: "capture auto_run_limit_wait · turn low" });
+		expect(s.evidence.likelyCause).not.toMatch(/capture issues/);
+	});
 	it("likelyCause branch 3 (stuck, no escalation/capture) and branch 4 (progressing); empty evidenceHandoffs → items []", () => {
 		const base = {
 			phaseRuns: [], phaseMaxRounds: {}, costRows: [], workflowCreatedAt: "2026-05-20T00:00:00.000Z",

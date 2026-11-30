@@ -1,0 +1,8 @@
+{"timestamp":"2026-11-29T10:02:00.000Z","type":"session_meta","payload":{"id":"s1","cwd":"/work/topic"}}
+{"timestamp":"2026-11-29T10:02:05.000Z","type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"hidden"}]}}
+{"timestamp":"2026-11-29T10:02:10.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Reading the spec."},{"type":"output_text","text":"Then patching."}]}}
+{"timestamp":"2026-11-29T10:02:15.000Z","type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\":[\"bash\",\"-lc\",\"pnpm test\"]}","call_id":"c2"}}
+{"timestamp":"2026-11-29T10:02:16.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"c2","output":"ok"}}
+{"timestamp":"2026-11-29T10:02:20.000Z","type":"response_item","payload":{"type":"custom_tool_call","name":"apply_patch","input":"*** Begin Patch\n*** Add File: widget.ts\n+export const widget = 1; // padding padding padding padding padding padding padding padding padding padding padding\n*** End Patch","call_id":"c1"}}
+{"timestamp":"2026-11-29T10:02:21.000Z","type":"event_msg","payload":{"type":"token_count","info":{}}}
+{"timestamp":"2026-11-29T10:02:22.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"user text"}]}}

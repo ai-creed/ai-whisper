@@ -1573,7 +1573,11 @@ export function createControlService(db: Database.Database, events: BrokerEventB
 			chainId: string | null;
 			workflowId: string | null;
 			targetProvider: AgentType;
-			captureStatus: "ok" | "no_response_captured_confidently" | "no_response_captured";
+			captureStatus:
+				| "ok"
+				| "no_response_captured_confidently"
+				| "no_response_captured"
+				| "auto_run_limit_wait";
 			clipLen: number;
 			turnLen: number;
 			turnConfidence: "high" | "low";

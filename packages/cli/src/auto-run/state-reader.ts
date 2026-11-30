@@ -1,0 +1,482 @@
+import { existsSync } from "node:fs";
+import Database from "better-sqlite3";
+import { getSharedSqlitePath } from "../runtime/state-root.js";
+import type { WorkflowSnapshot } from "./run-state.js";
+import type { AutoRunAgent, RunEvent } from "./run-store.js";
+
+/** One agent's `session_binding` row: a new mount that binds replaces its session id and time. */
+export interface BindingIdentity {
+	state: string;
+	sessionId: string | null;
+	updatedAt: string;
+}
+
+export interface StateReader {
+	readCollabForWorkspace(workspaceRoot: string): { collabId: string; status: string } | null;
+	readBoundAgents(collabId: string): string[];
+	readBinding(collabId: string, agent: AutoRunAgent): BindingIdentity | null;
+	readWorkflow(workflowId: string): WorkflowSnapshot | null;
+}
+
+/**
+ * Wraps a reader so a failed read reports the error and yields the "no data" value instead of
+ * throwing: a poll loop then simply tries again on its next pass.
+ */
+export function tolerantReader(reader: StateReader, onError: (error: unknown) => void): StateReader {
+	const guard = <T>(fallback: T, read: () => T): T => {
+		try {
+			return read();
+		} catch (error) {
+			onError(error);
+			return fallback;
+		}
+	};
+	return {
+		readCollabForWorkspace: (workspaceRoot) =>
+			guard(null, () => reader.readCollabForWorkspace(workspaceRoot)),
+		readBoundAgents: (collabId) => guard([], () => reader.readBoundAgents(collabId)),
+		readBinding: (collabId, agent) => guard(null, () => reader.readBinding(collabId, agent)),
+		readWorkflow: (workflowId) => guard(null, () => reader.readWorkflow(workflowId)),
+	};
+}
+
+export interface HandoffRow {
+	handoffId: string;
+	phaseName: string;
+	round: number;
+	step: string;
+	sender: AutoRunAgent;
+	target: AutoRunAgent;
+	requestText: string;
+	createdAt: string;
+	handbackText: string | null;
+	handedBackAt: string | null;
+	verdict: string | null;
+	verdictAt: string | null;
+}
+
+export interface PhaseRunRow {
+	phaseIndex: number;
+	phaseName: string;
+	startedAt: string;
+	endedAt: string | null;
+	outcome: string | null;
+}
+
+export type LifecycleName = "created" | "paused" | "resumed" | "halted" | "done" | "canceled";
+
+export interface LifecycleRow {
+	at: string;
+	name: LifecycleName;
+	reason: string | null;
+	/** The identity of a halt (`run:<phaseRunId>` or `at:<time>`); null for every other row. */
+	key: string | null;
+}
+
+export interface WorkflowHistory {
+	workflow: {
+		createdAt: string;
+		updatedAt: string;
+		status: WorkflowSnapshot["status"];
+		haltReason: string | null;
+	};
+	phaseRuns: PhaseRunRow[];
+	lifecycle: LifecycleRow[];
+	handoffs: HandoffRow[];
+}
+
+/** The time of the workflow's latest handback, or null when it has none; throws when the database stays busy. */
+export interface HandbackReader {
+	readLastHandbackAt(workflowId: string): string | null;
+}
+
+/** Kept apart from StateReader so callers that only poll status need not provide it. */
+export interface WorkflowHistoryReader {
+	readWorkflowHistory(workflowId: string, runEvents: RunEvent[]): WorkflowHistory | null;
+}
+
+export interface LifecycleSources {
+	workflow: WorkflowHistory["workflow"];
+	/** Source 1: the workflow's outbox rows, oldest first. */
+	outbox: Array<{ eventName: string; at: string }>;
+	/** Source 2: the run's events; only `workflow_status` events are used. */
+	runEvents: RunEvent[];
+	/** Source 3: phase runs that ended escalated, with their chain's terminal reason. */
+	escalatedRuns: Array<{ phaseRunId: string; endedAt: string; reason: string | null }>;
+}
+
+const OUTBOX_NAMES: Record<string, LifecycleName> = {
+	"workflow.created": "created",
+	"workflow.paused": "paused",
+	"workflow.resumed": "resumed",
+	"workflow.canceled": "canceled",
+	"workflow.done": "done",
+};
+
+const timeOf = (iso: string): number => Date.parse(iso);
+
+/**
+ * Merges the four lifecycle sources. Halts are de-duplicated by the identity of the transition
+ * (their key), never by closeness in time: the outbox carries no halts and no natural completion,
+ * and a resume clears the halt reason from the workflow row.
+ */
+export function buildLifecycle(sources: LifecycleSources): LifecycleRow[] {
+	const { workflow } = sources;
+	const fromOutbox: LifecycleRow[] = [];
+	for (const row of sources.outbox) {
+		const name = OUTBOX_NAMES[row.eventName];
+		if (name) fromOutbox.push({ at: row.at, name, reason: null, key: null });
+	}
+
+	const halts = new Map<string, LifecycleRow>();
+	const addHalt = (row: LifecycleRow & { key: string }): void => {
+		const known = halts.get(row.key);
+		if (!known) halts.set(row.key, row);
+		else if (known.reason === null) known.reason = row.reason;
+	};
+	const fromEvents: LifecycleRow[] = [];
+	for (const event of sources.runEvents) {
+		if (event.type !== "workflow_status" || typeof event.statusAt !== "string") continue;
+		const reason = typeof event.haltReason === "string" ? event.haltReason : null;
+		if (event.status === "halted") {
+			const phaseRunId = typeof event.phaseRunId === "string" ? event.phaseRunId : null;
+			addHalt({
+				at: event.statusAt,
+				name: "halted",
+				reason,
+				key: phaseRunId ? `run:${phaseRunId}` : `at:${event.statusAt}`,
+			});
+		} else if (event.status === "done" || event.status === "canceled") {
+			fromEvents.push({ at: event.statusAt, name: event.status, reason, key: null });
+		}
+	}
+	for (const run of sources.escalatedRuns) {
+		addHalt({ at: run.endedAt, name: "halted", reason: run.reason, key: `run:${run.phaseRunId}` });
+	}
+
+	const rows: LifecycleRow[] = [...fromOutbox, ...halts.values()];
+	if (!fromOutbox.some((row) => row.name === "created")) {
+		rows.push({ at: workflow.createdAt, name: "created", reason: null, key: null });
+	}
+
+	if (workflow.status === "halted") {
+		const lastResume = Math.max(
+			-Infinity,
+			...fromOutbox.filter((row) => row.name === "resumed").map((row) => timeOf(row.at)),
+		);
+		const represented = [...halts.values()].some((row) => timeOf(row.at) > lastResume);
+		if (!represented) {
+			rows.push({
+				at: workflow.updatedAt,
+				name: "halted",
+				reason: workflow.haltReason,
+				key: `at:${workflow.updatedAt}`,
+			});
+		}
+	}
+
+	for (const name of ["done", "canceled"] as const) {
+		const current: LifecycleRow[] =
+			workflow.status === name
+				? [{ at: workflow.updatedAt, name, reason: workflow.haltReason, key: null }]
+				: [];
+		const chosen = [...fromOutbox, ...fromEvents, ...current].find((row) => row.name === name);
+		if (chosen && !rows.includes(chosen)) rows.push(chosen);
+	}
+
+	return rows
+		.map((row, index) => ({ row, index }))
+		.sort((a, b) => timeOf(a.row.at) - timeOf(b.row.at) || a.index - b.index)
+		.map(({ row }) => row);
+}
+
+const BUSY_RETRY_MS = 200;
+
+function sleepSync(ms: number): void {
+	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/** SQLITE_BUSY, SQLITE_LOCKED and their extended codes (for example SQLITE_BUSY_SNAPSHOT). */
+export function isBusy(error: unknown): boolean {
+	const code = (error as { code?: unknown } | null)?.code;
+	return (
+		typeof code === "string" && (code.startsWith("SQLITE_BUSY") || code.startsWith("SQLITE_LOCKED"))
+	);
+}
+
+export function createStateReader(
+	sqlitePath: string = getSharedSqlitePath(),
+): StateReader & WorkflowHistoryReader & HandbackReader {
+	function attempt<T>(fn: (db: Database.Database) => T): T {
+		const db = new Database(sqlitePath, { readonly: true, fileMustExist: true });
+		try {
+			db.pragma("busy_timeout = 2000");
+			return fn(db);
+		} finally {
+			db.close();
+		}
+	}
+
+	/** Retries a busy database once; a second busy failure throws, so callers can tell it from absence. */
+	function readStrict<T>(missing: T, fn: (db: Database.Database) => T): T {
+		if (!existsSync(sqlitePath)) return missing;
+		try {
+			return attempt(fn);
+		} catch (error) {
+			if (!isBusy(error)) throw error;
+		}
+		sleepSync(BUSY_RETRY_MS);
+		return attempt(fn);
+	}
+
+	/** Like `readStrict`, but a database that stays busy reads as `fallback`. */
+	function read<T>(fallback: T, fn: (db: Database.Database) => T): T {
+		try {
+			return readStrict(fallback, fn);
+		} catch (error) {
+			if (isBusy(error)) return fallback;
+			throw error;
+		}
+	}
+
+	return {
+		readCollabForWorkspace(workspaceRoot) {
+			return read<{ collabId: string; status: string } | null>(null, (db) => {
+				const row = db
+					.prepare(
+						"SELECT collab_id, status FROM collab WHERE workspace_root = ? AND archived_at IS NULL ORDER BY created_at DESC LIMIT 1",
+					)
+					.get(workspaceRoot) as { collab_id: string; status: string } | undefined;
+				return row ? { collabId: row.collab_id, status: row.status } : null;
+			});
+		},
+
+		readBoundAgents(collabId) {
+			return read<string[]>([], (db) =>
+				(
+					db
+						.prepare(
+							"SELECT agent_type FROM session_binding WHERE collab_id = ? AND binding_state = 'bound' ORDER BY agent_type",
+						)
+						.all(collabId) as Array<{ agent_type: string }>
+				).map((row) => row.agent_type),
+			);
+		},
+
+		readBinding(collabId, agent) {
+			return read<BindingIdentity | null>(null, (db) => {
+				const row = db
+					.prepare(
+						"SELECT binding_state, active_session_id, updated_at FROM session_binding WHERE collab_id = ? AND agent_type = ?",
+					)
+					.get(collabId, agent) as
+					| { binding_state: string; active_session_id: string | null; updated_at: string }
+					| undefined;
+				return row
+					? { state: row.binding_state, sessionId: row.active_session_id, updatedAt: row.updated_at }
+					: null;
+			});
+		},
+
+		readWorkflow(workflowId) {
+			return read<WorkflowSnapshot | null>(null, (db) => {
+				const workflow = db
+					.prepare(
+						"SELECT status, halt_reason, updated_at FROM workflows WHERE workflow_id = ?",
+					)
+					.get(workflowId) as
+					| { status: string; halt_reason: string | null; updated_at: string }
+					| undefined;
+				if (!workflow) return null;
+				const phase = db
+					.prepare(
+						`SELECT p.phase_run_id, p.phase_name, p.outcome, c.current_round
+						 FROM workflow_phases p
+						 LEFT JOIN relay_chains c ON c.chain_id = p.chain_id
+						 WHERE p.workflow_id = ?
+						 ORDER BY p.phase_index DESC, p.started_at DESC
+						 LIMIT 1`,
+					)
+					.get(workflowId) as
+					| {
+							phase_run_id: string;
+							phase_name: string;
+							outcome: string | null;
+							current_round: number | null;
+					  }
+					| undefined;
+				return {
+					status: workflow.status as WorkflowSnapshot["status"],
+					haltReason: workflow.halt_reason,
+					updatedAt: workflow.updated_at,
+					phaseName: phase?.phase_name ?? null,
+					round: phase?.current_round ?? null,
+					latestPhaseRun: phase
+						? { phaseRunId: phase.phase_run_id, outcome: phase.outcome }
+						: null,
+				};
+			});
+		},
+
+		readLastHandbackAt(workflowId) {
+			// The same handback time the timeline shows: resolution, else the last activity. A busy
+			// database throws: the limit controller must not read "unavailable" as "no handback".
+			return readStrict<string | null>(null, (db) => {
+				const row = db
+					.prepare(
+						`SELECT MAX(COALESCE(resolved_at, last_activity_at)) AS at
+						 FROM relay_handoff WHERE workflow_id = ? AND handback_text IS NOT NULL`,
+					)
+					.get(workflowId) as { at: string | null } | undefined;
+				return row?.at ?? null;
+			});
+		},
+
+		readWorkflowHistory(workflowId, runEvents) {
+			return read<WorkflowHistory | null>(null, (db) => {
+				const row = db
+					.prepare(
+						"SELECT collab_id, status, halt_reason, created_at, updated_at FROM workflows WHERE workflow_id = ?",
+					)
+					.get(workflowId) as
+					| {
+							collab_id: string;
+							status: string;
+							halt_reason: string | null;
+							created_at: string;
+							updated_at: string;
+					  }
+					| undefined;
+				if (!row) return null;
+				const workflow: WorkflowHistory["workflow"] = {
+					createdAt: row.created_at,
+					updatedAt: row.updated_at,
+					status: row.status as WorkflowSnapshot["status"],
+					haltReason: row.halt_reason,
+				};
+
+				const phases = db
+					.prepare(
+						`SELECT p.phase_run_id, p.phase_index, p.phase_name, p.started_at, p.ended_at, p.outcome,
+						        c.status AS chain_status, c.terminal_reason
+						 FROM workflow_phases p
+						 LEFT JOIN relay_chains c ON c.chain_id = p.chain_id
+						 WHERE p.workflow_id = ?
+						 ORDER BY p.started_at, p.phase_index`,
+					)
+					.all(workflowId) as Array<{
+					phase_run_id: string;
+					phase_index: number;
+					phase_name: string;
+					started_at: string;
+					ended_at: string | null;
+					outcome: string | null;
+					chain_status: string | null;
+					terminal_reason: string | null;
+				}>;
+
+				const outbox = (
+					db
+						.prepare(
+							"SELECT event_name, payload_json, created_at FROM workflow_event_outbox WHERE collab_id = ? ORDER BY id",
+						)
+						.all(row.collab_id) as Array<{
+						event_name: string;
+						payload_json: string;
+						created_at: string;
+					}>
+				)
+					.filter((entry) => {
+						try {
+							return (JSON.parse(entry.payload_json) as { workflowId?: unknown }).workflowId === workflowId;
+						} catch {
+							return false;
+						}
+					})
+					.map((entry) => ({ eventName: entry.event_name, at: entry.created_at }));
+
+				// The verdict comes from the handoff's own row, which is permanent. The evaluator
+				// diagnostics are swept after 30 days, so they are only a fallback for a handoff whose
+				// column is empty.
+				const handoffs = db
+					.prepare(
+						`SELECT h.handoff_id, p.phase_name, h.round_number, h.handoff_step, h.sender_agent,
+						        h.target_agent, h.request_text, h.created_at, h.handback_text, h.resolved_at,
+						        h.last_activity_at,
+						        COALESCE(h.evaluator_verdict, v.verdict) AS verdict,
+						        CASE WHEN h.evaluator_verdict IS NOT NULL THEN h.evaluator_evaluated_at
+						             ELSE v.created_at END AS verdict_at
+						 FROM relay_handoff h
+						 LEFT JOIN workflow_phases p ON p.phase_run_id = h.phase_run_id
+						 LEFT JOIN relay_evaluator_diagnostics v ON v.evaluator_id = (
+						   SELECT d.evaluator_id FROM relay_evaluator_diagnostics d
+						   WHERE d.handoff_id = h.handoff_id AND d.verdict IS NOT NULL
+						   ORDER BY d.created_at DESC LIMIT 1
+						 )
+						 WHERE h.workflow_id = ?
+						 ORDER BY h.created_at, h.rowid`,
+					)
+					.all(workflowId) as Array<{
+					handoff_id: string;
+					phase_name: string | null;
+					round_number: number | null;
+					handoff_step: string | null;
+					sender_agent: string;
+					target_agent: string;
+					request_text: string;
+					created_at: string;
+					handback_text: string | null;
+					resolved_at: string | null;
+					last_activity_at: string;
+					verdict: string | null;
+					verdict_at: string | null;
+				}>;
+
+				return {
+					workflow,
+					phaseRuns: phases.map((phase) => ({
+						phaseIndex: phase.phase_index,
+						phaseName: phase.phase_name,
+						startedAt: phase.started_at,
+						endedAt: phase.ended_at,
+						outcome: phase.outcome,
+					})),
+					lifecycle: buildLifecycle({
+						workflow,
+						outbox,
+						runEvents,
+						escalatedRuns: phases
+							.filter(
+								(phase) =>
+									phase.outcome === "escalated" &&
+									phase.chain_status === "escalated" &&
+									phase.ended_at !== null,
+							)
+							.map((phase) => ({
+								phaseRunId: phase.phase_run_id,
+								endedAt: phase.ended_at!,
+								reason: phase.terminal_reason,
+							})),
+					}),
+					handoffs: handoffs.map((handoff) => ({
+						handoffId: handoff.handoff_id,
+						phaseName: handoff.phase_name ?? "",
+						round: handoff.round_number ?? 1,
+						step: handoff.handoff_step ?? "",
+						sender: handoff.sender_agent as AutoRunAgent,
+						target: handoff.target_agent as AutoRunAgent,
+						requestText: handoff.request_text,
+						createdAt: handoff.created_at,
+						handbackText: handoff.handback_text,
+						handedBackAt:
+							handoff.handback_text === null
+								? null
+								: (handoff.resolved_at ?? handoff.last_activity_at),
+						verdict: handoff.verdict,
+						verdictAt: handoff.verdict_at,
+					})),
+				};
+			});
+		},
+	};
+}

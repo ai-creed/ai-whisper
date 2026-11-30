@@ -4,7 +4,9 @@ import type { AgentType } from "@ai-whisper/shared";
 export type CaptureStatus =
 	| "ok"
 	| "no_response_captured_confidently"
-	| "no_response_captured";
+	| "no_response_captured"
+	/** An auto-run mount held the capture back: its agent is waiting out a usage limit. */
+	| "auto_run_limit_wait";
 
 export type RelayCaptureDiagnosticRecord = {
 	captureId: string;

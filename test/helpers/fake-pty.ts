@@ -6,10 +6,12 @@ export function createFakePty() {
 	const exitHandlers: ExitHandler[] = [];
 	const writes: string[] = [];
 	const resizes: Array<[number, number]> = [];
+	const kills: Array<string | undefined> = [];
 
 	return {
 		writes,
 		resizes,
+		kills,
 		write(data: string) {
 			writes.push(data);
 		},
@@ -31,7 +33,9 @@ export function createFakePty() {
 				handler({ exitCode });
 			}
 		},
-		kill() {},
+		kill(signal?: string) {
+			kills.push(signal);
+		},
 		resize(columns: number, rows: number) {
 			resizes.push([columns, rows]);
 		},

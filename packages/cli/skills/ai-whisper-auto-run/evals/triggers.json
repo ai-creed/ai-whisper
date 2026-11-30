@@ -1,0 +1,73 @@
+{
+  "skill_name": "ai-whisper-auto-run",
+  "queries": [
+    {
+      "query": "start auto-runs for docs/a.md and docs/b.md",
+      "should_trigger": true
+    },
+    {
+      "query": "run this spec in the background: docs/specs/cache.md",
+      "should_trigger": true
+    },
+    {
+      "query": "build these approved specs unattended while I keep talking to you",
+      "should_trigger": true
+    },
+    {
+      "query": "supervise the runs",
+      "should_trigger": true
+    },
+    {
+      "query": "what are my auto-runs doing?",
+      "should_trigger": true
+    },
+    {
+      "query": "park the billing run, I need to decide that myself",
+      "should_trigger": true
+    },
+    {
+      "query": "the auto-run for search halted, handle it",
+      "should_trigger": true
+    },
+    {
+      "query": "use ai-whisper-auto-run on docs/specs/search.md",
+      "should_trigger": true
+    },
+    {
+      "query": "kick off background runs for specs A, B and C",
+      "should_trigger": true
+    },
+    {
+      "query": "check on the runs and tell me when they are done",
+      "should_trigger": true
+    },
+    {
+      "query": "run SDD on docs/spec.md",
+      "should_trigger": false
+    },
+    {
+      "query": "run ralph on docs/GOAL.md",
+      "should_trigger": false
+    },
+    {
+      "query": "run bugfix on docs/bug.md",
+      "should_trigger": false
+    },
+    {
+      "query": "resume the halted workflow wf_123",
+      "should_trigger": false
+    },
+    {
+      "query": "write a spec for the cache feature",
+      "should_trigger": false
+    },
+    {
+      "query": "what does the whisper dashboard show?",
+      "should_trigger": false
+    },
+    {
+      "query": "merge the feat/cache branch",
+      "should_trigger": false
+    }
+  ]
+}

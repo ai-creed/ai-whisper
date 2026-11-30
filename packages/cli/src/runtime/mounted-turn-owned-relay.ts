@@ -3,6 +3,8 @@ import type { AgentType } from "@ai-whisper/shared";
 import { isMidCompositionShape } from "./mid-composition-shape.js";
 import type { NoticePathState } from "@ai-whisper/broker";
 import { buildQueuedLine, createNoticePathDriver } from "./notice-path-driver.js";
+import { LIMIT_HALT_WINDOW_MS } from "../auto-run/limit-constants.js";
+import { readRunEvents, type RunEventType } from "../auto-run/run-store.js";
 
 type RelayTurnState = {
 	collabId: string;
@@ -59,7 +61,11 @@ type BrokerLike = {
 			chainId: string | null;
 			workflowId: string | null;
 			targetProvider: AgentType;
-			captureStatus: "ok" | "no_response_captured_confidently" | "no_response_captured";
+			captureStatus:
+				| "ok"
+				| "no_response_captured_confidently"
+				| "no_response_captured"
+				| "auto_run_limit_wait";
 			clipLen: number;
 			turnLen: number;
 			turnConfidence: "high" | "low";
@@ -293,6 +299,48 @@ function isAutonomousHandoff(handoffId: string, broker: BrokerLike): boolean {
 	return wf?.status === "running" && chain?.status === "active";
 }
 
+const LIMIT_HOLD_EVENTS: readonly RunEventType[] = [
+	"limit_wait",
+	"limit_resumed",
+	"limit_agent_continued",
+	"limit_wait_abandoned",
+	"limit_wait_expired",
+];
+
+/**
+ * True when this mount belongs to an auto-run (`AI_WHISPER_AUTO_RUN_ID`) that is holding `agent`'s
+ * automatic capture for a usage limit: from `limit_wait` until the agent shows output of its own
+ * after the resume (`limit_agent_continued`). Right after `limit_resumed` the screen can still show
+ * the limit, so the hold lasts past it, for at most `LIMIT_HALT_WINDOW_MS` in case the host never
+ * records the agent continuing. A `restart` after the resume releases it. An event with no agent
+ * (a restart's `limit_wait_abandoned`) applies to every agent. A manual mount never reads anything;
+ * an unreadable events file or a malformed run id means no hold.
+ */
+function inAutoRunLimitWait(agent: AgentType): boolean {
+	const runId = process.env["AI_WHISPER_AUTO_RUN_ID"];
+	if (!runId) return false;
+	let events;
+	try {
+		events = readRunEvents(runId);
+	} catch {
+		return false;
+	}
+	let restartAfter = false;
+	for (let i = events.length - 1; i >= 0; i--) {
+		const event = events[i]!;
+		if (event.type === "restart") {
+			restartAfter = true;
+			continue;
+		}
+		if (!LIMIT_HOLD_EVENTS.includes(event.type)) continue;
+		if (event.agent !== undefined && event.agent !== agent) continue;
+		if (event.type === "limit_wait") return true;
+		if (event.type !== "limit_resumed" || restartAfter) return false;
+		return Date.now() - Date.parse(event.at) < LIMIT_HALT_WINDOW_MS;
+	}
+	return false;
+}
+
 /** Returned by the capture race when the watchdog deadline beats the capture. */
 const CAPTURE_WATCHDOG_TIMEOUT = Symbol("capture-watchdog-timeout");
 
@@ -416,6 +464,56 @@ export function createMountedTurnOwnedRelay(input: {
 	let renderedOwnerCardLines = 0;
 	let autoAcceptFiredFor: string | null = null;
 	let autoHandbackFiredFor: string | null = null;
+	// Handoffs whose automatic handback is held for the current limit wait (one diagnostic each).
+	const limitWaitHeld = new Set<string>();
+
+	/**
+	 * An auto-run agent waiting out a usage limit shows the limit screen, not a reply. Its
+	 * automatically captured handback is not submitted and the handoff stays accepted; the real
+	 * reply is captured after the wait. Scoped by the run's events, never by the captured text.
+	 */
+	function holdForLimitWait(
+		accepted: RelayHandoff,
+		captured?: { clip: string | null; turn: { confidence: "high" | "low"; text: string | null } },
+	): boolean {
+		if (!inAutoRunLimitWait(input.currentAgent)) {
+			limitWaitHeld.delete(accepted.handoffId);
+			return false;
+		}
+		if (limitWaitHeld.has(accepted.handoffId)) return true;
+		limitWaitHeld.add(accepted.handoffId);
+		const clip = captured?.clip ?? null;
+		const turn = captured?.turn ?? { confidence: "low" as const, text: null };
+		const samplesAllowed = process.env["AI_WHISPER_NO_CAPTURE_SAMPLES"] !== "1";
+		const meta = input.broker.control.getHandoffWithWorkflowMeta?.(accepted.handoffId) ?? null;
+		try {
+			input.broker.control.recordCaptureDiagnostic?.({
+				handoffId: accepted.handoffId,
+				collabId: input.collabId,
+				chainId: meta?.chainId ?? null,
+				workflowId: meta?.workflowId ?? null,
+				targetProvider: input.currentAgent,
+				captureStatus: "auto_run_limit_wait",
+				clipLen: (clip ?? "").length,
+				turnLen: (turn.text ?? "").length,
+				turnConfidence: turn.confidence,
+				jaccardScore: null,
+				containmentScore: null,
+				clipSample: samplesAllowed && clip !== null ? clip.slice(0, 200) : null,
+				turnSample: samplesAllowed && turn.text !== null ? turn.text.slice(0, 200) : null,
+				abortedByRaceGuard: false,
+				now: new Date().toISOString(),
+			});
+		} catch (err) {
+			console.warn(
+				`[ai-whisper] capture diagnostic write failed: ${err instanceof Error ? err.message : String(err)}`,
+			);
+		}
+		console.warn(
+			`[ai-whisper] auto-handback held: target=${input.currentAgent} handoff=${accepted.handoffId} — auto-run limit wait`,
+		);
+		return true;
+	}
 
 	async function submitText(text: string): Promise<void> {
 		if (input.submitUserInput) {
@@ -722,6 +820,10 @@ export function createMountedTurnOwnedRelay(input: {
 		deferCount: number,
 	): void {
 		if (autoHandbackFiredFor === accepted.handoffId) return;
+		if (holdForLimitWait(accepted, { clip: event.message, turn: { confidence: "high", text: event.message } })) {
+			heldClean.delete(accepted.handoffId);
+			return;
+		}
 		autoHandbackFiredFor = accepted.handoffId;
 		const now = new Date().toISOString();
 		logTurnEvent(event, "delivered", {
@@ -943,6 +1045,9 @@ export function createMountedTurnOwnedRelay(input: {
 		accepted: RelayHandoff,
 		expectedPrompt: string = accepted.requestText,
 	): Promise<void> {
+		// Nothing to capture while the agent waits out a usage limit.
+		if (holdForLimitWait(accepted)) return;
+
 		// Retry-on-empty ladder (Mode C fix, 2026-06-03). The auto-handback used
 		// to fire exactly once (autoHandbackFiredFor set here, before the capture
 		// result was known), so a single transient empty /copy on a long claude
@@ -1080,6 +1185,9 @@ export function createMountedTurnOwnedRelay(input: {
 		if (leaseDegraded && (turnResult.text ?? "").trim().length > 0) {
 			requestText = turnResult.text as string;
 		}
+
+		// The wait began while the capture ran (the host records it before pausing).
+		if (holdForLimitWait(accepted, { clip: clipboardText, turn: turnResult })) return;
 
 		// Retry-on-empty (Mode C): if we captured *nothing* — neither clipboard
 		// nor a PTY fallback (captureStatus === "no_response_captured") — and the
