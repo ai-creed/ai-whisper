@@ -15,13 +15,14 @@ const RESET_HINT = /(?:try again at|resets?(?: at)?)\s+[^.\n·∙⠀-⣿[]{1,40}
 // Where the CLI's message ends and unrelated terminal output (spinner frames, ai-whisper status lines) begins.
 const CLUTTER = /\[ai-whisper\]|[⠀-⣿]/;
 
-function clean(text: string): string {
+/** Terminal output as plain text: colours removed, other escape sequences turned into a space. */
+export function cleanTerminalText(text: string): string {
 	return text.replace(SGR, "").replace(OTHER_ESCAPES, " ").replace(/[ \t]+/g, " ");
 }
 
 /** The limit message with its reset hint, or null. */
 export function detectUsageLimit(text: string): string | null {
-	const t = clean(text);
+	const t = cleanTerminalText(text);
 	const m = LIMIT.exec(t);
 	if (!m) return null;
 	let rest = t.slice(m.index, m.index + 300);

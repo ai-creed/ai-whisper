@@ -83,7 +83,14 @@ async function nodePtyCanSpawn(): Promise<boolean> {
 
 const ptyWorks = await nodePtyCanSpawn();
 
-type Script = "ok" | "exit-after-first" | "silent";
+type Script =
+	| "ok"
+	| "exit-after-first"
+	| "silent"
+	| "limit-once"
+	| "limit-early"
+	| "limit-then-silent"
+	| "limit-hold";
 
 interface Sandbox {
 	root: string;
@@ -746,6 +753,33 @@ function expectCompletedAfterRestart(sandbox: Sandbox, runId: string, original: 
 	}
 }
 
+/** The handoff the limit scripts interrupt: the implementer's first. */
+function firstClaudeHandoff(sandbox: Sandbox, workflowId: string): HandoffRow {
+	const handoff = readHandoffs(sandbox, workflowId).find((h) => h.target_agent === "claude");
+	expect(handoff, "no claude handoff").toBeDefined();
+	return handoff!;
+}
+
+/** How many replies the scripted agents sent for one handoff. */
+function replyCount(sandbox: Sandbox, handoffId: string): number {
+	const file = path.join(sandbox.logDir, "replies.jsonl");
+	if (!existsSync(file)) return 0;
+	return readFileSync(file, "utf8")
+		.split("\n")
+		.filter((line) => line.trim() && (JSON.parse(line) as { handoffId: string }).handoffId === handoffId).length;
+}
+
+/** The run's usage-limit events, in order. */
+function limitEvents(sandbox: Sandbox, runId: string): RunEventLine[] {
+	return readEvents(sandbox, runId).filter((e) => e.type.startsWith("limit_"));
+}
+
+/** Agents the host's continue line reached (the scripted agent logs it). */
+function continueLineReached(sandbox: Sandbox): string[] {
+	const file = path.join(sandbox.logDir, "continue-lines.log");
+	return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
+}
+
 describe.skipIf(!ptyWorks)("auto-run end to end with scripted agents", () => {
 	let evaluator: FakeEvaluatorServer;
 	const sandboxes: Sandbox[] = [];
@@ -1049,8 +1083,137 @@ describe.skipIf(!ptyWorks)("auto-run end to end with scripted agents", () => {
 		RESTART_TIMEOUT_MS,
 	);
 
-	it.todo(
-		"a run whose host was killed during a limit wait is restarted, reaches a fresh handoff in a new phase run and completes — blocked: host limit handling (Task 17) is not built; needs real-provider evidence, see docs/smoke-tests/auto-run-limit-spike.md",
+	it(
+		"a usage limit is waited out and the agent continues by itself",
+		async () => {
+			const sandbox = await setup({ claude: "limit-once" });
+			const runId = await startRun(sandbox, "greet", { AUTO_RUN_TEST_LIMIT_RESET_MS: "4000" });
+
+			const waited = await whisper(sandbox, ["auto-run", "wait", runId]);
+			expect(waited.code, waited.stdout).toBe(0);
+			const record = expectCompletedRun(sandbox, evaluator, runId);
+			expect(limitEvents(sandbox, runId).map((e) => e.type)).toEqual(["limit_wait", "limit_resumed"]);
+			expect(limitEvents(sandbox, runId)[0]).toMatchObject({ agent: "claude", workflowWas: "running" });
+			expect(continueLineReached(sandbox)).toEqual([]);
+			const interrupted = firstClaudeHandoff(sandbox, record.workflowId!);
+			expect(replyCount(sandbox, interrupted.handoff_id)).toBe(1);
+		},
+		TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"an agent that stays silent after the reset gets the continue line once",
+		async () => {
+			const sandbox = await setup({ claude: "limit-then-silent" });
+			const runId = await startRun(sandbox, "greet", {
+				AUTO_RUN_TEST_LIMIT_RESET_MS: "4000",
+				AUTO_RUN_TEST_LIMIT_NUDGE_MS: "2000",
+			});
+
+			const waited = await whisper(sandbox, ["auto-run", "wait", runId]);
+			expect(waited.code, waited.stdout).toBe(0);
+			const record = expectCompletedRun(sandbox, evaluator, runId);
+			expect(limitEvents(sandbox, runId).map((e) => e.type)).toEqual([
+				"limit_wait",
+				"limit_resumed",
+				"limit_nudge",
+			]);
+			expect(limitEvents(sandbox, runId)[2]).toMatchObject({ agent: "claude" });
+			expect(continueLineReached(sandbox)).toEqual(["claude"]);
+			const interrupted = firstClaudeHandoff(sandbox, record.workflowId!);
+			expect(replyCount(sandbox, interrupted.handoff_id)).toBe(1);
+		},
+		TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"a reply sent while the workflow is paused for a limit is evaluated after the resume",
+		async () => {
+			const sandbox = await setup({ claude: "limit-early" });
+			const runId = await startRun(sandbox, "greet", { AUTO_RUN_TEST_LIMIT_RESET_MS: "5000" });
+
+			const waited = await whisper(sandbox, ["auto-run", "wait", runId]);
+			expect(waited.code, waited.stdout).toBe(0);
+			const record = expectCompletedRun(sandbox, evaluator, runId);
+			const [wait, resumed] = limitEvents(sandbox, runId);
+			expect([wait?.type, resumed?.type]).toEqual(["limit_wait", "limit_resumed"]);
+			const resetAt = Date.parse(String(wait!.resetAt));
+
+			const interrupted = firstClaudeHandoff(sandbox, record.workflowId!);
+			expect(replyCount(sandbox, interrupted.handoff_id)).toBe(1);
+			const replyLine = readFileSync(path.join(sandbox.logDir, "replies.jsonl"), "utf8")
+				.split("\n")
+				.filter(Boolean)
+				.map((line) => JSON.parse(line) as { handoffId: string; at: string })
+				.find((entry) => entry.handoffId === interrupted.handoff_id)!;
+			// Replied before the reset, so while the workflow was paused...
+			expect(Date.parse(replyLine.at)).toBeLessThan(resetAt);
+			// ...and evaluated only after the host resumed it at the reset.
+			const evaluatedAt = withDb(sandbox, (db) =>
+				(
+					db
+						.prepare("SELECT MIN(created_at) AS at FROM relay_evaluator_diagnostics WHERE handoff_id = ?")
+						.get(interrupted.handoff_id) as { at: string | null }
+				).at,
+			);
+			expect(evaluatedAt).not.toBeNull();
+			expect(Date.parse(evaluatedAt!)).toBeGreaterThanOrEqual(resetAt);
+		},
+		TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"a run whose host was killed during a limit wait is restarted, reaches a fresh handoff in a new phase run and completes",
+		async () => {
+			const sandbox = await setup({ claude: "limit-hold" });
+			const runId = await startRun(sandbox, "greet");
+			const workflowId = await until("the workflow to start", () => readRun(sandbox, runId).workflowId);
+			await until(
+				"the limit wait to pause the workflow",
+				() =>
+					limitEvents(sandbox, runId).some((e) => e.type === "limit_wait") &&
+					readWorkflowRow(sandbox, workflowId).status === "paused",
+				TEST_TIMEOUT_MS - 30_000,
+			);
+			const interrupted = firstClaudeHandoff(sandbox, workflowId);
+			const limitedPhase = readWorkflowRow(sandbox, workflowId).current_phase_index;
+
+			killHostHard(sandbox, runId);
+			const lost = await whisper(sandbox, ["auto-run", "wait", runId]);
+			expect(lost.code, lost.stdout).toBe(12);
+			const original = originalsOf(sandbox, runId);
+
+			writeAgentWrapper(sandbox.root, "claude", "ok");
+			await restartRun(sandbox, runId);
+			const types = readEvents(sandbox, runId).map((e) => e.type);
+			expect(types.lastIndexOf("limit_wait_abandoned")).toBe(types.lastIndexOf("restart") - 1);
+			expect(readEvents(sandbox, runId).find((e) => e.type === "restart")).toMatchObject({
+				resume: true,
+				workflowWas: "paused",
+			});
+			await expectRejoined(sandbox, runId, original);
+
+			const waited = await whisper(sandbox, ["auto-run", "wait", runId], {
+				timeoutMs: RESTART_TIMEOUT_MS - 90_000,
+			});
+			expect(waited.code, waited.stdout).toBe(0);
+			expectCompletedAfterRestart(sandbox, runId, original);
+			// The interrupted handoff was failed, not answered late; its phase ran again from a fresh handoff.
+			const after = readHandoffs(sandbox, workflowId).find((h) => h.handoff_id === interrupted.handoff_id)!;
+			expect(after.handback_text).toBeNull();
+			const runs = withDb(
+				sandbox,
+				(db) =>
+					db
+						.prepare(
+							"SELECT outcome FROM workflow_phases WHERE workflow_id = ? AND phase_index = ? ORDER BY started_at",
+						)
+						.all(workflowId, limitedPhase) as Array<{ outcome: string | null }>,
+			);
+			expect(runs.map((r) => r.outcome)).toEqual(["escalated", "done"]);
+			expect(limitEvents(sandbox, runId).map((e) => e.type)).toEqual(["limit_wait", "limit_wait_abandoned"]);
+		},
+		RESTART_TIMEOUT_MS,
 	);
 
 	it(

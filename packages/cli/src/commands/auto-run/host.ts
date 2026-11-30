@@ -3,6 +3,7 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import * as pty from "node-pty";
 import { runAutoRunHost, type HostPty } from "../../auto-run/host.js";
+import { createLimitController } from "../../auto-run/limit-controller.js";
 import {
 	isRunId,
 	readRunEvents,
@@ -16,6 +17,7 @@ import { grantFolderTrust } from "../../auto-run/trust.js";
 import { connectToWorkspaceBroker } from "../../runtime/broker-connect.js";
 import { readProcessStartTime } from "../../runtime/process-start-time.js";
 import { runWorkflowHaltForRecovery } from "../workflow/halt-for-recovery.js";
+import { runWorkflowPause } from "../workflow/pause.js";
 import { runWorkflowResume } from "../workflow/resume.js";
 
 const WHISPER_TIMEOUT_MS = 60_000;
@@ -82,6 +84,12 @@ async function withWorktreeBroker(
 	}
 }
 
+/** A positive whole number of milliseconds from a test-only variable, or undefined. */
+function testOverrideMs(value: string | undefined): number | undefined {
+	const ms = Number(value);
+	return value && Number.isInteger(ms) && ms > 0 ? ms : undefined;
+}
+
 /** Entry point of the detached run host. Returns 0 when the run ended in done, canceled or stopped. */
 export async function runAutoRunHostCommand(
 	runId: string,
@@ -110,6 +118,34 @@ export async function runAutoRunHostCommand(
 	};
 	const hasStoppedEvent = (): boolean =>
 		readRunEvents(runId).some((event) => event.type === "stopped");
+	const resumeWorkflow = (workflowId: string, message?: string): Promise<void> =>
+		withWorktreeBroker(worktree(), (broker) =>
+			runWorkflowResume({
+				broker,
+				workflowId,
+				now: new Date().toISOString(),
+				...(message !== undefined ? { message } : {}),
+			}),
+		);
+	const haltForRecovery = (workflowId: string, reason: string): Promise<void> =>
+		withWorktreeBroker(worktree(), (broker) =>
+			runWorkflowHaltForRecovery({ broker, workflowId, reason, now: new Date().toISOString() }),
+		);
+	const nudgeAfterMs = testOverrideMs(process.env.AUTO_RUN_TEST_LIMIT_NUDGE_MS);
+	const resetAfterMs = testOverrideMs(process.env.AUTO_RUN_TEST_LIMIT_RESET_MS);
+	const limits = createLimitController({
+		runId,
+		now: () => Date.now(),
+		pauseWorkflow: (workflowId) =>
+			withWorktreeBroker(worktree(), (broker) =>
+				runWorkflowPause({ broker, workflowId, now: new Date().toISOString() }),
+			),
+		resumeWorkflow,
+		haltForRecovery,
+		log,
+		...(nudgeAfterMs !== undefined ? { nudgeAfterMs } : {}),
+		...(resetAfterMs !== undefined ? { resetAfterMs } : {}),
+	});
 	try {
 		const exit = await runAutoRunHost({
 			runId,
@@ -127,24 +163,10 @@ export async function runAutoRunHostCommand(
 			shouldStop: () => stopRequested || hasStoppedEvent(),
 			stopKeepsCollab: () => stopKeepsCollabFor(runId),
 			mode: opts.restart ? "restart" : "start",
-			haltForRecovery: (workflowId, reason) =>
-				withWorktreeBroker(worktree(), (broker) =>
-					runWorkflowHaltForRecovery({
-						broker,
-						workflowId,
-						reason,
-						now: new Date().toISOString(),
-					}),
-				),
-			resumeWorkflow: (workflowId, message) =>
-				withWorktreeBroker(worktree(), (broker) =>
-					runWorkflowResume({
-						broker,
-						workflowId,
-						now: new Date().toISOString(),
-						...(message !== undefined ? { message } : {}),
-					}),
-				),
+			onOutput: (agent, chunk) => limits.feed(agent, chunk),
+			onTick: (ctx) => limits.tick(ctx),
+			haltForRecovery,
+			resumeWorkflow,
 		});
 		log(`host exited: ${exit}`);
 		return exit === "done" || exit === "canceled" || exit === "stopped" ? 0 : 1;

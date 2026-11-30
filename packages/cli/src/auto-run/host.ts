@@ -37,6 +37,8 @@ export interface HostDeps {
 	env: NodeJS.ProcessEnv;
 	hostIdentity: { pid: number; startTime: string };
 	onTick?(ctx: HostTickContext): Promise<void>;
+	/** Every chunk of terminal output, as it arrives. */
+	onOutput?(agent: AutoRunAgent, chunk: string): void;
 	/** Checked at the top of every poll and while waiting for an agent to bind. */
 	shouldStop?(): boolean;
 	/**
@@ -205,6 +207,7 @@ export async function runAutoRunHost(deps: HostDeps): Promise<HostExit> {
 			terminal.recent = (terminal.recent + data).slice(-RECENT_OUTPUT_CHARS);
 			terminal.lastOutputAt = deps.now();
 			if (terminal.logFd !== null) writeSync(terminal.logFd, data);
+			deps.onOutput?.(agent, data);
 		});
 		pty.onExit(() => {
 			terminal.exited = true;

@@ -152,7 +152,13 @@ function runEventEntry(event: RunEvent): TimelineEntry | null {
 		case "limit_wait_expired":
 			return plain("limit wait expired after 24 hours");
 		case "limit_wait_abandoned":
-			return plain("limit wait abandoned (host restarted)");
+			return plain(
+				typeof event.reason === "string"
+					? `limit wait abandoned: ${event.reason}`
+					: "limit wait abandoned (host restarted)",
+			);
+		case "limit_nudge":
+			return plain(`limit nudge: typed the continue line to ${text(event.agent)}`);
 		case "judgement_resume":
 			return supervisor(
 				`halted: "${text(event.haltReason)}". ${text(event.reason)} Resumed with: "${text(event.message)}"`,

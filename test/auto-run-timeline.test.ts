@@ -314,6 +314,22 @@ describe("timeline rendering", () => {
 		]);
 	});
 
+	it("words the host's limit nudge and a wait it abandoned itself", () => {
+		const events: RunEvent[] = [
+			{ at: at("10:00:00"), type: "limit_nudge", agent: "claude" },
+			{
+				at: at("10:00:01"),
+				type: "limit_wait_abandoned",
+				agent: "claude",
+				reason: "could not pause the workflow: broker unreachable",
+			},
+		];
+		expect(renderTimeline(runEventEntries(events), []).trimEnd().split("\n")).toEqual([
+			"10:00:00 [ai-whisper] limit nudge: typed the continue line to claude",
+			"10:00:01 [ai-whisper] limit wait abandoned: could not pause the workflow: broker unreachable",
+		]);
+	});
+
 	it("shows an unhandled halt with its reason, the following resume and the final outcome in timestamp order", () => {
 		const lifecycle = buildLifecycle(
 			sources({

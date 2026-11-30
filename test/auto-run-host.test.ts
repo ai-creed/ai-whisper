@@ -1025,4 +1025,25 @@ describe("auto-run host", () => {
 		expect(recent[0]!.endsWith("tail")).toBe(true);
 		expect(outputAt[0]).toBe(tickAt[0]);
 	});
+
+	it("passes every terminal chunk to onOutput with its agent", async () => {
+		const chunks: Array<[AutoRunAgent, string]> = [];
+		const h = makeHarness({
+			statuses: ["running", "running", "done"],
+			onTick: (_ctx, tick, harness) => {
+				if (tick === 1) {
+					harness.ptys.claude!.emitData("one");
+					harness.ptys.codex!.emitData("two");
+					harness.ptys.claude!.emitData("three");
+				}
+			},
+		});
+		h.deps.onOutput = (agent, chunk) => chunks.push([agent, chunk]);
+		expect(await runAutoRunHost(h.deps)).toBe("done");
+		expect(chunks).toEqual([
+			["claude", "one"],
+			["codex", "two"],
+			["claude", "three"],
+		]);
+	});
 });

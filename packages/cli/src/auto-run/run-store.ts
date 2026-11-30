@@ -51,7 +51,8 @@ export type RunEventType =
 	| "limit_wait"
 	| "limit_resumed"
 	| "limit_wait_abandoned"
-	| "limit_wait_expired";
+	| "limit_wait_expired"
+	| "limit_nudge";
 
 export interface RunEvent {
 	at: string;

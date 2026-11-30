@@ -8,6 +8,18 @@
 //   ok               (default) answers every handoff
 //   exit-after-first exits after its first reply
 //   silent           never answers
+//   limit-once       prints a usage-limit message instead of answering its first
+//                    handoff, then answers it by itself LIMIT_ONCE_REPLY_MS later,
+//                    as a provider does after its reset (the host's reset is
+//                    AUTO_RUN_TEST_LIMIT_RESET_MS after the message)
+//   limit-early      the same, but answers LIMIT_EARLY_REPLY_MS after the message,
+//                    before the host resumes the paused workflow
+//   limit-then-silent prints the limit message for its first handoff and answers
+//                    it only once it receives the host's continue line
+//   limit-hold       prints the limit message for its first handoff and never
+//                    answers it
+// Every script except limit-hold answers later handoffs normally. When the
+// continue line reaches the agent it is logged to continue-lines.log.
 // AUTO_RUN_TEST_WHISPER is the built CLI entry. AUTO_RUN_TEST_LOG is a folder
 // where each reply is kept as <handoff id>.reply.txt and logged to replies.jsonl.
 import { execFileSync } from "node:child_process";
@@ -18,6 +30,11 @@ const script = process.env.AUTO_RUN_TEST_SCRIPT ?? "ok";
 const whisper = process.env.AUTO_RUN_TEST_WHISPER;
 const logDir = process.env.AUTO_RUN_TEST_LOG;
 const agent = process.env.AI_WHISPER_AGENT ?? "unknown";
+const LIMIT_MESSAGE = "You've hit your session limit · resets 3pm (UTC)\n";
+const CONTINUE_TEXT = "Your usage limit has reset. Continue the task";
+const LIMIT_ONCE_REPLY_MS = 8000;
+const LIMIT_EARLY_REPLY_MS = 1000;
+const LIMITED_SCRIPTS = ["limit-once", "limit-early", "limit-then-silent", "limit-hold"];
 const NOTICE =
 	/\(([a-z-]+), round [0-9-]+\): run `whisper handoff show (ho_[A-Za-z0-9_-]+)`/g;
 
@@ -65,7 +82,7 @@ function answer(phase, handoffId) {
 	process.stdout.write(run(["handoff", "reply", handoffId, "--file", file]));
 	appendFileSync(
 		join(logDir, "replies.jsonl"),
-		`${JSON.stringify({ agent, handoffId, phase, text })}\n`,
+		`${JSON.stringify({ agent, handoffId, phase, text, at: new Date().toISOString() })}\n`,
 	);
 	process.stdout.write(run(["turn", "done"]));
 }
@@ -74,6 +91,10 @@ const seen = new Set();
 const queue = [];
 let busy = false;
 let buffer = "";
+/** The handoff the limit message interrupted, until it is answered. */
+let limited = null;
+let limitShown = false;
+let continueSeen = false;
 
 function drain() {
 	if (busy) return;
@@ -99,14 +120,39 @@ function drain() {
 	}
 }
 
+/** Limit scripts: the first handoff gets the limit message instead of an answer. */
+function interceptFirst(entry) {
+	if (!LIMITED_SCRIPTS.includes(script) || limitShown) return false;
+	limitShown = true;
+	limited = entry;
+	process.stdout.write(LIMIT_MESSAGE);
+	const replyMs =
+		script === "limit-once" ? LIMIT_ONCE_REPLY_MS : script === "limit-early" ? LIMIT_EARLY_REPLY_MS : null;
+	if (replyMs !== null) setTimeout(answerLimited, replyMs);
+	return true;
+}
+
+function answerLimited() {
+	if (!limited) return;
+	queue.push(limited);
+	limited = null;
+	setImmediate(drain);
+}
+
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk) => {
 	if (script === "silent") return;
 	buffer = (buffer + chunk).slice(-8192);
+	if (!continueSeen && buffer.includes(CONTINUE_TEXT)) {
+		continueSeen = true;
+		appendFileSync(join(logDir, "continue-lines.log"), `${agent}\n`);
+		if (script === "limit-then-silent") answerLimited();
+	}
 	for (const match of buffer.matchAll(NOTICE)) {
 		const [, phase, handoffId] = match;
 		if (seen.has(handoffId)) continue;
 		seen.add(handoffId);
+		if (interceptFirst({ phase, handoffId })) continue;
 		queue.push({ phase, handoffId });
 	}
 	setImmediate(drain);
