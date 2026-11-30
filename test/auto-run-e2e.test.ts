@@ -1225,12 +1225,8 @@ describe.skipIf(!ptyWorks)("auto-run end to end with scripted agents", () => {
 						.all(workflowId, limitedPhase) as Array<{ outcome: string | null }>,
 			);
 			expect(runs.map((r) => r.outcome)).toEqual(["escalated", "done"]);
-			// The new host sees the fresh handoff answered after the abandoned wait: that is progress.
-			expect(limitEvents(sandbox, runId).map((e) => e.type)).toEqual([
-				"limit_wait",
-				"limit_wait_abandoned",
-				"limit_progress",
-			]);
+			// The fresh handoff answered after the abandoned wait is progress by its broker time; no event records it.
+			expect(limitEvents(sandbox, runId).map((e) => e.type)).toEqual(["limit_wait", "limit_wait_abandoned"]);
 		},
 		RESTART_TIMEOUT_MS,
 	);
