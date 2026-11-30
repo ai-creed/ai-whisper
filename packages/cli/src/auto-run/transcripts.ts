@@ -16,6 +16,7 @@ import {
 	runDir,
 	type AutoRunAgent,
 	type RunEvent,
+	type RunEventType,
 	type RunRecord,
 } from "./run-store.js";
 
@@ -122,6 +123,11 @@ const AFTER_EXIT_MS = 5 * 60_000;
 export interface HostInterval {
 	startMs: number;
 	endMs?: number;
+	/**
+	 * For a host that died without an exit event: the restart that replaced it. Its sessions may have
+	 * been written until then, though it is only known to have been alive until `endMs`.
+	 */
+	lastWriteMs?: number;
 }
 
 function walk(dir: string, accept: (name: string) => boolean, out: string[]): void {
@@ -218,6 +224,14 @@ function within(ms: number, intervals: HostInterval[], graceMs: number): boolean
 	return intervals.some((i) => ms >= i.startMs && (i.endMs === undefined || ms <= i.endMs + graceMs));
 }
 
+/** True when a write at `ms` can be a host's: within its life, the grace after it, or before its restart. */
+function writtenWithin(ms: number, intervals: HostInterval[]): boolean {
+	return (
+		within(ms, intervals, AFTER_EXIT_MS) ||
+		intervals.some((i) => i.lastWriteMs !== undefined && ms >= i.startMs && ms <= i.lastWriteMs)
+	);
+}
+
 /**
  * Finds the run's own sessions: transcripts in `cwd` that were created while one of the run's hosts
  * was alive. A session created in a host's lifetime keeps being copied while it is written to, up to
@@ -247,7 +261,7 @@ export function findTranscriptFiles(input: {
 	for (const file of files.sort()) {
 		try {
 			const { mtimeMs, birthtimeMs } = statSync(file);
-			if (!within(mtimeMs, input.intervals, AFTER_EXIT_MS)) continue;
+			if (!writtenWithin(mtimeMs, input.intervals)) continue;
 			const head = headOf(headLines(file));
 			if (head.cwd !== input.cwd || head.child) continue;
 			// Without a stated creation time the file's birth decides; where the file system has none, its mtime.
@@ -260,28 +274,52 @@ export function findTranscriptFiles(input: {
 	return matches;
 }
 
+/** Written by `auto-run restart`, `resume`, `park` or `stop`: no sign that a host was alive. */
+const NOT_HOST_EVENTS: readonly RunEventType[] = [
+	"restart",
+	"judgement_resume",
+	"operator_resume",
+	"parked",
+	"stopped",
+];
+
+function writtenByHost(event: RunEvent): boolean {
+	// The restart's own abandoned wait names no agent; the host's names the limited agent.
+	if (event.type === "limit_wait_abandoned") return event.agent !== undefined;
+	return !NOT_HOST_EVENTS.includes(event.type);
+}
+
 /**
  * When the run's hosts were alive, from `events.jsonl`: each host start (or the restart that launches
- * it) to its exit. A host that died without an exit event is taken to have run until it was
- * restarted. A run with no host event yet is taken to be running since it was created.
+ * it) to its exit. A host that died without an exit event is taken to have been alive until the last
+ * event it wrote, and its sessions to have been written until the restart that replaced it. A run
+ * with no host event yet is taken to be running since it was created.
  */
 export function hostIntervals(events: RunEvent[], createdAt: string): HostInterval[] {
 	const intervals: HostInterval[] = [];
 	let open: HostInterval | null = null;
+	let lastHostMs = 0;
 	let sawHost = false;
 	for (const event of events) {
 		const ms = parseTime(event.at);
 		if (ms === null) continue;
+		if (event.type === "restart" && open !== null) {
+			open.endMs = Math.max(open.startMs, lastHostMs);
+			open.lastWriteMs = ms;
+			open = null;
+		}
 		if (event.type === "host_started" || event.type === "restart") {
 			sawHost = true;
 			if (open === null) {
 				open = { startMs: ms };
 				intervals.push(open);
+				lastHostMs = ms;
 			}
 		} else if (event.type === "host_exited" && open !== null) {
 			open.endMs = ms;
 			open = null;
 		}
+		if (open !== null && writtenByHost(event)) lastHostMs = Math.max(lastHostMs, ms);
 	}
 	if (!sawHost) return [{ startMs: parseTime(createdAt) ?? 0 }];
 	return intervals;

@@ -242,18 +242,37 @@ describe("transcript files", () => {
 				at(-1),
 			),
 		).toEqual([{ startMs: ms(0), endMs: ms(10) }, { startMs: ms(30), endMs: ms(40) }, { startMs: ms(50) }]);
-		// A host that died without an exit event is not known to have stopped before the restart.
+		// A host that died without an exit event was last known alive at its last event; its sessions may
+		// have been written until the restart. Events written by `auto-run restart`, `resume`, `park` and
+		// `stop` are no sign of a live host.
 		expect(
 			hostIntervals(
 				[
 					{ at: at(0), type: "host_started" },
+					{ at: at(3), type: "pair_bound", collabId: "c" },
+					{ at: at(4), type: "limit_wait", agent: "claude" },
+					{ at: at(12), type: "judgement_resume" },
+					{ at: at(20), type: "limit_wait_abandoned" },
 					{ at: at(20), type: "restart" },
 					{ at: at(20.1), type: "host_started" },
 					{ at: at(25), type: "host_exited", exit: "done" },
 				],
 				at(-1),
 			),
-		).toEqual([{ startMs: ms(0), endMs: ms(25) }]);
+		).toEqual([
+			{ startMs: ms(0), endMs: ms(4), lastWriteMs: ms(20) },
+			{ startMs: ms(20), endMs: ms(25) },
+		]);
+		// A restart with no host event since the last one closes nothing early.
+		expect(
+			hostIntervals(
+				[
+					{ at: at(20), type: "restart" },
+					{ at: at(30), type: "restart" },
+				],
+				at(-1),
+			),
+		).toEqual([{ startMs: ms(20), endMs: ms(20), lastWriteMs: ms(30) }, { startMs: ms(30) }]);
 	});
 
 	describe("ownership by the host's run intervals", () => {
@@ -262,8 +281,8 @@ describe("transcript files", () => {
 		const exitedAt = NOW - 40 * min;
 		const restartAt = NOW - 20 * min;
 		const record = makeRecord({ createdAt: iso(startedAt - min) });
-		const copied = (agent: "claude" | "codex") =>
-			copyTranscripts({ runId: record.runId, home, record })
+		const copied = (agent: "claude" | "codex", run: RunRecord = record) =>
+			copyTranscripts({ runId: run.runId, home, record: run })
 				.find((r) => r.agent === agent)!
 				.files.map((file) => path.basename(file))
 				.sort();
@@ -301,6 +320,23 @@ describe("transcript files", () => {
 			codexAt("restarted", restartAt + 2 * min, restartAt + 5 * min);
 			expect(copied("claude")).toEqual(["claude-restarted.jsonl"]);
 			expect(copied("codex")).toEqual(["codex-rollout-restarted.jsonl"]);
+		});
+
+		it("after a host crash, keeps the dead host's sessions written until the restart and excludes one created in the downtime", () => {
+			const crashed = makeRecord({ runId: "ar_20261129100211_dead01", createdAt: iso(startedAt - min) });
+			appendRunEvent(crashed.runId, { at: iso(startedAt), type: "host_started" });
+			appendRunEvent(crashed.runId, { at: iso(startedAt + 5 * min), type: "workflow_started" });
+			// The host dies with no exit event; `auto-run restart` later abandons its wait and relaunches.
+			appendRunEvent(crashed.runId, { at: iso(restartAt), type: "limit_wait_abandoned" });
+			appendRunEvent(crashed.runId, { at: iso(restartAt), type: "restart" });
+			appendRunEvent(crashed.runId, { at: iso(restartAt + 1000), type: "host_started" });
+			claudeAt("dead-host", startedAt + min, restartAt - 3 * min);
+			claudeAt("downtime", startedAt + 30 * min, restartAt - min);
+			claudeAt("restarted", restartAt + 2 * min, restartAt + 5 * min);
+			codexAt("dead-host", startedAt + min, restartAt - 3 * min);
+			codexAt("downtime", startedAt + 30 * min, restartAt - min);
+			expect(copied("claude", crashed)).toEqual(["claude-dead-host.jsonl", "claude-restarted.jsonl"]);
+			expect(copied("codex", crashed)).toEqual(["codex-rollout-dead-host.jsonl"]);
 		});
 
 		it("excludes codex subagent rollouts", () => {
