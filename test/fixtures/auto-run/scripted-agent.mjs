@@ -18,6 +18,9 @@
 //                    it only once it receives the host's continue line
 //   limit-hold       prints the limit message for its first handoff and never
 //                    answers it
+//   blocked-first    fetches its first handoff and replies that it is blocked
+//                    (carrying the fake evaluator's BLOCKED_MARKER, so the
+//                    evaluator escalates and the workflow halts)
 // Every script except limit-hold answers later handoffs normally. When the
 // continue line reaches the agent it is logged to continue-lines.log.
 // AUTO_RUN_TEST_WHISPER is the built CLI entry. AUTO_RUN_TEST_LOG is a folder
@@ -25,6 +28,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { BLOCKED_MARKER } from "./fake-evaluator-server.mjs";
 
 const script = process.env.AUTO_RUN_TEST_SCRIPT ?? "ok";
 const whisper = process.env.AUTO_RUN_TEST_WHISPER;
@@ -71,12 +75,27 @@ function commitWork(handoffId) {
 	return git(["rev-parse", "HEAD"]);
 }
 
+let answered = 0;
+
 function answer(phase, handoffId) {
 	run(["handoff", "show", handoffId]);
+	answered += 1;
+	if (script === "blocked-first" && answered === 1) {
+		sendReply(
+			phase,
+			handoffId,
+			`Scripted ${agent} cannot finish handoff ${handoffId} in phase ${phase}: a required input is missing and it is not mine to supply. I am blocked until someone decides how to proceed. ${BLOCKED_MARKER}`,
+		);
+		return;
+	}
 	let text = `Scripted ${agent} finished handoff ${handoffId} in phase ${phase}: the requested work is complete and there are no blocking findings. Verification passed, so nothing further is needed for this step.`;
 	if (phase === "plan-execution") {
 		text += ` The change is commit ${commitWork(handoffId)}.`;
 	}
+	sendReply(phase, handoffId, text);
+}
+
+function sendReply(phase, handoffId, text) {
 	const file = join(logDir, `${handoffId}.reply.txt`);
 	writeFileSync(file, text);
 	process.stdout.write(run(["handoff", "reply", handoffId, "--file", file]));

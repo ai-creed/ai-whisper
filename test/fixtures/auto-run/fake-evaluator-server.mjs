@@ -2,6 +2,8 @@
 // by evaluator branch (relay-orchestrator-evaluator.ts selectBranch): a verdict that
 // is valid for one branch is a parse error for another, so a request whose branch
 // it cannot recognise gets HTTP 500 and is never answered with a guess.
+// A handback carrying BLOCKED_MARKER is judged "escalate" (valid on every branch),
+// the way a real evaluator reads an agent that says it is blocked.
 import { createServer } from "node:http";
 
 /** Marker strings taken from each branch's own system prompt. */
@@ -19,6 +21,11 @@ const BRANCH_MARKERS = [
 		"You are a neutral judge evaluating an execution attempt inside a multi-phase workflow",
 	],
 ];
+
+/** A scripted reply carrying this says the agent is blocked. */
+export const BLOCKED_MARKER = "[[auto-run-test:blocked]]";
+/** The reason the evaluator gives for that escalation; the workflow's halt reason. */
+export const BLOCKED_REASON = "fake evaluator: the agent reports it is blocked";
 
 const BRANCH_VERDICT = {
 	review: "approve",
@@ -88,7 +95,10 @@ export async function startFakeEvaluatorServer() {
 				);
 				return;
 			}
-			const verdict = BRANCH_VERDICT[branch];
+			const blocked =
+				typeof context.handbackText === "string" &&
+				context.handbackText.includes(BLOCKED_MARKER);
+			const verdict = blocked ? "escalate" : BRANCH_VERDICT[branch];
 			log.push({ branch, verdict, status: 200, ...context });
 			res.writeHead(200, { "content-type": "application/json" });
 			res.end(
@@ -105,7 +115,7 @@ export async function startFakeEvaluatorServer() {
 								content: JSON.stringify({
 									verdict,
 									confidence: 0.9,
-									reason: `fake evaluator: ${branch}`,
+									reason: blocked ? BLOCKED_REASON : `fake evaluator: ${branch}`,
 								}),
 							},
 							finish_reason: "stop",

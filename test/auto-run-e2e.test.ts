@@ -18,6 +18,8 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createBrokerRuntime } from "../packages/broker/src/index.ts";
 import { ensureNodePtySpawnHelperExecutable } from "../packages/shared/src/index.ts";
 import {
+	BLOCKED_MARKER,
+	BLOCKED_REASON,
 	startFakeEvaluatorServer,
 	type FakeEvaluatorLogEntry,
 	type FakeEvaluatorServer,
@@ -90,7 +92,8 @@ type Script =
 	| "limit-once"
 	| "limit-early"
 	| "limit-then-silent"
-	| "limit-hold";
+	| "limit-hold"
+	| "blocked-first";
 
 interface Sandbox {
 	root: string;
@@ -1272,6 +1275,87 @@ describe.skipIf(!ptyWorks)("auto-run end to end with scripted agents", () => {
 			});
 			expect(waited.code, waited.stdout).toBe(0);
 			expectCompletedAfterRestart(sandbox, runId, original);
+		},
+		RESTART_TIMEOUT_MS,
+	);
+
+	it(
+		"a halt the evaluator decides from a scripted reply is judgement-resumed on the live host and completes",
+		async () => {
+			// SDD's first handoff (spec-refining review) goes to the reviewer, who replies that it is blocked.
+			const sandbox = await setup({ codex: "blocked-first" });
+			const runId = await startRun(sandbox, "greet");
+
+			const halted = await whisper(sandbox, ["auto-run", "wait", runId]);
+			expect(halted.code, halted.stdout + halted.stderr).toBe(10);
+			expect(halted.stdout).toContain(BLOCKED_REASON);
+			const record = readRun(sandbox, runId);
+			const host = record.host;
+			expect(host).not.toBeNull();
+			expect(pidCommand(host!.pid)).toContain(`auto-run host ${runId}`);
+			const workflowId = record.workflowId!;
+			expect(readWorkflowRow(sandbox, workflowId)).toEqual({ status: "halted", current_phase_index: 0 });
+
+			// The halt came from the evaluator judging the reviewer's real reply, not from recovery.
+			const [blocked, ...rest] = readHandoffs(sandbox, workflowId);
+			expect(rest).toEqual([]);
+			expect(blocked).toMatchObject({ handoff_step: "review", target_agent: "codex", capture_path: "reply" });
+			expect(blocked!.fetched_at).not.toBeNull();
+			expect(blocked!.handback_text).toContain(BLOCKED_MARKER);
+			expect(readReplies(sandbox).get(blocked!.handoff_id)?.text).toBe(blocked!.handback_text);
+			expect(
+				evaluatorEntries(evaluator, workflowId).map((e) => [e.phaseName, e.handoffStep, e.verdict, e.handbackText]),
+			).toEqual([["spec-refining", "review", "escalate", blocked!.handback_text]]);
+			const types = readEvents(sandbox, runId).map((e) => e.type);
+			for (const type of ["restart", "pair_lost", "host_exited"]) expect(types).not.toContain(type);
+
+			const message = "Review the spec as written: greet(name) returns `Hello, <name>!`.";
+			const reason = "The spec states the only behaviour; nothing outside it is needed to review it.";
+			const resumed = await whisper(sandbox, ["auto-run", "resume", runId, "--message", message, "--reason", reason]);
+			expect(resumed.code, resumed.stdout + resumed.stderr).toBe(0);
+			expect(resumed.stdout).toContain("judgement resume 1 of 2");
+
+			const waited = await whisper(sandbox, ["auto-run", "wait", runId], { timeoutMs: RESTART_TIMEOUT_MS - 60_000 });
+			expect(waited.code, waited.stdout).toBe(0);
+			expect(waited.stdout).toContain(": done");
+			expect(readWorkflowRow(sandbox, workflowId).status).toBe("done");
+			// The same host ran the whole run.
+			expect(readRun(sandbox, runId).host).toEqual(host);
+			expect(readEvents(sandbox, runId).map((e) => e.type)).not.toContain("restart");
+
+			// The restarted phase began from a fresh handoff, and every handoff after the halt was fetched and answered.
+			const replies = readReplies(sandbox);
+			const fresh = readHandoffs(sandbox, workflowId).slice(1);
+			expect(fresh.map((h) => h.handoff_step)).toEqual(SDD_HANDOFFS.map(([, step]) => step));
+			expect(fresh[0]).toMatchObject({ handoff_step: "review", target_agent: "codex" });
+			for (const handoff of fresh) {
+				expect(handoff.fetched_at, handoff.handoff_id).not.toBeNull();
+				expect(handoff.capture_path, handoff.handoff_id).toBe("reply");
+				expect(replies.get(handoff.handoff_id)?.agent).toBe(handoff.target_agent);
+				expect(handoff.handback_text).toBe(replies.get(handoff.handoff_id)?.text);
+			}
+			expect(
+				evaluatorEntries(evaluator, workflowId)
+					.slice(1)
+					.map((e) => [e.phaseName, e.handoffStep, e.verdict]),
+			).toEqual(SDD_HANDOFFS.map(([phase, step]) => [phase, step, STEP_VERDICT[step!]]));
+			const phases = withDb(
+				sandbox,
+				(db) =>
+					db
+						.prepare(
+							"SELECT phase_name, outcome FROM workflow_phases WHERE workflow_id = ? ORDER BY phase_index, started_at",
+						)
+						.all(workflowId) as Array<{ phase_name: string; outcome: string | null }>,
+			);
+			expect(phases).toEqual([
+				{ phase_name: "spec-refining", outcome: "escalated" },
+				...SDD_PHASES.map((phase) => ({ phase_name: phase, outcome: "done" })),
+			]);
+
+			const judgements = readEvents(sandbox, runId).filter((e) => e.type === "judgement_resume");
+			expect(judgements).toEqual([expect.objectContaining({ haltReason: BLOCKED_REASON, reason, message })]);
+			expect(readEvents(sandbox, runId).map((e) => e.type)).not.toContain("operator_resume");
 		},
 		RESTART_TIMEOUT_MS,
 	);

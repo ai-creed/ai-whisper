@@ -4,6 +4,8 @@ import {
 	type WorkflowEvaluatorInput,
 } from "../packages/cli/src/runtime/relay-orchestrator-evaluator.ts";
 import {
+	BLOCKED_MARKER,
+	BLOCKED_REASON,
 	classifyEvaluatorRequest,
 	startFakeEvaluatorServer,
 	type FakeEvaluatorServer,
@@ -126,6 +128,29 @@ describe("fake evaluator server", () => {
 					verdict: c.verdict,
 					status: 200,
 				}),
+			]);
+		});
+	}
+
+	for (const c of cases) {
+		it(`escalates a blocked handback on the ${c.name} branch with a verdict its real parser accepts`, async () => {
+			const input = {
+				...c.input,
+				handbackText: `I cannot proceed: a required input is missing. ${BLOCKED_MARKER}`,
+			};
+
+			const response = await post(server, requestBody(input));
+			expect(response.status).toBe(200);
+			const json = (await response.json()) as {
+				choices: Array<{ message: { content: string } }>;
+			};
+			const verdict = selectBranch(input).parse(
+				json.choices[0]!.message.content,
+			);
+
+			expect(verdict).toMatchObject({ verdict: "escalate", reason: BLOCKED_REASON });
+			expect(server.log).toEqual([
+				expect.objectContaining({ branch: c.branch, verdict: "escalate", status: 200 }),
 			]);
 		});
 	}

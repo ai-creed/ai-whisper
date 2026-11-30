@@ -1,5 +1,8 @@
 export type FakeEvaluatorBranch = "review" | "delivered" | "execution";
 
+export const BLOCKED_MARKER: string;
+export const BLOCKED_REASON: string;
+
 export interface FakeEvaluatorLogEntry {
 	branch: FakeEvaluatorBranch | null;
 	verdict: string | null;
