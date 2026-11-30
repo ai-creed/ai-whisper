@@ -315,7 +315,6 @@ describe("auto-run limit expiry against the real broker", () => {
 		});
 		clock.t += 2000;
 		await controller.tick(h.ctx());
-		expect(readRunEvents(RUN_ID).at(-1)).toMatchObject({ type: "limit_progress" });
 
 		await limitAndTick(h, controller);
 		const waitStart = clock.t;

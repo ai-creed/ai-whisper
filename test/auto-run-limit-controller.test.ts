@@ -645,7 +645,8 @@ describe("limit controller", () => {
 	it("limit_agent_continued neither opens nor closes a wait and is not shown in the timeline", () => {
 		const open = [ev("limit_wait", T0), ev("limit_agent_continued", T0 + MINUTE, { agent: "claude" })];
 		expect(inLimitWait(open)).toBe(true);
-		expect(consecutiveLimitWaitMs(open, T0 + HOUR)).toBe(HOUR);
+		// It is progress at its own time: only the waiting after it counts.
+		expect(consecutiveLimitWaitMs(open, T0 + HOUR)).toBe(HOUR - MINUTE);
 		const closed = [
 			ev("limit_wait", T0),
 			ev("limit_resumed", T0 + HOUR),
@@ -657,17 +658,52 @@ describe("limit controller", () => {
 		expect(runEventEntries([ev("limit_agent_continued", T0, { agent: "claude" })])).toEqual([]);
 	});
 
-	it("consecutiveLimitWaitMs restarts the count after limit_progress between waits; limit_progress is not a wait and not shown", () => {
-		const events = [
+	it("consecutiveLimitWaitMs counts only the waiting after the last progress, whatever order it was learnt in", () => {
+		const base = [
 			ev("limit_wait", T0),
 			ev("limit_wait_abandoned", T0 + 10 * HOUR),
 			ev("restart", T0 + 10 * HOUR),
-			ev("limit_progress", T0 + 30 * HOUR, { handbackAt: new Date(T0 + 29 * HOUR).toISOString() }),
-			ev("limit_wait", T0 + 40 * HOUR),
+			ev("limit_wait", T0 + 10 * HOUR + 2 * MINUTE),
 		];
-		expect(consecutiveLimitWaitMs(events, T0 + 54 * HOUR)).toBe(14 * HOUR);
-		expect(inLimitWait(events.slice(0, 4))).toBe(false);
-		expect(runEventEntries([events[3]!])).toEqual([]);
+		const now = T0 + 24 * HOUR;
+		// No progress: both waits count.
+		expect(consecutiveLimitWaitMs(base, now)).toBe(24 * HOUR - 2 * MINUTE);
+		// A handback before every wait does not split anything.
+		expect(consecutiveLimitWaitMs(base, now, T0 - MINUTE)).toBe(24 * HOUR - 2 * MINUTE);
+		// A handback in the gap: the earlier wait no longer counts.
+		expect(consecutiveLimitWaitMs(base, now, T0 + 10 * HOUR + MINUTE)).toBe(now - (T0 + 10 * HOUR + 2 * MINUTE));
+		// A handback during the open wait splits it.
+		expect(consecutiveLimitWaitMs(base, now, T0 + 11 * HOUR)).toBe(now - (T0 + 11 * HOUR));
+		// A handback inside the earlier wait splits that wait.
+		expect(consecutiveLimitWaitMs(base, now, T0 + 9 * HOUR)).toBe(HOUR + (now - (T0 + 10 * HOUR + 2 * MINUTE)));
+		// The agent's own output in the events and a handback: the later one wins.
+		const continued = [...base.slice(0, 2), ev("limit_agent_continued", T0 + 10 * HOUR, { agent: "claude" }), ...base.slice(2)];
+		expect(consecutiveLimitWaitMs(continued, now)).toBe(now - (T0 + 10 * HOUR + 2 * MINUTE));
+		expect(consecutiveLimitWaitMs(continued, now, T0 + 11 * HOUR)).toBe(now - (T0 + 11 * HOUR));
+		expect(consecutiveLimitWaitMs(continued, now, T0 + 9 * HOUR)).toBe(now - (T0 + 10 * HOUR + 2 * MINUTE));
+	});
+
+	it("consecutiveLimitWaitMs counts a handback recorded just before the resume event that ended its wait", () => {
+		// The handback landed while the resume call was in flight, 1 ms before `limit_resumed` was appended.
+		const events = [
+			ev("limit_wait", T0),
+			ev("limit_resumed", T0 + 12 * HOUR + 2),
+			ev("limit_wait", T0 + 12 * HOUR + MINUTE, { agent: "codex" }),
+		];
+		const now = T0 + 24 * HOUR + MINUTE;
+		expect(consecutiveLimitWaitMs(events, now)).toBe(24 * HOUR + 2);
+		expect(consecutiveLimitWaitMs(events, now, T0 + 12 * HOUR + 1)).toBe(12 * HOUR + 1);
+	});
+
+	it("consecutiveLimitWaitMs: delayed pre-wait progress followed by an in-wait handback counts only after the later one", () => {
+		const events = [
+			ev("limit_wait", T0),
+			ev("limit_wait_abandoned", T0 + 10 * HOUR),
+			ev("limit_wait", T0 + 10 * HOUR + 2 * MINUTE),
+		];
+		const now = T0 + 30 * HOUR;
+		// The latest handback the database reports is the one inside the open wait.
+		expect(consecutiveLimitWaitMs(events, now, T0 + 17 * HOUR)).toBe(13 * HOUR);
 	});
 
 	/** The events a lost host and `auto-run restart` leave behind: 10 h of waiting, then an abandoned wait. */
@@ -679,30 +715,37 @@ describe("limit controller", () => {
 		appendRunEvent(RUN_ID, ev("restart_resumed", T0 + 10 * HOUR + MINUTE, { workflowId: WORKFLOW_ID }));
 	}
 
-	it("after a restart, a handback replied after the abandoned wait records limit_progress once, so a new wait starts a fresh count", async () => {
+	/** Claude keeps hitting its limit (no readable reset) until the run expires or `untilMs` is reached. */
+	async function keepWaiting(h: Harness, untilMs: number, agent: AutoRunAgent = "claude"): Promise<void> {
+		while (h.clock.t < untilMs && h.haltForRecovery.mock.calls.length === 0) {
+			h.advance(LIMIT_RETRY_MS);
+			await h.tick();
+			if (h.status.value === "running") {
+				h.feed(agent, LIMIT_NO_RESET);
+				await h.tick();
+			}
+		}
+	}
+
+	it("after a restart, a handback replied after the abandoned wait keeps a new wait from adding to the old one", async () => {
 		seedRestartAfterWait();
 		const h = makeHarness();
 		h.advance(10 * HOUR + 2 * MINUTE);
 		await h.tick();
-		expect(types().at(-1)).toBe("restart_resumed");
 		// The pair works for days and the workflow records a handback.
 		h.advance(3 * 24 * HOUR);
-		h.handback.at = new Date(h.clock.t - HOUR).toISOString();
-		await h.tick();
-		expect(readRunEvents(RUN_ID).at(-1)).toMatchObject({ type: "limit_progress", handbackAt: h.handback.at });
-		h.advance(TICK_MS);
-		await h.tick();
-		expect(types().filter((type) => type === "limit_progress")).toHaveLength(1);
-
+		const handbackMs = h.clock.t - HOUR;
+		h.handback.at = new Date(handbackMs).toISOString();
 		await hitLimit(h, LIMIT_NO_RESET);
 		const waitStart = h.clock.t;
-		while (h.clock.t - waitStart < 14 * HOUR) {
-			h.advance(LIMIT_RETRY_MS);
-			await h.tick();
-			if (h.status.value === "running") await hitLimit(h, LIMIT_NO_RESET);
-		}
+		await keepWaiting(h, waitStart + 14 * HOUR);
 		expect(h.haltForRecovery).not.toHaveBeenCalled();
-		expect(consecutiveLimitWaitMs(readRunEvents(RUN_ID), h.clock.t)).toBe(14 * HOUR);
+		expect(consecutiveLimitWaitMs(readRunEvents(RUN_ID), h.clock.t, handbackMs)).toBe(14 * HOUR);
+		// The database was asked only once the events alone reached 24 hours.
+		expect(h.lastHandbackAt).toHaveBeenCalled();
+		await keepWaiting(h, waitStart + 25 * HOUR);
+		expect(h.clock.t - waitStart).toBe(24 * HOUR);
+		expect(readRunEvents(RUN_ID).at(-1)).toMatchObject({ type: "limit_wait_expired" });
 	});
 
 	it("after a restart with no handback since the abandoned wait, a new wait adds to the old one and expires", async () => {
@@ -713,42 +756,18 @@ describe("limit controller", () => {
 		h.advance(10 * HOUR + 2 * MINUTE);
 		await hitLimit(h, LIMIT_NO_RESET);
 		const waitStart = h.clock.t;
-		while (h.haltForRecovery.mock.calls.length === 0) {
-			h.advance(LIMIT_RETRY_MS);
-			await h.tick();
-			if (h.status.value === "running") await hitLimit(h, LIMIT_NO_RESET);
-			expect(h.clock.t - waitStart).toBeLessThanOrEqual(14 * HOUR);
-		}
+		await keepWaiting(h, waitStart + 15 * HOUR);
 		expect(h.clock.t - waitStart).toBe(14 * HOUR);
-		expect(types()).not.toContain("limit_progress");
+		expect(h.haltForRecovery).toHaveBeenCalledWith(WORKFLOW_ID, LIMIT_EXPIRED_REASON);
 		expect(readRunEvents(RUN_ID).at(-1)).toMatchObject({ type: "limit_wait_expired" });
 	});
 
-	it("a wait abandoned after failed pauses, followed by a handback, records limit_progress and resets the count", async () => {
-		const h = makeHarness();
-		await failPauseUntilAbandoned(h);
-		expect(types()).toEqual(["limit_wait", "limit_wait_abandoned"]);
-		h.advance(TICK_MS);
-		await h.tick();
-		expect(h.lastHandbackAt).toHaveBeenCalledWith(WORKFLOW_ID);
-		expect(types()).toEqual(["limit_wait", "limit_wait_abandoned"]);
-		h.advance(2 * HOUR);
-		h.handback.at = new Date(h.clock.t).toISOString();
-		await h.tick();
-		expect(types()).toEqual(["limit_wait", "limit_wait_abandoned", "limit_progress"]);
-		await hitLimit(h, LIMIT_NO_RESET);
-		h.advance(HOUR);
-		expect(consecutiveLimitWaitMs(readRunEvents(RUN_ID), h.clock.t)).toBe(HOUR);
-	});
-
-	it("a normal resume whose agent works and hands back before the next tick records limit_agent_continued, not limit_progress", async () => {
+	it("a normal resume whose agent works and hands back writes only limit_agent_continued and never reads the database", async () => {
 		const h = makeHarness();
 		await hitLimit(h);
 		h.advance(RESET_AT - h.clock.t);
 		await h.tick();
 		expect(types()).toEqual(["limit_wait", "limit_resumed"]);
-		// The open wait was checked for handbacks; once it ended, the watch is the agent's to settle.
-		h.lastHandbackAt.mockClear();
 		// The agent prints its work, then its handback reaches the database, all between two ticks.
 		h.advance(MINUTE);
 		h.feed("claude", "Back at work: running the tests.\n");
@@ -786,123 +805,102 @@ describe("limit controller", () => {
 		expect(types().slice(-3)).toEqual(["limit_resumed", "limit_agent_continued", "limit_wait"]);
 		expect(readRunEvents(RUN_ID).at(-1)).toMatchObject({ agent: "codex" });
 		const waitStart = h.clock.t;
-		while (h.clock.t - waitStart < 12 * HOUR) {
-			h.advance(LIMIT_RETRY_MS);
-			await h.tick();
-			if (h.status.value === "running") {
-				h.feed("codex", LIMIT_NO_RESET);
-				await h.tick();
-			}
-		}
+		await keepWaiting(h, waitStart + 12 * HOUR, "codex");
 		expect(h.haltForRecovery).not.toHaveBeenCalled();
-		expect(types()).not.toContain("limit_progress");
 	});
 
-	it("a handback lookup that fails as a new wait starts is retried during the wait and splits the count at the handback", async () => {
+	it("a handback committed while the resume call is in flight still ends the chain", async () => {
+		const h = makeHarness();
+		const start = h.clock.t;
+		let handbackMs = 0;
+		h.resumeWorkflow.mockImplementation(async () => {
+			if (h.clock.t - start >= 12 * HOUR && handbackMs === 0) {
+				// The paused agent's turn hands back while the broker resumes the workflow.
+				handbackMs = h.clock.t;
+				h.handback.at = new Date(handbackMs).toISOString();
+				h.advance(1);
+			}
+			h.status.value = "running";
+		});
+		await waitHours(h, 12);
+		expect(handbackMs).toBeGreaterThan(0);
+		const resumed = readRunEvents(RUN_ID).at(-1)!;
+		expect(resumed.type).toBe("limit_resumed");
+		expect(Date.parse(resumed.at)).toBeGreaterThan(handbackMs);
+		// Claude stays silent; codex hits its limit and waits another 12 hours.
+		h.advance(MINUTE);
+		h.feed("codex", LIMIT_NO_RESET);
+		await h.tick();
+		const waitStart = h.clock.t;
+		await keepWaiting(h, waitStart + 12 * HOUR, "codex");
+		expect(h.haltForRecovery).not.toHaveBeenCalled();
+		// It expires once the waiting after the handback reaches 24 hours.
+		await keepWaiting(h, waitStart + 30 * HOUR, "codex");
+		expect(h.haltForRecovery).toHaveBeenCalledTimes(1);
+		expect(consecutiveLimitWaitMs(readRunEvents(RUN_ID), h.clock.t, handbackMs)).toBeGreaterThanOrEqual(24 * HOUR);
+		expect(h.clock.t - waitStart).toBeGreaterThan(23 * HOUR);
+	});
+
+	it("delayed pre-wait progress followed by an in-wait handback counts only the waiting after the later handback", async () => {
 		seedRestartAfterWait();
 		const h = makeHarness();
 		h.advance(10 * HOUR + 2 * MINUTE);
-		const handbackAt = new Date(h.clock.t - MINUTE).toISOString();
-		h.handback.at = handbackAt;
+		h.handback.at = new Date(h.clock.t - MINUTE).toISOString();
+		await hitLimit(h, LIMIT_NO_RESET);
+		const waitStart = h.clock.t;
+		await keepWaiting(h, waitStart + 7 * HOUR);
+		// An in-flight turn hands back during the wait.
+		const inWaitMs = h.clock.t;
+		h.handback.at = new Date(inWaitMs).toISOString();
+		// The first lookup (when the events alone reach 24 hours) fails.
+		h.lastHandbackAt.mockImplementationOnce(() => {
+			throw new Error("database is locked");
+		});
+		await keepWaiting(h, waitStart + 20 * HOUR);
+		expect(h.haltForRecovery).not.toHaveBeenCalled();
+		await keepWaiting(h, inWaitMs + 25 * HOUR);
+		expect(h.haltForRecovery).toHaveBeenCalledTimes(1);
+		expect(h.clock.t - inWaitMs).toBe(24 * HOUR);
+	});
+
+	it("a failed lookup does not expire on that tick; a later success with an earlier handback gives the right count", async () => {
+		seedRestartAfterWait();
+		const h = makeHarness();
+		h.advance(10 * HOUR + 2 * MINUTE);
+		const handbackMs = h.clock.t - MINUTE;
+		h.handback.at = new Date(handbackMs).toISOString();
 		h.lastHandbackAt.mockImplementationOnce(() => {
 			throw new Error("database is locked");
 		});
 		await hitLimit(h, LIMIT_NO_RESET);
-		expect(types().at(-1)).toBe("limit_wait");
 		const waitStart = h.clock.t;
-		h.advance(TICK_MS);
-		await h.tick();
-		expect(readRunEvents(RUN_ID).at(-1)).toMatchObject({ type: "limit_progress", handbackAt });
-		while (h.clock.t - waitStart < 14 * HOUR) {
-			h.advance(LIMIT_RETRY_MS);
-			await h.tick();
-			if (h.status.value === "running") await hitLimit(h, LIMIT_NO_RESET);
-		}
+		// At 14 h the events alone reach 24 h: the lookup fails, so nothing expires; the next one finds the handback.
+		await keepWaiting(h, waitStart + 14 * HOUR + 2 * LIMIT_RETRY_MS);
 		expect(h.haltForRecovery).not.toHaveBeenCalled();
-		expect(types().filter((type) => type === "limit_progress")).toHaveLength(1);
-		// Only the new wait counts: the 10 h before the restart ended at the handback.
-		expect(consecutiveLimitWaitMs(readRunEvents(RUN_ID), h.clock.t)).toBe(h.clock.t - waitStart);
-	});
-
-	it("a handback during the run's first wait splits it at the handback, once", async () => {
-		const h = makeHarness();
-		await hitLimit(h, LIMIT_NO_RESET);
-		const waitStart = h.clock.t;
-		h.advance(5 * MINUTE);
-		await h.tick();
-		expect(types()).toEqual(["limit_wait"]);
-		// The other agent's in-flight turn hands back while the workflow is paused.
-		const handbackAt = new Date(h.clock.t).toISOString();
-		h.handback.at = handbackAt;
-		h.advance(TICK_MS);
-		await h.tick();
-		expect(readRunEvents(RUN_ID).at(-1)).toMatchObject({ type: "limit_progress", handbackAt });
-		h.handback.at = new Date(h.clock.t).toISOString();
-		h.advance(TICK_MS);
-		await h.tick();
-		expect(types()).toEqual(["limit_wait", "limit_progress"]);
-		expect(consecutiveLimitWaitMs(readRunEvents(RUN_ID), h.clock.t)).toBe(h.clock.t - Date.parse(handbackAt));
-		expect(Date.parse(handbackAt)).toBeGreaterThan(waitStart);
+		expect(h.lastHandbackAt).toHaveBeenCalledTimes(2);
+		expect(h.log).toHaveBeenCalledWith(expect.stringMatching(/database is locked/));
+		await keepWaiting(h, waitStart + 25 * HOUR);
+		expect(h.clock.t - waitStart).toBe(24 * HOUR);
+		expect(readRunEvents(RUN_ID).at(-1)).toMatchObject({ type: "limit_wait_expired" });
 	});
 
 	it("logs a failing handback lookup once per failure streak and once when it recovers", async () => {
 		const h = makeHarness();
-		await failPauseUntilAbandoned(h);
-		h.log.mockClear();
+		const start = h.clock.t;
 		h.lastHandbackAt.mockImplementation(() => {
 			throw new Error("database is locked");
 		});
-		for (let i = 0; i < 5; i++) {
-			h.advance(TICK_MS);
-			await h.tick();
-		}
+		await keepWaiting(h, start + 26 * HOUR);
+		expect(h.haltForRecovery).not.toHaveBeenCalled();
 		expect(h.log.mock.calls.map(([line]) => line)).toEqual([
 			"limit wait: reading the workflow's handbacks failed: database is locked",
 		]);
 		h.lastHandbackAt.mockImplementation(() => h.handback.at);
-		for (let i = 0; i < 3; i++) {
-			h.advance(TICK_MS);
-			await h.tick();
-		}
+		await keepWaiting(h, start + 27 * HOUR);
+		expect(h.haltForRecovery).toHaveBeenCalledTimes(1);
 		expect(h.log.mock.calls.map(([line]) => line)).toEqual([
 			"limit wait: reading the workflow's handbacks failed: database is locked",
 			"limit wait: reading the workflow's handbacks works again",
 		]);
-	});
-
-	it("consecutiveLimitWaitMs places limit_progress at its handback time, not where it was appended", () => {
-		const base = [
-			ev("limit_wait", T0),
-			ev("limit_wait_abandoned", T0 + 10 * HOUR),
-			ev("limit_wait", T0 + 10 * HOUR + 2 * MINUTE),
-		];
-		const at = (ms: number) => ({ handbackAt: new Date(ms).toISOString() });
-		const now = T0 + 24 * HOUR;
-		// Appended during the new wait, for a handback in the gap before it: the earlier wait no longer counts.
-		const inGap = [...base, ev("limit_progress", T0 + 10 * HOUR + 3 * MINUTE, at(T0 + 10 * HOUR + MINUTE))];
-		expect(consecutiveLimitWaitMs(inGap, now)).toBe(now - (T0 + 10 * HOUR + 2 * MINUTE));
-		// A handback during the open wait splits it at the handback.
-		const inWait = [...base, ev("limit_progress", T0 + 12 * HOUR, at(T0 + 11 * HOUR))];
-		expect(consecutiveLimitWaitMs(inWait, now)).toBe(now - (T0 + 11 * HOUR));
-		// A handback inside the earlier wait splits that wait.
-		const inEarlier = [...base, ev("limit_progress", T0 + 12 * HOUR, at(T0 + 9 * HOUR))];
-		expect(consecutiveLimitWaitMs(inEarlier, now)).toBe(HOUR + (now - (T0 + 10 * HOUR + 2 * MINUTE)));
-	});
-
-	it("does not ask for handbacks while no finished wait awaits progress, and survives a failed read", async () => {
-		const h = makeHarness();
-		await h.tick();
-		expect(h.lastHandbackAt).not.toHaveBeenCalled();
-		await failPauseUntilAbandoned(h);
-		h.lastHandbackAt.mockImplementationOnce(() => {
-			throw new Error("database is locked");
-		});
-		h.advance(TICK_MS);
-		await h.tick();
-		expect(h.log).toHaveBeenCalledWith(expect.stringMatching(/database is locked/));
-		h.handback.at = new Date(h.clock.t).toISOString();
-		h.advance(TICK_MS);
-		await h.tick();
-		expect(types().at(-1)).toBe("limit_progress");
 	});
 });

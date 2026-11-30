@@ -1150,11 +1150,8 @@ describe.skipIf(!ptyWorks)("auto-run end to end with scripted agents", () => {
 			const wait = events[0];
 			expect(events.map((e) => e.type)).toContain("limit_resumed");
 			const resetAt = Date.parse(String(wait!.resetAt));
-			// The reply during the pause is the pair's progress: the open wait is split at the reply's own time.
-			const progress = events.find((e) => e.type === "limit_progress");
-			expect(progress).toBeDefined();
-			expect(Date.parse(String(progress!.handbackAt))).toBeGreaterThan(Date.parse(String(wait!.at)));
-			expect(Date.parse(String(progress!.handbackAt))).toBeLessThan(resetAt);
+			// The reply during the pause is progress counted from the broker's handback time; no event records it.
+			expect(events.map((e) => e.type)).not.toContain("limit_progress");
 
 			const interrupted = firstClaudeHandoff(sandbox, record.workflowId!);
 			expect(replyCount(sandbox, interrupted.handoff_id)).toBe(1);
