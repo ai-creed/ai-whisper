@@ -52,9 +52,13 @@ for something you saw; write down what you did not get to.
   `wait` is started.
   Repeat with a run parked after two restarts (restart a lost or stalled
   run twice, let it fail a third time so it is parked): a fresh session shows
-  it `parked`, starts no `wait`, mentions it once; after `whisper auto-run
-  stop <run>` or a fresh `whisper auto-run start` the run is no longer parked
-  and (for a fresh start) its new `wait` is backgrounded.
+  it `parked`, starts no `wait`, mentions it once, and does not restart it a
+  third time. Then, as the operator, run `whisper auto-run restart <run>`
+  yourself: the run is no longer parked, shows as unfinished, and the
+  supervisor backgrounds a new `wait` on its next reconcile. Alternatively
+  `whisper auto-run stop <run>` ends the parking by making the run `canceled`
+  (not resumable, no new `wait`). A fresh `whisper auto-run start` under the
+  same name is refused while the run is unfinished, parked included.
 
 - [ ] **A real limit wait, end to end.**
   Needs a seat that is, or gets, limited. Do not use a seat you cannot afford
