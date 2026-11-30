@@ -19,6 +19,7 @@ import {
 	type RunEventType,
 	type RunRecord,
 } from "./run-store.js";
+import { isHostAlive } from "./wait.js";
 
 export interface TimelineEntry {
 	at: string;
@@ -292,10 +293,16 @@ function writtenByHost(event: RunEvent): boolean {
 /**
  * When the run's hosts were alive, from `events.jsonl`: each host start (or the restart that launches
  * it) to its exit. A host that died without an exit event is taken to have been alive until the last
- * event it wrote, and its sessions to have been written until the restart that replaced it. A run
- * with no host event yet is taken to be running since it was created.
+ * event it wrote, and its sessions to have been written until the restart that replaced it. With
+ * `deadHost`, the last host, still open in the events, is known dead: it ends at its last event too,
+ * and its sessions may have been written until `deadHost.lastActivityMs`. A run with no host event yet
+ * is taken to be running since it was created.
  */
-export function hostIntervals(events: RunEvent[], createdAt: string): HostInterval[] {
+export function hostIntervals(
+	events: RunEvent[],
+	createdAt: string,
+	deadHost?: { lastActivityMs: number | null },
+): HostInterval[] {
 	const intervals: HostInterval[] = [];
 	let open: HostInterval | null = null;
 	let lastHostMs = 0;
@@ -321,17 +328,51 @@ export function hostIntervals(events: RunEvent[], createdAt: string): HostInterv
 		}
 		if (open !== null && writtenByHost(event)) lastHostMs = Math.max(lastHostMs, ms);
 	}
+	if (open !== null && deadHost) {
+		open.endMs = Math.max(open.startMs, lastHostMs);
+		if (deadHost.lastActivityMs !== null && deadHost.lastActivityMs > open.endMs) {
+			open.lastWriteMs = deadHost.lastActivityMs;
+		}
+	}
 	if (!sawHost) return [{ startMs: parseTime(createdAt) ?? 0 }];
 	return intervals;
+}
+
+/** How a recorded host's liveness is checked; `isHostAlive` from wait.ts unless a test injects one. */
+type HostAliveCheck = (host: NonNullable<RunRecord["host"]>) => boolean;
+
+function lastMountWriteMs(runId: string): number | null {
+	const times = AUTO_RUN_AGENTS.map((agent) => {
+		try {
+			return statSync(path.join(runDir(runId), `mount-${agent}.log`)).mtimeMs;
+		} catch {
+			return null;
+		}
+	}).filter((ms): ms is number => ms !== null);
+	return times.length > 0 ? Math.max(...times) : null;
+}
+
+/**
+ * The run's host intervals, with the last host closed when it is recorded but no longer alive. A
+ * null host (not recorded yet, or a restart launching a new one) is left open: its launch is under way.
+ */
+function runIntervals(runId: string, record: RunRecord, alive: HostAliveCheck = (host) => isHostAlive(host)): HostInterval[] {
+	const dead = record.host !== null && !alive(record.host);
+	return hostIntervals(
+		readRunEvents(runId),
+		record.createdAt,
+		dead ? { lastActivityMs: lastMountWriteMs(runId) } : undefined,
+	);
 }
 
 export function copyTranscripts(input: {
 	runId: string;
 	home?: string;
 	record: RunRecord;
+	isHostAlive?: HostAliveCheck;
 }): { agent: AutoRunAgent; files: string[] }[] {
 	const destDir = path.join(runDir(input.runId), TRANSCRIPTS_DIR);
-	const intervals = hostIntervals(readRunEvents(input.runId), input.record.createdAt);
+	const intervals = runIntervals(input.runId, input.record, input.isHostAlive);
 	return AUTO_RUN_AGENTS.map((agent) => {
 		const copied: string[] = [];
 		try {
@@ -361,6 +402,7 @@ export function copyTranscripts(input: {
 export function readCopiedTranscripts(
 	runId: string,
 	record: RunRecord,
+	deps: { isHostAlive?: HostAliveCheck } = {},
 ): { entries: TimelineEntry[]; unavailable: AutoRunAgent[] } {
 	const dir = path.join(runDir(runId), TRANSCRIPTS_DIR);
 	let names: string[];
@@ -369,7 +411,7 @@ export function readCopiedTranscripts(
 	} catch {
 		names = [];
 	}
-	const intervals = hostIntervals(readRunEvents(runId), record.createdAt);
+	const intervals = runIntervals(runId, record, deps.isHostAlive);
 	const entries: TimelineEntry[] = [];
 	const unavailable: AutoRunAgent[] = [];
 	for (const agent of AUTO_RUN_AGENTS) {

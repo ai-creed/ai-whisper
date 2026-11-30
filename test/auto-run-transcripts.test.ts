@@ -273,6 +273,17 @@ describe("transcript files", () => {
 				at(-1),
 			),
 		).toEqual([{ startMs: ms(20), endMs: ms(20), lastWriteMs: ms(30) }, { startMs: ms(30) }]);
+		// A last host known to be dead ends at its last own event; its sessions may be written until its last activity.
+		const open = [
+			{ at: at(0), type: "host_started" as const },
+			{ at: at(5), type: "workflow_started" as const },
+			{ at: at(8), type: "parked" as const },
+		];
+		expect(hostIntervals(open, at(-1), { lastActivityMs: ms(30) })).toEqual([
+			{ startMs: ms(0), endMs: ms(5), lastWriteMs: ms(30) },
+		]);
+		expect(hostIntervals(open, at(-1), { lastActivityMs: null })).toEqual([{ startMs: ms(0), endMs: ms(5) }]);
+		expect(hostIntervals(open, at(-1))).toEqual([{ startMs: ms(0) }]);
 	});
 
 	describe("ownership by the host's run intervals", () => {
@@ -337,6 +348,52 @@ describe("transcript files", () => {
 			codexAt("downtime", startedAt + 30 * min, restartAt - min);
 			expect(copied("claude", crashed)).toEqual(["claude-dead-host.jsonl", "claude-restarted.jsonl"]);
 			expect(copied("codex", crashed)).toEqual(["codex-rollout-dead-host.jsonl"]);
+		});
+
+		describe("a recorded host that died with no exit event and no restart", () => {
+			const dead = makeRecord({
+				runId: "ar_20261129100211_dead02",
+				createdAt: iso(startedAt - min),
+				host: { pid: 4242, startTime: "Mon Nov 30 09:00:00 2026" },
+			});
+			const lastMountWrite = startedAt + 25 * min;
+			beforeEach(() => {
+				appendRunEvent(dead.runId, { at: iso(startedAt), type: "host_started" });
+				appendRunEvent(dead.runId, { at: iso(startedAt + 5 * min), type: "workflow_started" });
+				// The host's terminals last wrote to their mount logs before it died.
+				for (const agent of ["claude", "codex"]) {
+					const log = path.join(runDir(dead.runId), `mount-${agent}.log`);
+					writeFileSync(log, "output\n");
+					utimesSync(log, new Date(lastMountWrite), new Date(lastMountWrite));
+				}
+				claudeAt("dead-host", startedAt + min, lastMountWrite);
+				claudeAt("later", startedAt + 40 * min, startedAt + 45 * min);
+				codexAt("dead-host", startedAt + min, lastMountWrite);
+				codexAt("later", startedAt + 40 * min, startedAt + 45 * min);
+			});
+			const copiedWith = (alive: boolean, agent: "claude" | "codex") =>
+				copyTranscripts({ runId: dead.runId, home, record: dead, isHostAlive: () => alive })
+					.find((r) => r.agent === agent)!
+					.files.map((file) => path.basename(file))
+					.sort();
+
+			it("copies the dead host's sessions and not a later unrelated one", () => {
+				expect(copiedWith(false, "claude")).toEqual(["claude-dead-host.jsonl"]);
+				expect(copiedWith(false, "codex")).toEqual(["codex-rollout-dead-host.jsonl"]);
+				// While the host is alive, the later session is still the run's own.
+				expect(copiedWith(true, "claude")).toEqual(["claude-dead-host.jsonl", "claude-later.jsonl"]);
+			});
+
+			it("drops a cached copy of a later unrelated session", () => {
+				copiedWith(true, "claude");
+				const read = (alive: boolean) =>
+					readCopiedTranscripts(dead.runId, dead, { isHostAlive: () => alive })
+						.entries.filter((e) => e.actor === "claude")
+						.map((e) => e.text)
+						.sort();
+				expect(read(true)).toEqual(["dead-host", "later"]);
+				expect(read(false)).toEqual(["dead-host"]);
+			});
 		});
 
 		it("excludes codex subagent rollouts", () => {
