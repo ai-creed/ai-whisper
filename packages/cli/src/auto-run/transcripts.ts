@@ -16,7 +16,6 @@ import {
 	runDir,
 	type AutoRunAgent,
 	type RunEvent,
-	type RunEventType,
 	type RunRecord,
 } from "./run-store.js";
 
@@ -116,8 +115,14 @@ export function parseCodexRollout(lines: Iterable<string>, agent: AutoRunAgent):
 const SUBAGENTS_DIR = "subagents";
 /** A file's cwd is decided from this much of its head; a transcript states it in its first lines. */
 const HEAD_BYTES = 64 * 1024;
-/** Transcripts written this long after the run's host exited still belong to the run. */
+/** A run's session written this long after its host exited is still copied. */
 const AFTER_EXIT_MS = 5 * 60_000;
+
+/** A span when one of the run's hosts was alive; no end while it is (or may still be) running. */
+export interface HostInterval {
+	startMs: number;
+	endMs?: number;
+}
 
 function walk(dir: string, accept: (name: string) => boolean, out: string[]): void {
 	let dirents;
@@ -150,22 +155,50 @@ function headLines(file: string): string[] {
 	return lines;
 }
 
-function claudeCwd(lines: string[]): string | null {
-	for (const line of lines) {
-		const record = parseJson(line);
-		if (record && typeof record.cwd === "string") return record.cwd;
-	}
-	return null;
+/** What a transcript's head says about the session; `createdMs` is null when it does not say. */
+interface SessionHead {
+	cwd: string | null;
+	createdMs: number | null;
+	/** A Codex rollout of a subagent the session spawned, not a session of its own. */
+	child: boolean;
 }
 
-function codexCwd(lines: string[]): string | null {
+function parseTime(value: unknown): number | null {
+	if (typeof value !== "string") return null;
+	const ms = Date.parse(value);
+	return Number.isNaN(ms) ? null : ms;
+}
+
+function claudeHead(lines: string[]): SessionHead {
+	let cwd: string | null = null;
+	let createdMs: number | null = null;
+	for (const line of lines) {
+		const record = parseJson(line);
+		if (!record) continue;
+		if (cwd === null && typeof record.cwd === "string") cwd = record.cwd;
+		createdMs ??= parseTime(record.timestamp);
+		if (cwd !== null && createdMs !== null) break;
+	}
+	return { cwd, createdMs, child: false };
+}
+
+function codexHead(lines: string[]): SessionHead {
 	for (const line of lines) {
 		const record = parseJson(line);
 		if (record?.type !== "session_meta") continue;
-		const cwd = (record.payload as { cwd?: unknown } | undefined)?.cwd;
-		return typeof cwd === "string" ? cwd : null;
+		const payload = (record.payload ?? {}) as Record<string, unknown>;
+		const source = payload.source;
+		const child =
+			(source !== null && typeof source === "object" && "subagent" in source) ||
+			payload.thread_source === "subagent" ||
+			(typeof payload.parent_thread_id === "string" && payload.parent_thread_id !== "");
+		return {
+			cwd: typeof payload.cwd === "string" ? payload.cwd : null,
+			createdMs: parseTime(payload.timestamp) ?? parseTime(record.timestamp),
+			child,
+		};
 	}
-	return null;
+	return { cwd: null, createdMs: null, child: false };
 }
 
 /** Claude Code's project folder name for a working directory: every character other than a letter, digit or dash becomes a dash. */
@@ -181,13 +214,20 @@ function isDirectory(dir: string): boolean {
 	}
 }
 
+function within(ms: number, intervals: HostInterval[], graceMs: number): boolean {
+	return intervals.some((i) => ms >= i.startMs && (i.endMs === undefined || ms <= i.endMs + graceMs));
+}
+
+/**
+ * Finds the run's own sessions: transcripts in `cwd` that were created while one of the run's hosts
+ * was alive. A session created in a host's lifetime keeps being copied while it is written to, up to
+ * five minutes after a host exits; a later write (someone reopening it) leaves the earlier copy as is.
+ */
 export function findTranscriptFiles(input: {
 	home?: string;
 	agent: AutoRunAgent;
 	cwd: string;
-	sinceMs: number;
-	/** Files modified after this are not the run's; no end while the run's host is alive. */
-	untilMs?: number;
+	intervals: HostInterval[];
 }): string[] {
 	const home = input.home ?? os.homedir();
 	const files: string[] = [];
@@ -202,14 +242,17 @@ export function findTranscriptFiles(input: {
 			files,
 		);
 	}
-	const cwdOf = input.agent === "claude" ? claudeCwd : codexCwd;
+	const headOf = input.agent === "claude" ? claudeHead : codexHead;
 	const matches: string[] = [];
 	for (const file of files.sort()) {
 		try {
-			const { mtimeMs } = statSync(file);
-			if (mtimeMs < input.sinceMs) continue;
-			if (input.untilMs !== undefined && mtimeMs > input.untilMs) continue;
-			if (cwdOf(headLines(file)) === input.cwd) matches.push(file);
+			const { mtimeMs, birthtimeMs } = statSync(file);
+			if (!within(mtimeMs, input.intervals, AFTER_EXIT_MS)) continue;
+			const head = headOf(headLines(file));
+			if (head.cwd !== input.cwd || head.child) continue;
+			// Without a stated creation time the file's birth decides; where the file system has none, its mtime.
+			const createdMs = head.createdMs ?? (birthtimeMs > 0 ? birthtimeMs : mtimeMs);
+			if (within(createdMs, input.intervals, 0)) matches.push(file);
 		} catch {
 			continue;
 		}
@@ -217,17 +260,31 @@ export function findTranscriptFiles(input: {
 	return matches;
 }
 
-const HOST_EVENTS: readonly RunEventType[] = ["host_started", "host_exited", "restart"];
-
 /**
- * The end of the run's transcript window: five minutes after its host exited, or none while a host
- * is (or is about to be) running, that is when the latest host event is not an exit.
+ * When the run's hosts were alive, from `events.jsonl`: each host start (or the restart that launches
+ * it) to its exit. A host that died without an exit event is taken to have run until it was
+ * restarted. A run with no host event yet is taken to be running since it was created.
  */
-export function transcriptWindowEnd(events: RunEvent[]): number | undefined {
-	const last = events.filter((e) => HOST_EVENTS.includes(e.type)).at(-1);
-	if (last?.type !== "host_exited") return undefined;
-	const exitedAt = Date.parse(last.at);
-	return Number.isNaN(exitedAt) ? undefined : exitedAt + AFTER_EXIT_MS;
+export function hostIntervals(events: RunEvent[], createdAt: string): HostInterval[] {
+	const intervals: HostInterval[] = [];
+	let open: HostInterval | null = null;
+	let sawHost = false;
+	for (const event of events) {
+		const ms = parseTime(event.at);
+		if (ms === null) continue;
+		if (event.type === "host_started" || event.type === "restart") {
+			sawHost = true;
+			if (open === null) {
+				open = { startMs: ms };
+				intervals.push(open);
+			}
+		} else if (event.type === "host_exited" && open !== null) {
+			open.endMs = ms;
+			open = null;
+		}
+	}
+	if (!sawHost) return [{ startMs: parseTime(createdAt) ?? 0 }];
+	return intervals;
 }
 
 export function copyTranscripts(input: {
@@ -236,8 +293,7 @@ export function copyTranscripts(input: {
 	record: RunRecord;
 }): { agent: AutoRunAgent; files: string[] }[] {
 	const destDir = path.join(runDir(input.runId), TRANSCRIPTS_DIR);
-	const sinceMs = Date.parse(input.record.createdAt);
-	const untilMs = transcriptWindowEnd(readRunEvents(input.runId));
+	const intervals = hostIntervals(readRunEvents(input.runId), input.record.createdAt);
 	return AUTO_RUN_AGENTS.map((agent) => {
 		const copied: string[] = [];
 		try {
@@ -245,8 +301,7 @@ export function copyTranscripts(input: {
 				...(input.home === undefined ? {} : { home: input.home }),
 				agent,
 				cwd: input.record.worktree,
-				sinceMs: Number.isNaN(sinceMs) ? 0 : sinceMs,
-				...(untilMs === undefined ? {} : { untilMs }),
+				intervals,
 			});
 			mkdirSync(destDir, { recursive: true });
 			for (const file of found) {
@@ -261,9 +316,13 @@ export function copyTranscripts(input: {
 	});
 }
 
+/**
+ * Reads the copied transcripts. Each copy is checked again against the run's host intervals, so a
+ * copy that is not the run's own session (one made by an earlier, looser match) is never merged.
+ */
 export function readCopiedTranscripts(
 	runId: string,
-	_record: RunRecord,
+	record: RunRecord,
 ): { entries: TimelineEntry[]; unavailable: AutoRunAgent[] } {
 	const dir = path.join(runDir(runId), TRANSCRIPTS_DIR);
 	let names: string[];
@@ -272,14 +331,20 @@ export function readCopiedTranscripts(
 	} catch {
 		names = [];
 	}
+	const intervals = hostIntervals(readRunEvents(runId), record.createdAt);
 	const entries: TimelineEntry[] = [];
 	const unavailable: AutoRunAgent[] = [];
 	for (const agent of AUTO_RUN_AGENTS) {
 		const parse = agent === "claude" ? parseClaudeTranscript : parseCodexRollout;
+		const headOf = agent === "claude" ? claudeHead : codexHead;
 		let produced = 0;
 		for (const name of names.filter((n) => n.startsWith(`${agent}-`))) {
 			try {
-				const found = parse(readFileSync(path.join(dir, name), "utf8").split("\n"), agent);
+				const lines = readFileSync(path.join(dir, name), "utf8").split("\n");
+				const head = headOf(lines);
+				// A copy's own file times are the copy's; only a stated creation time can be checked.
+				if (head.child || (head.createdMs !== null && !within(head.createdMs, intervals, 0))) continue;
+				const found = parse(lines, agent);
 				produced += found.length;
 				entries.push(...found);
 			} catch {
