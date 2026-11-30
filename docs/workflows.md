@@ -208,6 +208,45 @@ On resume the agents receive a one-time notice listing the files you changed whi
 
 When the evaluator cannot resolve a chain — the round budget is exhausted, the agent reports it is blocked, or confidence is too low — the chain **escalates**: the loop stops and ownership returns to you. Escalation is a designed exit, not a crash. For round budgets, verdict vocabulary, and the full state machine, see [Relay & handoff flows](relay-handoff-flows.md); for the evaluator credentials and model, see [Evaluator configuration](evaluator-configuration.md).
 
+## Auto-run: building a spec in the background
+
+`whisper auto-run` runs the spec-driven-development workflow unattended, in its own git worktree, with a hidden claude and codex pair, so you can keep working in your own session. Use it for a spec you have already approved. It is not a different workflow; it is the same SDD run with a host process holding the terminals and watching them. Ask your Claude Code session (with the bundled `ai-whisper-auto-run` skill installed) to "run this spec in the background", or drive the commands yourself.
+
+```bash
+whisper auto-run start --spec docs/specs/cache.md --name cache --setup "pnpm install"
+whisper auto-run wait cache
+```
+
+`start` creates `.worktrees/<name>` on branch `feat/<name>` (change them with `--branch` and `--base`), commits the spec into the worktree if its copy there differs, and returns once the host is launched. `--setup` runs once in the worktree before the pair starts. The pair is claude implementing and codex reviewing unless you override `--implementer` and `--reviewer`.
+
+### Reading `wait`
+
+`wait` blocks while the run is healthy and exits with the outcome. A supervisor runs it in the background, one per run.
+
+| Exit | Outcome | Meaning |
+|---|---|---|
+| 0 | `done` | The workflow completed. |
+| 1 | (error) | The command failed, for example an unknown run. |
+| 10 | `halted` | The workflow halted for a reason the host does not handle; the reason is printed. |
+| 11 | `canceled` | The workflow was canceled or the run was stopped. |
+| 12 | `pair_lost` | The host or one of the agents is gone while the workflow is unfinished. |
+| 13 | `stalled` | The workflow reads as running, but neither agent has produced output and nothing has changed for 45 minutes. |
+| 14 | `setup_failed` | The worktree, setup command or pair start failed before the workflow began. |
+
+### Halts, parking and restarts
+
+A halted run is judged against the spec. If the answer is already in the approved spec, the supervisor resumes it with `whisper auto-run resume <run> --message ... --reason ...`, citing the spec section; this is capped (2 per run by default, `--max-judgement-resumes`). Anything else is parked with `whisper auto-run park <run> --reason ...`, and `list` shows it as `parked` until you decide. You pass your decision on with `resume --by operator --message ...`, which needs no reason and does not count against the cap. A run that lost its pair or stalled is brought back with `whisper auto-run restart <run>`; the supervisor does this at most twice per run and parks it after that. `whisper auto-run stop <run>` cancels the workflow and shuts the pair down.
+
+### Usage limits
+
+When an agent hits a provider usage limit, the host pauses the workflow and resumes it at the reset time. The agents continue by themselves and the host types nothing, except one fixed line if the agent still shows no output 10 minutes after the resume. While it waits, `list` shows `limit_wait` and `wait` does not return. Do not resume, restart or park a run in a limit wait. An auto-run mount in a limit wait does not auto-capture a handback (capture status `auto_run_limit_wait`), so the limit screen cannot be recorded as the agent's reply; an explicit `whisper handoff reply` is never held. After 24 hours of consecutive limit waits with no progress, the host halts the run with the reason `usage limit did not clear within 24 hours`, and `wait` returns `halted`; a resume restarts the phase with a fresh handoff. If the reset time in the provider's message cannot be read, the host retries every 15 minutes.
+
+### What you get, and what you still do
+
+The run's history is in `<state root>/auto-runs/<run id>/`; `whisper auto-run log <run>` prints the timeline (`--path` prints its location). Auto-run merges nothing, pushes nothing and leaves the worktree and branch for you. Read the timeline, review the diff, run the result, and decide what to merge, as in [You are the final gatekeeper](#you-are-the-final-gatekeeper).
+
+Limits today: SDD only; claude and codex only; the spec must be a file inside the repo; the reset-time wording of real providers is only partly verified.
+
 ## You are the final gatekeeper
 
 Autonomous means the *loop* runs without you — implement, review, iterate, converge — not that the result ships on its own. The evaluator gates each handoff and the reviewer agent checks every phase, but that raises the floor; it does not certify that the work clears your bar. The reviewer is a second model, not your QA sign-off, and the acceptance criteria the run converges on are the ones *you* wrote — a run can satisfy a thin or wrong spec perfectly.
