@@ -289,6 +289,28 @@ function grantWithRetry(lockDir: string, label: string, grant: () => void, lande
 	throw new Error(`trust grant did not persist in ${label} after ${GRANT_ATTEMPTS} attempts`);
 }
 
+/** `path` with symlinks resolved, through its nearest existing parent when it does not exist yet. */
+function resolvedPath(path: string): string {
+	const tail: string[] = [];
+	let current = path;
+	while (!existsSync(current)) {
+		const parent = dirname(current);
+		if (parent === current) return path;
+		tail.unshift(current.slice(parent.length).replace(/^\/+/, ""));
+		current = parent;
+	}
+	return join(realpathSync(current), ...tail);
+}
+
+/**
+ * The folders a hidden mount must find trusted: the worktree, and the broker folder every mount is
+ * handed with `--add-dir`, which Claude Code also asks about. Claude shows and stores the resolved
+ * path (`/private/var/...` for macOS's `/var/...` temp folder), so both spellings are trusted.
+ */
+export function mountTrustPaths(worktree: string, brokerTempRoot: string): string[] {
+	return [...new Set([worktree, brokerTempRoot, resolvedPath(brokerTempRoot)])];
+}
+
 /** Mark each folder trusted for claude and codex. Existing entries and unrelated keys are preserved; nothing is ever removed. */
 export function grantFolderTrust(paths: readonly string[], config: TrustConfig = defaultTrustConfig()): void {
 	const folders = [...new Set(paths)];

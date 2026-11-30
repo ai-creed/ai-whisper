@@ -159,7 +159,7 @@ All under `whisper auto-run`. Every command accepts a run id or the run's name.
 The host then:
 
 1. Runs the `--setup` command in the worktree, if given (for this repo, `pnpm install`).
-2. Grants folder trust for the worktree to both providers (see §9).
+2. Grants folder trust for the worktree, and for the broker temp folder every mount is handed with `--add-dir`, to both providers (see §9).
 3. Starts the two mounts in hidden terminals, with a scrubbed environment (see §9).
 4. Waits for both agents to bind, then runs `whisper workflow start` for SDD on the spec.
 5. Stays alive until the workflow is done or canceled, then stops the collab, writes the final timeline and exits.
@@ -303,7 +303,7 @@ Credentials and `PATH` are kept. The eval kit's `agent-env.ts` strips those for 
 
 The host sets `AI_WHISPER_DUO=0`, since nobody sees the banner. The idle threshold keeps its product default.
 
-**Folder trust.** A new worktree would stop both providers at their "trust this folder?" dialog. The host grants trust before starting the agents and leaves it granted. The eval kit's `agent-trust.ts` shows which files to write (`~/.claude.json`, `~/.codex/config.toml`), but it assumes one run at a time: it uses a fixed temporary file name and no lock, and it deletes the whole project entry on release. Several hosts, and the supervisor's own provider session, write these files at the same time. The product version takes a lock, uses a unique temporary name, checks after writing that the grant is present, and never removes an entry.
+**Folder trust.** A new worktree would stop both providers at their "trust this folder?" dialog. The host grants trust before starting the agents and leaves it granted. Trust covers the worktree and the broker temp folder (`$TMPDIR/ai-whisper/<user>/live-session-broker`) that every mount passes with `--add-dir`: Claude Code asks about that folder too, under its resolved path (`/private/var/...` on macOS), so both spellings are granted. (Added 2026-11-30 after the first real smoke run stalled at this dialog.) The eval kit's `agent-trust.ts` shows which files to write (`~/.claude.json`, `~/.codex/config.toml`), but it assumes one run at a time: it uses a fixed temporary file name and no lock, and it deletes the whole project entry on release. Several hosts, and the supervisor's own provider session, write these files at the same time. The product version takes a lock, uses a unique temporary name, checks after writing that the grant is present, and never removes an entry.
 
 **Shared state.** All runs share the operator's state root and database. Each collab still gets its own broker daemon, started by its first mount, exactly as today. Database writes are already serialized.
 

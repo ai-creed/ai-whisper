@@ -13,6 +13,7 @@ import {
 	type RunRecord,
 } from "./run-store.js";
 import { tolerantReader, type StateReader } from "./state-reader.js";
+import { mountTrustPaths } from "./trust.js";
 
 export interface HostPty {
 	write(data: string): void;
@@ -31,6 +32,8 @@ export interface HostDeps {
 	): { exitCode: number; stdout: string; stderr?: string };
 	runSetup(command: string, cwd: string): { exitCode: number; output: string };
 	grantTrust(paths: readonly string[]): void;
+	/** The broker folder the mounts are handed with `--add-dir`; trusted with the worktree when given. */
+	brokerTempRoot?: string;
 	reader: StateReader;
 	now(): number;
 	sleep(ms: number): Promise<void>;
@@ -251,7 +254,11 @@ export async function runAutoRunHost(deps: HostDeps): Promise<HostExit> {
 
 	/** Starts both mounts in order; resolves to the collab id once both are bound, or null when asked to stop. */
 	const startPair = async (): Promise<string | null> => {
-		deps.grantTrust([record.worktree]);
+		deps.grantTrust(
+			deps.brokerTempRoot === undefined
+				? [record.worktree]
+				: mountTrustPaths(record.worktree, deps.brokerTempRoot),
+		);
 		let collabId: string | null = null;
 		for (const agent of [record.implementer, record.reviewer]) {
 			const spawnedAtMs = deps.now();
