@@ -109,6 +109,26 @@ describe("grantFolderTrust", () => {
 			grantFolderTrust(["/p"], config);
 			expect(read()).toBe('[projects."/p"]\ntrust_level = "trusted"\nother = true\n\n[projects."/q"]\ntrust_level = "untrusted"\n');
 		});
+
+		it("reads past a multi-line array whose continuation lines start with [ to the table's trust_level", () => {
+			const before = '[projects."/p"]\npaths = [\n  ["a", "b"],\n  [ "c" ], # ] not the end\n  "]",\n]\n';
+			seed(`${before}trust_level = "untrusted"\n\n[projects."/q"]\ntrust_level = "untrusted"\n`);
+			grantFolderTrust(["/p"], config);
+			expect(read()).toBe(`${before}trust_level = "trusted"\n\n[projects."/q"]\ntrust_level = "untrusted"\n`);
+		});
+
+		it("does not take a [ line inside a multi-line string for a table header", () => {
+			const before = "[projects.\"/p\"]\nnote = '''\n[projects.\"/q\"]\ntrust_level = \"trusted\"\n'''\n";
+			seed(`${before}trust_level = "untrusted"\n`);
+			grantFolderTrust(["/p"], config);
+			expect(read()).toBe(`${before}trust_level = "trusted"\n`);
+		});
+
+		it("still ends the table body at a [[array-of-tables]] header", () => {
+			seed('[projects."/p"]\nother = true\n\n[[profiles]]\ntrust_level = "untrusted"\n');
+			grantFolderTrust(["/p"], config);
+			expect(read()).toBe('[projects."/p"]\ntrust_level = "trusted"\nother = true\n\n[[profiles]]\ntrust_level = "untrusted"\n');
+		});
 	});
 
 	it("creates both files when they do not exist", () => {

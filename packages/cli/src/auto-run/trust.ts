@@ -110,11 +110,49 @@ const TRUST_LINE = /^(\s*)trust_level\s*=\s*(.*?)\s*$/;
 const TRUSTED_VALUE = /^"trusted"\s*(#.*)?$/;
 const TRUSTED_LINE = 'trust_level = "trusted"';
 
+/**
+ * For each line, true when it starts outside any open multi-line array, inline table or string: only
+ * such a line can be a table header or a key. Brackets inside strings and comments are not counted.
+ */
+function topLevelLines(lines: readonly string[]): boolean[] {
+	let depth = 0;
+	let multiline: '"""' | "'''" | null = null;
+	return lines.map((line) => {
+		const top = depth === 0 && multiline === null;
+		for (let i = 0; i < line.length; i++) {
+			const ch = line[i]!;
+			if (multiline !== null) {
+				if (multiline === '"""' && ch === "\\") i++;
+				else if (line.startsWith(multiline, i)) {
+					i += 2;
+					multiline = null;
+				}
+				continue;
+			}
+			if (ch === "#") break;
+			if (line.startsWith('"""', i) || line.startsWith("'''", i)) {
+				multiline = line.slice(i, i + 3) as '"""' | "'''";
+				i += 2;
+			} else if (ch === '"' || ch === "'") {
+				for (i++; i < line.length && line[i] !== ch; i++) if (ch === '"' && line[i] === "\\") i++;
+			} else if (ch === "[" || ch === "{") {
+				depth++;
+			} else if (ch === "]" || ch === "}") {
+				depth = Math.max(0, depth - 1);
+			}
+		}
+		return top;
+	});
+}
+
 /** Where a folder's table body sits in the file's lines: the header index, and the trust_level line index if it has one. */
 function findCodexTable(lines: readonly string[], folder: string): { header: number; trustLine: number | null } | null {
-	const header = lines.findIndex((line) => line.trim() === codexHeader(folder));
+	const top = topLevelLines(lines);
+	const header = lines.findIndex((line, i) => top[i] && line.trim() === codexHeader(folder));
 	if (header < 0) return null;
 	for (let i = header + 1; i < lines.length; i++) {
+		if (!top[i]) continue;
+		// At the top level a line can start with [ only as a [table] or [[array of tables]] header.
 		if (lines[i]!.trim().startsWith("[")) break;
 		if (TRUST_LINE.test(lines[i]!)) return { header, trustLine: i };
 	}
