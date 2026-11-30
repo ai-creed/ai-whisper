@@ -38,7 +38,7 @@ describe("ai-whisper-auto-run skill", () => {
 
 	it("SKILL.md has name, version and description frontmatter", () => {
 		expect(text).toMatch(/^name:\s*ai-whisper-auto-run\s*$/m);
-		expect(parseSkillVersion(text)).toBe("0.4.0");
+		expect(parseSkillVersion(text)).toBe("0.5.0");
 		expect(text).toMatch(/^description:\s*\S.+$/m);
 	});
 
@@ -54,8 +54,8 @@ describe("ai-whisper-auto-run skill", () => {
 		expect(text).toMatch(/Do not poll `list` in a loop/);
 	});
 
-	it("the skill tells the supervisor to restart a lost or stalled run at most twice and its version is 0.4.0", () => {
-		expect(parseSkillVersion(text)).toBe("0.4.0");
+	it("the skill tells the supervisor to restart a lost or stalled run at most twice and its version is 0.5.0", () => {
+		expect(parseSkillVersion(text)).toBe("0.5.0");
 		for (const outcome of ["pair_lost", "stalled"]) {
 			expect(text).toMatch(
 				new RegExp(`\\|\\s*\`${outcome}\`\\s*\\|\\s*Restart it \\(below\\), at most twice per run; after that, park it\\.`),
@@ -87,6 +87,12 @@ describe("ai-whisper-auto-run skill", () => {
 		expect(text).toMatch(/- Resuming, restarting or parking a run during a limit wait/);
 		expect(text).not.toContain("Rule out a usage limit first");
 		expect(text).not.toContain("not handled automatically yet");
+	});
+
+	it("it leaves a reported halt that now lists as limit_wait to the host, and notes the limit-wait exceptions", () => {
+		expect(text).toMatch(/If a run that `wait` reported as halted now lists as `limit_wait` in\s+`whisper auto-run list`, do nothing to it and start a new backgrounded\s+`whisper auto-run wait <run>`\./);
+		expect(text).toMatch(/already halted when the 24 hours ran out, the earlier halt reason stays/);
+		expect(text).toMatch(/The exception is a\s+run that was in a limit wait: the restart resumes it\./);
 	});
 
 	it("it places the timeline inside the run folder", () => {

@@ -217,7 +217,7 @@ whisper auto-run start --spec docs/specs/cache.md --name cache --setup "pnpm ins
 whisper auto-run wait cache
 ```
 
-`start` creates `.worktrees/<name>` on branch `feat/<name>` (change them with `--branch` and `--base`), commits the spec into the worktree if its copy there differs, and returns once the host is launched. `--setup` runs once in the worktree before the pair starts. The pair is claude implementing and codex reviewing unless you override `--implementer` and `--reviewer`.
+`start` creates `.worktrees/<name>` on branch `feat/<name>` (`--branch` sets the branch, `--base` the base ref; the worktree path is always `.worktrees/<name>`), commits the spec into the worktree if its copy there differs, and returns once the host is launched. `--setup` runs once in the worktree before the pair starts. The pair is claude implementing and codex reviewing unless you override `--implementer` and `--reviewer`.
 
 ### Reading `wait`
 
@@ -239,7 +239,7 @@ A halted run is judged against the spec. If the answer is already in the approve
 
 ### Usage limits
 
-When an agent hits a provider usage limit, the host pauses the workflow and resumes it at the reset time. The agents continue by themselves and the host types nothing, except one fixed line if the agent still shows no output 10 minutes after the resume. While it waits, `list` shows `limit_wait` and `wait` does not return. Do not resume, restart or park a run in a limit wait. An auto-run mount in a limit wait does not auto-capture a handback (capture status `auto_run_limit_wait`), so the limit screen cannot be recorded as the agent's reply; an explicit `whisper handoff reply` is never held. After 24 hours of consecutive limit waits with no progress, the host halts the run with the reason `usage limit did not clear within 24 hours`, and `wait` returns `halted`; a resume restarts the phase with a fresh handoff. If the reset time in the provider's message cannot be read, the host retries every 15 minutes.
+When an agent hits a provider usage limit, the host pauses the workflow and resumes it at the reset time. The agents continue by themselves and the host types nothing, except one fixed line if the agent still shows no output 10 minutes after the resume. While it waits, `list` shows `limit_wait` and `wait` does not return. Do not resume, restart or park a run in a limit wait. From the limit wait until the agent shows new output of its own after the resume (the host records `limit_agent_continued`), an auto-run mount does not auto-capture a handback (capture status `auto_run_limit_wait`), so the limit screen cannot be recorded as the agent's reply, even on the first idle check after the resume. The hold is released 30 minutes after the resume regardless, or by a restart, so a mount is never stuck unable to capture. An explicit `whisper handoff reply` is never held. After 24 hours of consecutive limit waits with no progress, the host halts the run with the reason `usage limit did not clear within 24 hours`, and `wait` returns `halted`; a resume restarts the phase with a fresh handoff. If the workflow was already halted when the 24 hours ran out, the earlier halt reason stays, and the timeline's `limit wait expired after 24 hours` line identifies it. If the reset time in the provider's message cannot be read, the host retries every 15 minutes.
 
 ### What you get, and what you still do
 

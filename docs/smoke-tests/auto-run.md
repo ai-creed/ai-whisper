@@ -58,10 +58,15 @@ for something you saw; write down what you did not get to.
   timeline shows `[ai-whisper] limit wait: ...` with the reset time; `wait`
   keeps blocking (no halt, stall or lost pair); at the reset time the timeline
   shows `resumed after limit reset`; the agent carries on by itself and
-  **nothing was typed into its terminal**. Check `mount-<agent>.log` for any
-  `[ai-whisper]` line typed after the resume.
-  Also check: the limit screen was not recorded as a handback (capture
-  diagnostic `auto_run_limit_wait` rather than a handback holding limit text),
+  **nothing was typed into its terminal**. Check `mount-<agent>.log` for the
+  continue line's text ("Your usage limit has reset. Continue the task you
+  were working on") after the resume, and `events.jsonl` for a `limit_nudge`
+  event; neither should be there.
+  Also check: `events.jsonl` has `limit_agent_continued` after
+  `limit_resumed` once the agent printed something; the limit screen was not
+  recorded as a handback (capture diagnostic `auto_run_limit_wait` rather than
+  a handback holding limit text), and the real reply was captured once after
+  the agent continued,
   and how the provider worded the reset time and whether the host parsed it (if
   not, it should retry every 15 minutes).
 
@@ -81,7 +86,9 @@ for something you saw; write down what you did not get to.
 - [ ] **24-hour expiry (optional, hours long).**
   If a limit really persists, after 24 hours of consecutive waits `wait` returns
   `halted` with the reason `usage limit did not clear within 24 hours`, and a
-  resume restarts the phase with a fresh handoff.
+  resume restarts the phase with a fresh handoff. If the workflow was already
+  halted when the 24 hours ran out, the earlier halt reason stays, and the
+  timeline's `limit wait expired after 24 hours` line identifies it.
 
 - [ ] **Worktrees in ai-14all.**
   Open ai-14all after starting runs.

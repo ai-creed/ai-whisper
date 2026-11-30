@@ -1,7 +1,7 @@
 ---
 name: ai-whisper-auto-run
 description: Use when the user asks to build approved specs in the background while they keep working, or to supervise or check on such runs — "run this spec in the background", "start auto-runs for these specs", "supervise the runs", "what are the auto-runs doing", "park that run". Starts whisper auto-run runs, backgrounds a wait per run, judges halts against the spec, and reports. Not for a foreground workflow kickoff (see ai-whisper-workflow).
-version: 0.4.0
+version: 0.5.0
 ---
 
 # ai-whisper-auto-run
@@ -97,7 +97,8 @@ run and put the refusal in your `--reason`.
 A `pair_lost` detail of the form `halted: <reason>` means the workflow had
 already halted before the pair was lost. Restart it all the same: the restart
 leaves that halt in place, and the next `wait` after the restart reports it as
-`halted` with the same reason. Judge it then (section 3).
+`halted` with the same reason. Judge it then (section 3). The exception is a
+run that was in a limit wait: the restart resumes it.
 
 **Usage limits are the host's job.** When an agent hits a provider usage
 limit, the run's host pauses the workflow, waits for the reset and resumes it;
@@ -107,15 +108,24 @@ the run as `limit_wait`, the timeline shows `[ai-whisper] limit wait: …`, and
 pair. Do nothing during a limit wait: do not resume, restart or park the run,
 and keep its backgrounded `wait`. `resume` refuses a run in a limit wait.
 
+A `wait` can report `halted` for a halt the host is about to take as a limit
+halt. If a run that `wait` reported as halted now lists as `limit_wait` in
+`whisper auto-run list`, do nothing to it and start a new backgrounded
+`whisper auto-run wait <run>`.
+
 The one limit outcome that comes to you is the expiry: when the waits add up
 to 24 hours with no progress, the host halts the workflow and `wait` returns
 `halted` with the reason `usage limit did not clear within 24 hours` (the
-timeline shows `limit wait expired after 24 hours`). Judge that halt like any
-other (section 3); a resume restarts the phase with a fresh handoff.
+timeline shows `limit wait expired after 24 hours`). If the workflow was
+already halted when the 24 hours ran out, the earlier halt reason stays, and
+the timeline's `limit wait expired after 24 hours` line identifies it.
+Judge that halt like any other (section 3); a resume restarts the phase with
+a fresh handoff.
 
 ### 3. Judge a halt
 
-Read the timeline first: `whisper auto-run log <run>` prints it
+If the run now lists as `limit_wait`, it is the host's (section 2, usage
+limits). Otherwise read the timeline first: `whisper auto-run log <run>` prints it
 (`--path` prints only the file path). Each agent's raw terminal is in
 `<run folder>/mount-<agent>.log`; the timeline that
 `whisper auto-run log <run> --path` prints is inside the run folder. Resume only when you are confident the

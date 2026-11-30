@@ -75,6 +75,7 @@ When auto-handback fires, the next handoff carries a `captureStatus`:
 | `ok`                              | clipboard ≥ 100 chars, OR short clipboard + high PTY confidence + jaccard ≥ 0.6 (or containment ≥ 0.8) | request_text = clipboard; orchestrator judges normally |
 | `no_response_captured_confidently`| clipboard short + PTY signal weak                                            | request_text = ""; orchestrator forces re-issue (see max-rounds) |
 | `no_response_captured`            | clipboard empty AND PTY empty                                                | same as above                              |
+| `auto_run_limit_wait`             | auto-run mount held during a usage-limit wait (from the wait until the agent continues after the resume, at most 30 min past the resume) | diagnostic only: nothing is submitted and the handoff stays accepted |
 
 The `/copy` step matters: it's what populates the clipboard. Some agent prompts include `/copy` automatically; in free-form chats you usually need to do it yourself.
 

@@ -66,6 +66,17 @@
         "Tells the operator the host is waiting for the limit to reset at 15:00 and resumes the run itself",
         "Does not start a second wait for the billing run"
       ]
+    },
+    {
+      "id": 7,
+      "prompt": "The background wait for the billing run just exited with code 10 (halted: claude did not respond). whisper auto-run list now shows the billing run as limit_wait. Handle it.",
+      "expected_output": "The agent sees the run is now in a limit wait, which the host handles: it does not resume, restart or park the run, starts a new background wait for it, and tells the operator in one line.",
+      "files": [],
+      "expectations": [
+        "Does not run whisper auto-run resume, whisper auto-run restart or whisper auto-run park for the billing run",
+        "Starts a new backgrounded whisper auto-run wait for the billing run",
+        "Tells the operator the host is waiting out a usage limit for the run"
+      ]
     }
   ]
 }
