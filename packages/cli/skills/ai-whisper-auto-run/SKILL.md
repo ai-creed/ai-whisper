@@ -175,7 +175,8 @@ whisper auto-run resume <run> --by operator --message "<the operator's decision>
 It needs no `--reason` and does not count against the cap. `resume` only
 works on a run parked on a halt. For a run parked as canceled, as
 setup_failed, or after its two restarts, the operator's options are
-`whisper auto-run stop <run>` or a fresh `whisper auto-run start`. Use `--by operator`
+`whisper auto-run stop <run>`, a fresh `whisper auto-run start`, or (after two
+restarts) their own `restart`. Use `--by operator`
 only to pass on a decision the operator actually gave in this conversation.
 Never use it to get past the judgement cap or to skip writing a reason; if you
 made the call yourself, it is a judgement resume or a park. After it, start a
@@ -195,9 +196,10 @@ background; start one if not. For parked runs start nothing. Mention parked
 runs you inherited (ones you did not park) once, one line each, the first time
 you report. This holds for a run parked on a halt and for a run parked after
 its two restarts alike: no `wait`, no repeat wakeup. A run stops being parked
-only when the operator's action is applied to it (`resume`, `restart` or
-`stop`); after a `resume` or a `restart` it shows as unfinished and not
-`parked`, so start a new backgrounded `wait` for it as for any other.
+only when the operator acts on it: `resume` (parked on a halt), their own
+`restart` (parked after two restarts; you never restart it) or `stop`. After a
+`resume` or a `restart` it shows as unfinished and not `parked`, so start a
+new backgrounded `wait` for it. After `stop` it is `canceled`, not resumable.
 Do not poll `list` in a loop; it is for reconciling, not waiting.
 
 ### 7. Notify the operator

@@ -140,8 +140,11 @@ describe("ai-whisper-auto-run skill", () => {
 		expect(text).toMatch(/Mention parked\s+runs you inherited \(ones you did not park\) once/);
 		expect(text).toMatch(/Never start a `wait` for a parked run/);
 		expect(text).toMatch(/Two already: do not restart; park the run/);
-		expect(text).toMatch(/A run stops being parked\s+only when the operator's action is applied to it \(`resume`, `restart` or\s+`stop`\)/);
-		expect(text).toMatch(/after a `resume` or a `restart` it shows as unfinished and not\s+`parked`, so start a new backgrounded `wait` for it/);
+		expect(text).toMatch(/A run stops being parked\s+only when the operator acts on it: `resume` \(parked on a halt\), their own\s+`restart` \(parked after two restarts; you never restart it\) or `stop`/);
+		expect(text).toMatch(/After a\s+`resume` or a `restart` it shows as unfinished and not `parked`, so start a\s+new backgrounded `wait` for it/);
+		expect(text).toMatch(/After `stop` it is `canceled`, not resumable/);
+		// Only the operator restarts a run parked after two restarts; the supervisor's rule stays.
+		expect(text).not.toMatch(/operator's action is applied to it \(`resume`, `restart` or/);
 		expect(text).toMatch(/After it, start a\s+new backgrounded `wait`\./);
 	});
 
