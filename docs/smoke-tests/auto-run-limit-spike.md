@@ -3,6 +3,14 @@
 Date: 2026-11-29
 Task: 14 (provider limit spike) of the `whisper auto-run` plan.
 
+## Update, 2026-11-30: gate lifted by the operator
+
+The operator stated that claude and codex both continue their work by themselves after a usage limit resets: no menu to dismiss, no typed line, no restart. This was also seen for claude in the session that built auto-run, which received the CLI's own "Your claude.ai usage limit has reset. Continue the task…" prompt after its reset and carried on.
+
+On that basis the operator approved a revision of spec section 8: the host pauses the workflow at a limit and resumes it at the reset, and types a continue line only as a fallback when the agent shows no output for 10 minutes. Q3 and Q4 below are answered by the operator's statement, not by the procedure in this file, which was not run. Q2 (reset-time wording) is still open; an unreadable time falls back to the 15-minute retry.
+
+The rest of this file is the record as written on 2026-11-29.
+
 ## Outcome and consequence
 
 Real-provider evidence was not gathered. Driving a real claude or codex seat to its usage limit spends the operator's subscription quota on purpose, and it was not authorised for this session. No real `claude` or `codex` CLI was started and no limit was triggered or simulated.

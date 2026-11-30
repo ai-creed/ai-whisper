@@ -1,7 +1,7 @@
 # Auto-Run: Supervised Background Workflows — Design
 
 **Date:** 2026-11-29
-**Status:** Approved for planning (2026-11-29).
+**Status:** Approved for planning (2026-11-29). §8 revised 2026-11-30 with the operator's approval: providers resume by themselves after a limit reset, so the host no longer types a continue line.
 **Canonical copy:** `~/.ai-pref-nsync/local-docs/ai-whisper/specs/2026-11-29-auto-run-design.md`
 **Repo mirror:** `docs/superpowers/specs/2026-11-29-auto-run-design.md`
 
@@ -265,15 +265,17 @@ One file per run, in time order, in this shape:
 
 The host watches both hidden terminals for the providers' limit messages. The starting point is the detection in `eval/runner/quota.ts`, which is anchored to the CLIs' own wording so that agents writing about rate limits in code do not trigger it. Two things it lacks are new work: it reports a limit once and never again, and it returns the message text without working out the reset time.
 
-The host holds the terminals, so it can do what an operator at the keyboard would do. When a limit message appears:
+Both providers continue by themselves when their limit resets: the CLI gives the session its own "the limit has reset, continue" prompt, with no menu to dismiss and nothing to type (stated by the operator on 2026-11-30; seen for claude in the session that built this). The agents therefore need no help. What needs help is the workflow around them, which would count the limited agent as idle, send reminders and then halt, and a halted resume restarts the phase. So the host only holds the workflow's clock. When a limit message appears:
 
-1. The host pauses the workflow if it is running. A paused workflow sends no reminders and does not escalate for idleness.
-2. It records a `limit wait` event with the agent and the reset time worked out from the message.
-3. It waits until the reset time plus a short margin, judged by the wall clock so that a sleeping laptop does not stretch the wait. With no readable reset time it retries every 15 minutes.
-4. It types one fixed line into the limited agent's terminal, saying the limit has reset and the agent should continue what it was doing and hand back as instructed. Resuming a paused workflow does not re-send a handoff the agent had already accepted, so without this line the agent would sit idle until the workflow escalated.
-5. It resumes the workflow and records `resumed after limit reset`.
+1. It records a `limit wait` event with the agent and the reset time worked out from the message.
+2. It pauses the workflow if it is running. A paused workflow sends no reminders and does not escalate for idleness.
+3. It waits until the reset time, judged by the wall clock so that a sleeping laptop does not stretch the wait. With no readable reset time it retries every 15 minutes.
+4. It resumes the workflow and records `resumed after limit reset`. It types nothing: the agent picks its interrupted handoff up again by itself, and a reply that arrives while the workflow is still paused is held and evaluated after the resume.
+5. **Fallback.** If the limited agent's terminal shows no new output for 10 minutes after the resume, the host types one fixed line into it, once, saying the limit has reset and the agent should continue what it was doing and hand back as instructed, and records a `limit nudge` event. This covers a provider version that does not continue by itself. If the limit in fact still holds, the agent answers the line with the limit message and a new wait starts.
 
-**When the limit already caused a halt.** The halt reason is the same text as for any silent agent, so the host does not read the reason. It goes by what it saw: a limit message from that agent, with no later output from it, before the halt. In that case the host resumes the halted workflow after the reset with a fixed message saying the stop was a usage limit. A halted resume restarts the phase from the beginning; the work already committed in the worktree stays.
+An agent that continues a little before the host resumes the workflow may change files while the workflow is paused. The existing paused-resume notice would then describe those files as changed by the operator. The host resumes at the reset time with no added margin to keep that window small; the notice is otherwise left as it is.
+
+**When the limit already caused a halt.** The halt reason is the same text as for any silent agent, so the host does not read the reason. It goes by what it saw: a limit message from that agent, with no later output from it, before the halt. In that case the host resumes the halted workflow after the reset with a fixed message saying the stop was a usage limit, and types nothing. A halted resume restarts the phase from the beginning; the work already committed in the worktree stays.
 
 If the agent hits the limit again straight away, the cycle repeats.
 
@@ -285,7 +287,7 @@ The whole run waits even when only one agent is limited, because the workflow is
 
 **Known gap.** Pausing stops the reminders but not handback capture on the older paste path. A handoff that had already fallen back from a notice to a paste could have the limit screen captured as its handback. The host removes `AI_WHISPER_NOTICE_PATH` from the mounts' environment so auto-runs always start on the notice path, which leaves only the fallback case. Phase 3 must test that case and decide whether it needs a guard.
 
-**The supervisor's own limit** is outside whisper's control. The runs do not depend on it: the host carries them through the reset. When the supervisor is next invoked it reconciles (§5).
+**The supervisor's own limit** is outside whisper's control. The runs do not depend on it: the host carries them through the reset. The supervisor's own session continues by itself after its reset, the same way the agents do, and reconciles (§5) when it does.
 
 ### 9. Environment, trust and isolation
 
@@ -398,7 +400,7 @@ These were not decided in the conversation. Each is a proposal.
 - **Parking is a command, `auto-run park`,** so that the decision survives a change of supervisor session and `wait` stops reporting it.
 - **The approved spec is the calling checkout's content at `start`**, and it replaces an older revision that the base may hold. The conversation's layout said the broker's role was unchanged.
 - **A `stalled` outcome after 45 minutes of silence**, and an agent exit ends the host.
-- **After a limit reset the host types a continue line into the agent's terminal**, as an operator would.
+- **After a limit reset the host resumes the workflow and types nothing.** It types a continue line only as a fallback, once, when the agent has shown no output for 10 minutes after the resume (revised 2026-11-30).
 - **A limit that had already halted the run restarts that phase from the beginning** after the reset.
 - **The spec must be inside the repo.**
 - **Auto-run mounts turn the duo banner off and always start on the notice path.**
@@ -409,8 +411,7 @@ These were not decided in the conversation. Each is a proposal.
 - The run id format and how names resolve to ids.
 - The exact exit codes and output wording of `wait`.
 - How the host is detached and how its liveness is checked across a reboot.
-- What a provider's terminal looks like at a usage limit. A provider may show a menu or prompt that blocks input; this needs a short spike against both CLIs before phase 3 is planned.
-- The wording of the continue line, and the proof that a limit wait ends with exactly one handback for the interrupted handoff.
+- The wording of the fallback continue line, and the proof that a limit wait ends with exactly one handback for the interrupted handoff.
 - Working out the reset time from each provider's limit message, including time zones.
 - The name and shape of the broker halt operation, and whether it is exposed as a CLI command.
 - How `stalled` measures silence.
@@ -426,10 +427,14 @@ These were not decided in the conversation. Each is a proposal.
 - Resuming a paused workflow does not re-send an accepted handoff, and a workflow whose agent exited stays `running` with nothing to halt it (`workflow-control.ts`, `workflow-driver.ts`).
 - The product does not detect usage limits today; only `eval/runner/quota.ts` does.
 
+## Stated by the operator (2026-11-30)
+
+- claude and codex both continue their work by themselves after a usage limit resets, with no menu to dismiss and no restart. This holds for the hidden agents and for the supervisor's session alike. The procedure in `docs/smoke-tests/auto-run-limit-spike.md` was not run; this statement replaces it.
+
 ## Not verified
 
-- Whether a provider's terminal accepts a typed line after a limit resets, without a restart of the provider.
-- Whether a background command's exit re-invokes the supervisor after the supervisor itself was rate-limited.
+- The reset-time wording each provider prints, beyond the examples already in the eval tests. An unreadable time falls back to the 15-minute retry.
+- The fallback continue line against a real limited provider. Nothing has needed it yet.
 - Whether worktrees created by `auto-run start` appear in ai-14all.
 - How long a harness lets a background `wait` live. `wait` is safe to re-run, so a harness time limit costs only a re-launch.
 
