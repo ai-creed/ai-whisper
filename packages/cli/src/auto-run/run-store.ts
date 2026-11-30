@@ -4,6 +4,7 @@ import {
 	readdirSync,
 	readFileSync,
 	renameSync,
+	statSync,
 	writeFileSync,
 } from "node:fs";
 import { randomBytes } from "node:crypto";
@@ -118,6 +119,16 @@ export function patchRunRecord(runId: string, patch: Partial<RunRecord>): RunRec
 export function appendRunEvent(runId: string, event: RunEvent): void {
 	mkdirSync(runDir(runId), { recursive: true });
 	appendFileSync(path.join(runDir(runId), EVENTS_FILE), `${JSON.stringify(event)}\n`);
+}
+
+/** Changes whenever an event is appended (size and modification time); null when there is no file. */
+export function runEventsStamp(runId: string): string | null {
+	try {
+		const { size, mtimeMs } = statSync(path.join(runDir(runId), EVENTS_FILE));
+		return `${size}:${mtimeMs}`;
+	} catch {
+		return null;
+	}
 }
 
 export function readRunEvents(runId: string): RunEvent[] {

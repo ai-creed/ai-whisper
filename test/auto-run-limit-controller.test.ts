@@ -747,6 +747,8 @@ describe("limit controller", () => {
 		h.advance(RESET_AT - h.clock.t);
 		await h.tick();
 		expect(types()).toEqual(["limit_wait", "limit_resumed"]);
+		// The open wait was checked for handbacks; once it ended, the watch is the agent's to settle.
+		h.lastHandbackAt.mockClear();
 		// The agent prints its work, then its handback reaches the database, all between two ticks.
 		h.advance(MINUTE);
 		h.feed("claude", "Back at work: running the tests.\n");
@@ -820,6 +822,52 @@ describe("limit controller", () => {
 		expect(types().filter((type) => type === "limit_progress")).toHaveLength(1);
 		// Only the new wait counts: the 10 h before the restart ended at the handback.
 		expect(consecutiveLimitWaitMs(readRunEvents(RUN_ID), h.clock.t)).toBe(h.clock.t - waitStart);
+	});
+
+	it("a handback during the run's first wait splits it at the handback, once", async () => {
+		const h = makeHarness();
+		await hitLimit(h, LIMIT_NO_RESET);
+		const waitStart = h.clock.t;
+		h.advance(5 * MINUTE);
+		await h.tick();
+		expect(types()).toEqual(["limit_wait"]);
+		// The other agent's in-flight turn hands back while the workflow is paused.
+		const handbackAt = new Date(h.clock.t).toISOString();
+		h.handback.at = handbackAt;
+		h.advance(TICK_MS);
+		await h.tick();
+		expect(readRunEvents(RUN_ID).at(-1)).toMatchObject({ type: "limit_progress", handbackAt });
+		h.handback.at = new Date(h.clock.t).toISOString();
+		h.advance(TICK_MS);
+		await h.tick();
+		expect(types()).toEqual(["limit_wait", "limit_progress"]);
+		expect(consecutiveLimitWaitMs(readRunEvents(RUN_ID), h.clock.t)).toBe(h.clock.t - Date.parse(handbackAt));
+		expect(Date.parse(handbackAt)).toBeGreaterThan(waitStart);
+	});
+
+	it("logs a failing handback lookup once per failure streak and once when it recovers", async () => {
+		const h = makeHarness();
+		await failPauseUntilAbandoned(h);
+		h.log.mockClear();
+		h.lastHandbackAt.mockImplementation(() => {
+			throw new Error("database is locked");
+		});
+		for (let i = 0; i < 5; i++) {
+			h.advance(TICK_MS);
+			await h.tick();
+		}
+		expect(h.log.mock.calls.map(([line]) => line)).toEqual([
+			"limit wait: reading the workflow's handbacks failed: database is locked",
+		]);
+		h.lastHandbackAt.mockImplementation(() => h.handback.at);
+		for (let i = 0; i < 3; i++) {
+			h.advance(TICK_MS);
+			await h.tick();
+		}
+		expect(h.log.mock.calls.map(([line]) => line)).toEqual([
+			"limit wait: reading the workflow's handbacks failed: database is locked",
+			"limit wait: reading the workflow's handbacks works again",
+		]);
 	});
 
 	it("consecutiveLimitWaitMs places limit_progress at its handback time, not where it was appended", () => {

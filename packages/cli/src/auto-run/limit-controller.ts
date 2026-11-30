@@ -3,6 +3,7 @@ import { LIMIT_HALT_RESUME_MESSAGE, LIMIT_HALT_WINDOW_MS } from "./limit-constan
 import {
 	appendRunEvent,
 	readRunEvents,
+	runEventsStamp,
 	type AutoRunAgent,
 	type RunEvent,
 	type RunEventType,
@@ -109,24 +110,28 @@ export function consecutiveLimitWaitMs(events: RunEvent[], nowMs: number): numbe
 }
 
 /**
- * When the run's last finished wait ended, if no progress event followed it (a wait open since then
- * does not settle it); otherwise null. Such a wait still counts toward the next one until progress
- * is recorded.
+ * The time after which a handback is progress the run's events do not yet show: the end of the last
+ * finished wait when no progress followed it (a wait open since then does not settle it), else the
+ * start of the open wait when no progress came since it began; otherwise null. Once progress is
+ * recorded, nothing is pending until the next wait ends or opens.
  */
 export function waitAwaitingProgressSince(events: RunEvent[]): number | null {
-	let open = false;
+	let openSince: number | null = null;
 	let endedAt: number | null = null;
 	for (const event of events) {
 		if (event.type === "limit_wait") {
-			open = true;
+			openSince ??= Date.parse(event.at);
 		} else if (SPAN_END_EVENTS.includes(event.type)) {
-			if (open) endedAt = Date.parse(event.at);
-			open = false;
+			if (openSince !== null) endedAt = Date.parse(event.at);
+			openSince = null;
 		} else if (PROGRESS_EVENTS.includes(event.type)) {
 			endedAt = null;
+			// A wait open across this progress is settled until it ends.
+			if (openSince !== null) openSince = Number.NaN;
 		}
 	}
-	return endedAt === null || Number.isNaN(endedAt) ? null : endedAt;
+	const since = endedAt ?? openSince;
+	return since === null || Number.isNaN(since) ? null : since;
 }
 
 export interface LimitControllerDeps {
@@ -211,16 +216,13 @@ export function createLimitController(deps: LimitControllerDeps): LimitControlle
 		return found;
 	};
 
-	/**
-	 * False while the run's events may hold a finished wait not yet followed by progress. Only a wait
-	 * this controller ends, or one ended before it started (a restart's abandoned wait), can be such a
-	 * wait, so the events are read again only after the controller ends one.
-	 */
-	let progressSettled = false;
+	/** The pending progress boundary, kept with the events file's stamp it was read at. */
+	let boundary: { stamp: string | null; since: number | null } | null = null;
+	/** True while handback lookups keep failing; the streak is logged once, and its end once. */
+	let lookupFailing = false;
 
 	const event = (type: RunEventType, fields: Record<string, unknown>): void => {
 		appendRunEvent(deps.runId, { at: new Date(deps.now()).toISOString(), type, ...fields });
-		if (SPAN_END_EVENTS.includes(type)) progressSettled = false;
 	};
 
 	const log = (line: string): void => {
@@ -371,22 +373,26 @@ export function createLimitController(deps: LimitControllerDeps): LimitControlle
 	 * work. A failed lookup leaves the boundary pending, to be retried on a later tick, waiting or not.
 	 */
 	const recordHandbackProgress = (workflowId: string): void => {
-		if (progressSettled || !deps.lastHandbackAt) return;
-		const endedAt = waitAwaitingProgressSince(readRunEvents(deps.runId));
-		if (endedAt === null) {
-			progressSettled = true;
-			return;
+		if (!deps.lastHandbackAt) return;
+		// The events are read again only when the file changed (it is append-only).
+		const stamp = runEventsStamp(deps.runId);
+		if (boundary === null || stamp === null || boundary.stamp !== stamp) {
+			boundary = { stamp, since: waitAwaitingProgressSince(readRunEvents(deps.runId)) };
 		}
+		const since = boundary.since;
+		if (since === null) return;
 		let handbackAt: string | null;
 		try {
 			handbackAt = deps.lastHandbackAt(workflowId);
 		} catch (error) {
-			log(`limit wait: reading the workflow's handbacks failed: ${errorText(error)}`);
+			if (!lookupFailing) log(`limit wait: reading the workflow's handbacks failed: ${errorText(error)}`);
+			lookupFailing = true;
 			return;
 		}
-		if (handbackAt === null || !(Date.parse(handbackAt) > endedAt)) return;
+		if (lookupFailing) log("limit wait: reading the workflow's handbacks works again");
+		lookupFailing = false;
+		if (handbackAt === null || !(Date.parse(handbackAt) > since)) return;
 		event("limit_progress", { handbackAt });
-		progressSettled = true;
 	};
 
 	/** Ends a watch whose agent has shown output of its own since the resume; true when it did. */
