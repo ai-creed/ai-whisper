@@ -296,7 +296,8 @@ function writtenByHost(event: RunEvent): boolean {
  * event it wrote, and its sessions to have been written until the restart that replaced it. With
  * `deadHost`, the last host, still open in the events, is known dead: it ends at its last event too,
  * and its sessions may have been written until `deadHost.lastActivityMs`. A run with no host event yet
- * is taken to be running since it was created.
+ * is taken to be running since it was created, unless `deadHost` says that launch is dead: then it
+ * owns no interval.
  */
 export function hostIntervals(
 	events: RunEvent[],
@@ -334,7 +335,8 @@ export function hostIntervals(
 			open.lastWriteMs = deadHost.lastActivityMs;
 		}
 	}
-	if (!sawHost) return [{ startMs: parseTime(createdAt) ?? 0 }];
+	// No host event at all: still launching from creation, or a launch known dead that owns nothing.
+	if (!sawHost) return deadHost ? [] : [{ startMs: parseTime(createdAt) ?? 0 }];
 	return intervals;
 }
 

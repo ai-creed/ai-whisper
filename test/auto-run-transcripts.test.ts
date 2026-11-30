@@ -227,6 +227,8 @@ describe("transcript files", () => {
 		const at = (m: number) => iso(NOW + m * 60_000);
 		const ms = (m: number) => NOW + m * 60_000;
 		expect(hostIntervals([], at(-10))).toEqual([{ startMs: ms(-10) }]);
+		// No host event and the launch known dead: the run owns no interval.
+		expect(hostIntervals([], at(-10), { lastActivityMs: ms(-5) })).toEqual([]);
 		expect(
 			hostIntervals(
 				[
@@ -426,6 +428,33 @@ describe("transcript files", () => {
 			});
 		});
 
+		describe("an initial launch with no host event and no restart", () => {
+			const launched = (runId: string, createdMs: number): RunRecord =>
+				makeRecord({ runId, createdAt: iso(createdMs), host: null });
+
+			it("past the launch grace, owns no interval: a later session is neither copied nor read from the cache", () => {
+				const run = launched("ar_20261129100211_dead05", startedAt);
+				claudeAt("unrelated", startedAt + 10 * min, startedAt + 12 * min);
+				codexAt("unrelated", startedAt + 10 * min, startedAt + 12 * min);
+				expect(copied("claude", run)).toEqual([]);
+				expect(copied("codex", run)).toEqual([]);
+				writeFileSync(
+					path.join(runDir(run.runId), "transcripts", "claude-unrelated.jsonl"),
+					claudeSession(startedAt + 10 * min, "unrelated"),
+				);
+				expect(readCopiedTranscripts(run.runId, run).entries).toEqual([]);
+			});
+
+			it("within the launch grace, keeps the interval open from the run's creation", () => {
+				const createdMs = Date.now() - 10_000;
+				const run = launched("ar_20261129100211_dead06", createdMs);
+				claudeAt("new-host", createdMs + 5_000, Date.now());
+				expect(copied("claude", run)).toEqual(["claude-new-host.jsonl"]);
+				const texts = readCopiedTranscripts(run.runId, run).entries.map((e) => e.text);
+				expect(texts).toEqual(["new-host"]);
+			});
+		});
+
 		it("excludes codex subagent rollouts", () => {
 			const spawn = { subagent: { thread_spawn: { parent_thread_id: "p", depth: 1, agent_nickname: "n" } } };
 			codexAt("main", startedAt + min, startedAt + 5 * min);
@@ -480,6 +509,7 @@ describe("transcript files", () => {
 
 	it("copyTranscripts copies matching files into the run directory and overwrites", () => {
 		const record = makeRecord({ createdAt: "2026-11-29T10:00:00.000Z" });
+		appendRunEvent(record.runId, { at: record.createdAt, type: "host_started" });
 		const src = put(".claude/projects/-work-topic/a.jsonl", claudeFile, Date.now());
 		const first = copyTranscripts({ runId: record.runId, home, record });
 		const dest = path.join(runDir(record.runId), "transcripts", "claude-a.jsonl");
@@ -491,6 +521,7 @@ describe("transcript files", () => {
 
 	it("readCopiedTranscripts reports an agent with no files as unavailable", () => {
 		const record = makeRecord({ createdAt: "2026-11-29T10:00:00.000Z" });
+		appendRunEvent(record.runId, { at: record.createdAt, type: "host_started" });
 		put(".claude/projects/-work-topic/a.jsonl", claudeFile, Date.now());
 		copyTranscripts({ runId: record.runId, home, record });
 		const { entries, unavailable } = readCopiedTranscripts(record.runId, record);

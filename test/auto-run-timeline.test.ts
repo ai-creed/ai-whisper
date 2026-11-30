@@ -562,6 +562,7 @@ describe("rebuildTimeline", () => {
 	it("writes a note and still renders when one agent's transcript is unavailable", () => {
 		const record = makeRecord();
 		writeRunRecord(record);
+		appendRunEvent(RUN_ID, { at: at("10:02:00"), type: "host_started", pid: 1 });
 		const projectDir = path.join(home, ".claude", "projects", "topic");
 		mkdirSync(projectDir, { recursive: true });
 		writeFileSync(
@@ -586,6 +587,7 @@ describe("rebuildTimeline", () => {
 			[
 				"note: codex's transcript is unavailable; its turns are not shown.",
 				"",
+				"10:02:00 [ai-whisper] host started",
 				`10:02:11 [ai-whisper] kickoff sdd · spec ${SPEC} · claude implements, codex reviews`,
 				"10:02:20 [claude] Reading the spec.",
 				"",
