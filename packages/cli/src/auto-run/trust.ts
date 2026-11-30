@@ -145,10 +145,90 @@ function topLevelLines(lines: readonly string[]): boolean[] {
 	});
 }
 
+const BARE_KEY = /^[A-Za-z0-9_-]+/;
+const BASIC_ESCAPES: Record<string, string> = { b: "\b", t: "\t", n: "\n", f: "\f", r: "\r", e: "\x1b", '"': '"', "\\": "\\" };
+
+/** Reads a basic-quoted key starting at `text[start]` (the opening quote); returns the key and the index after it. */
+function readBasicKey(text: string, start: number): { key: string; end: number } | null {
+	let key = "";
+	for (let i = start + 1; i < text.length; i++) {
+		const ch = text[i]!;
+		if (ch === '"') return { key, end: i + 1 };
+		if (ch !== "\\") {
+			key += ch;
+			continue;
+		}
+		const next = text[++i];
+		if (next === undefined) return null;
+		if (next === "u" || next === "U" || next === "x") {
+			const length = next === "u" ? 4 : next === "U" ? 8 : 2;
+			const hex = text.slice(i + 1, i + 1 + length);
+			if (!/^[0-9A-Fa-f]+$/.test(hex) || hex.length !== length) return null;
+			key += String.fromCodePoint(Number.parseInt(hex, 16));
+			i += length;
+		} else if (next in BASIC_ESCAPES) {
+			key += BASIC_ESCAPES[next];
+		} else {
+			return null;
+		}
+	}
+	return null;
+}
+
+/**
+ * The dotted key of a `[table]` header line, with quotes and escapes resolved, whitespace around the
+ * parts and a trailing comment allowed; null for anything else (an `[[array of tables]]` included).
+ */
+function tableHeaderKey(line: string): string[] | null {
+	let i = 0;
+	const skipSpace = (): void => {
+		while (line[i] === " " || line[i] === "\t") i++;
+	};
+	skipSpace();
+	if (line[i] !== "[" || line[i + 1] === "[") return null;
+	i++;
+	const key: string[] = [];
+	for (;;) {
+		skipSpace();
+		const ch = line[i];
+		if (ch === '"') {
+			const part = readBasicKey(line, i);
+			if (part === null) return null;
+			key.push(part.key);
+			i = part.end;
+		} else if (ch === "'") {
+			const close = line.indexOf("'", i + 1);
+			if (close < 0) return null;
+			key.push(line.slice(i + 1, close));
+			i = close + 1;
+		} else {
+			const bare = BARE_KEY.exec(line.slice(i));
+			if (bare === null) return null;
+			key.push(bare[0]);
+			i += bare[0].length;
+		}
+		skipSpace();
+		if (line[i] === ".") {
+			i++;
+			continue;
+		}
+		if (line[i] !== "]") return null;
+		i++;
+		break;
+	}
+	skipSpace();
+	return i === line.length || line[i] === "#" ? key : null;
+}
+
+function isProjectHeader(line: string, folder: string): boolean {
+	const key = tableHeaderKey(line);
+	return key !== null && key.length === 2 && key[0] === "projects" && key[1] === folder;
+}
+
 /** Where a folder's table body sits in the file's lines: the header index, and the trust_level line index if it has one. */
 function findCodexTable(lines: readonly string[], folder: string): { header: number; trustLine: number | null } | null {
 	const top = topLevelLines(lines);
-	const header = lines.findIndex((line, i) => top[i] && line.trim() === codexHeader(folder));
+	const header = lines.findIndex((line, i) => top[i] && isProjectHeader(line, folder));
 	if (header < 0) return null;
 	for (let i = header + 1; i < lines.length; i++) {
 		if (!top[i]) continue;

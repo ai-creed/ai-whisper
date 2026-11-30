@@ -124,6 +124,31 @@ describe("grantFolderTrust", () => {
 			expect(read()).toBe(`${before}trust_level = "trusted"\n`);
 		});
 
+		/** The file's table headers: a duplicate project table would show up as a second one. */
+		const headers = (text: string): string[] => text.split("\n").filter((line) => line.trim().startsWith("["));
+
+		for (const [label, header] of [
+			["a trailing comment", '[projects."/work/topic"] # operator comment'],
+			["whitespace inside the brackets", '[ projects . "/work/topic" ]'],
+			["a literal-quoted key", "[projects.'/work/topic']"],
+			["an escaped character in the basic-quoted key", '[projects."\\u002Fwork/topic"]'],
+		] as const) {
+			it(`updates the existing table whose header has ${label} instead of adding a second one`, () => {
+				seed(`model = "x"\n\n${header}\ntrust_level = "untrusted"\nnote = 1\n`);
+				grantFolderTrust(["/work/topic"], config);
+				expect(read()).toBe(`model = "x"\n\n${header}\ntrust_level = "trusted"\nnote = 1\n`);
+				expect(headers(read())).toEqual([header]);
+			});
+		}
+
+		it("does not take a header for another folder, or a nested table, for the folder's table", () => {
+			seed('[projects."/work/topic/sub"]\ntrust_level = "untrusted"\n\n[projects."/work/topic".extra]\nx = 1\n');
+			grantFolderTrust(["/work/topic"], config);
+			expect(read()).toBe(
+				'[projects."/work/topic/sub"]\ntrust_level = "untrusted"\n\n[projects."/work/topic".extra]\nx = 1\n\n[projects."/work/topic"]\ntrust_level = "trusted"\n',
+			);
+		});
+
 		it("still ends the table body at a [[array-of-tables]] header", () => {
 			seed('[projects."/p"]\nother = true\n\n[[profiles]]\ntrust_level = "untrusted"\n');
 			grantFolderTrust(["/p"], config);
