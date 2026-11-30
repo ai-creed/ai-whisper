@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createBrokerRuntime } from "../packages/broker/src/index.ts";
 import { createWorkflowDriver } from "../packages/broker/src/runtime/workflow-driver.ts";
@@ -326,6 +327,81 @@ describe("auto-run limit expiry against the real broker", () => {
 		expect(h.reader.readWorkflow(workflowId)?.status).toBe("paused");
 		expect(readRunEvents(RUN_ID).map((e) => e.type)).not.toContain("limit_wait_expired");
 	});
+
+	it("a busy database at the expiry check defers expiry instead of reading as no handback", async () => {
+		const { workflowId, handoffId } = seedRun();
+		const h = harness();
+		await waitTenHoursThenRestart(h, workflowId);
+
+		const lock = { held: false };
+		let lookups = 0;
+		const controller = createLimitController({
+			runId: RUN_ID,
+			now: () => clock.t,
+			pauseWorkflow: async (id) => broker.control.pauseWorkflow({ workflowId: id, now: iso() }),
+			resumeWorkflow: async (id, message) =>
+				broker.control.resumeWorkflow({
+					workflowId: id,
+					now: iso(),
+					...(message !== undefined ? { message } : {}),
+				}),
+			haltForRecovery: async (id, reason) => {
+				broker.control.haltWorkflowForRecovery({ workflowId: id, reason, now: iso() });
+			},
+			// The real reader, run while another connection holds the database exclusively.
+			lastHandbackAt: (id) => {
+				lookups += 1;
+				if (!lock.held) return h.reader.readLastHandbackAt(id);
+				// A copy of the database that another connection holds exclusively: the real reader
+				// meets SQLITE_BUSY on every attempt.
+				const copy = path.join(root, "locked.db");
+				rmSync(copy, { force: true });
+				broker.db.exec(`VACUUM INTO '${copy}'`);
+				const holder = new Database(copy);
+				try {
+					holder.pragma("locking_mode = EXCLUSIVE");
+					holder.exec("BEGIN EXCLUSIVE");
+					return createStateReader(copy).readLastHandbackAt(id);
+				} finally {
+					holder.close();
+				}
+			},
+		});
+		await controller.tick(h.ctx());
+		// The pair works and codex hands back; only the database knows.
+		clock.t += HOUR;
+		broker.control.handoffBackRelay({
+			handoffId,
+			senderAgent: "codex",
+			targetAgent: "claude",
+			requestText: "Approved: the spec is ready.",
+			now: iso(),
+		});
+		clock.t += 2000;
+		await controller.tick(h.ctx());
+
+		// A new 14-hour wait: with the old 10 hours, the events alone reach 24 hours, and every
+		// lookup the controller makes meets a busy database.
+		lookups = 0;
+		lock.held = true;
+		await limitAndTick(h, controller);
+		const waitStart = clock.t;
+		while (lookups < 2 && clock.t - waitStart < 20 * HOUR) {
+			clock.t += LIMIT_RETRY_MS;
+			await controller.tick(h.ctx());
+			await limitAndTick(h, controller);
+		}
+		expect(lookups).toBe(2);
+		expect(readRunEvents(RUN_ID).map((e) => e.type)).not.toContain("limit_wait_expired");
+		expect(h.reader.readWorkflow(workflowId)?.status).not.toBe("halted");
+
+		// Once the database is readable, the handback splits the count and the wait goes on.
+		lock.held = false;
+		await limitAndTick(h, controller);
+		clock.t += LIMIT_RETRY_MS;
+		await controller.tick(h.ctx());
+		expect(readRunEvents(RUN_ID).map((e) => e.type)).not.toContain("limit_wait_expired");
+	}, 60_000);
 
 	it("an ordinary halt is reported and resumed", async () => {
 		const { workflowId, handoffId } = seedRun(1);

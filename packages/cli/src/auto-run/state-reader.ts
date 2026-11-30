@@ -85,7 +85,7 @@ export interface WorkflowHistory {
 	handoffs: HandoffRow[];
 }
 
-/** The time of the workflow's latest handback, or null when it has none. */
+/** The time of the workflow's latest handback, or null when it has none; throws when the database stays busy. */
 export interface HandbackReader {
 	readLastHandbackAt(workflowId: string): string | null;
 }
@@ -217,16 +217,22 @@ export function createStateReader(
 		}
 	}
 
-	function read<T>(fallback: T, fn: (db: Database.Database) => T): T {
-		if (!existsSync(sqlitePath)) return fallback;
+	/** Retries a busy database once; a second busy failure throws, so callers can tell it from absence. */
+	function readStrict<T>(missing: T, fn: (db: Database.Database) => T): T {
+		if (!existsSync(sqlitePath)) return missing;
 		try {
 			return attempt(fn);
 		} catch (error) {
 			if (!isBusy(error)) throw error;
 		}
 		sleepSync(BUSY_RETRY_MS);
+		return attempt(fn);
+	}
+
+	/** Like `readStrict`, but a database that stays busy reads as `fallback`. */
+	function read<T>(fallback: T, fn: (db: Database.Database) => T): T {
 		try {
-			return attempt(fn);
+			return readStrict(fallback, fn);
 		} catch (error) {
 			if (isBusy(error)) return fallback;
 			throw error;
@@ -313,8 +319,9 @@ export function createStateReader(
 		},
 
 		readLastHandbackAt(workflowId) {
-			// The same handback time the timeline shows: resolution, else the last activity.
-			return read<string | null>(null, (db) => {
+			// The same handback time the timeline shows: resolution, else the last activity. A busy
+			// database throws: the limit controller must not read "unavailable" as "no handback".
+			return readStrict<string | null>(null, (db) => {
 				const row = db
 					.prepare(
 						`SELECT MAX(COALESCE(resolved_at, last_activity_at)) AS at

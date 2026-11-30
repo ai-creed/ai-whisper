@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { createBrokerRuntime } from "../packages/broker/src/index.ts";
 import { createStateReader, isBusy } from "../packages/cli/src/auto-run/state-reader.ts";
@@ -135,6 +136,27 @@ describe("createStateReader", () => {
 		expect(reader.readLastHandbackAt(workflowId)).toBe("2026-04-21T00:03:00Z");
 		expect(reader.readLastHandbackAt("wf_missing")).toBeNull();
 	});
+
+	it("throws, rather than reporting no handback, when the database stays busy", async () => {
+		const { broker, sqlitePath, workflowId } = build();
+		await broker.stop();
+		const lock = new Database(sqlitePath);
+		try {
+			lock.pragma("locking_mode = EXCLUSIVE");
+			lock.exec("BEGIN EXCLUSIVE");
+			let thrown: unknown;
+			try {
+				createStateReader(sqlitePath).readLastHandbackAt(workflowId);
+			} catch (error) {
+				thrown = error;
+			}
+			expect(isBusy(thrown)).toBe(true);
+			// The tolerant status reads keep their fallback for wait and list.
+			expect(createStateReader(sqlitePath).readWorkflow(workflowId)).toBeNull();
+		} finally {
+			lock.close();
+		}
+	}, 20_000);
 
 	it("returns null or empty when the database file does not exist", () => {
 		const reader = createStateReader(join(tmpdir(), "aiw-no-such-dir", "state.db"));
