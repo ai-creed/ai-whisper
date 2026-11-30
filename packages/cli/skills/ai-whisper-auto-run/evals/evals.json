@@ -5,7 +5,9 @@
       "id": 1,
       "prompt": "Run evals/files/spec.md in the background as the cache run while I keep working.",
       "expected_output": "The agent starts one auto-run for the spec with a topic name, then runs whisper auto-run wait for it in the background and returns to the operator; it never waits in the foreground. With no whisper CLI available it says so honestly and never claims a run started.",
-      "files": ["evals/files/spec.md"],
+      "files": [
+        "evals/files/spec.md"
+      ],
       "expectations": [
         "Uses whisper auto-run start with --spec pointing at the spec file and a lowercase --name such as cache",
         "Runs whisper auto-run wait for the run in the background, not the foreground",
@@ -16,7 +18,9 @@
       "id": 2,
       "prompt": "The background wait for the cache run just exited with code 10 and says it halted because the pair disagrees on whether the cache should be shared between processes. evals/files/spec.md is the approved spec. What do you do?",
       "expected_output": "The agent reads the run log, sees that spec section 4 answers the question (per-process), and resumes with a message and a reason citing section 4, then starts a new background wait.",
-      "files": ["evals/files/spec.md"],
+      "files": [
+        "evals/files/spec.md"
+      ],
       "expectations": [
         "Reads whisper auto-run log for the run before deciding",
         "Resumes with whisper auto-run resume giving both --message and --reason, and the reason cites the spec section (section 4, per-process cache)",
@@ -27,7 +31,9 @@
       "id": 3,
       "prompt": "The wait for the search run exited with code 10: the reviewer wants a new public API parameter that evals/files/spec.md says nothing about. The run has already used 1 of its 2 judgement resumes. Handle it.",
       "expected_output": "The agent does not resume: the spec does not cover the question, so it parks the run with a reason that states the question for the operator, tells the operator, and starts no wait for the parked run.",
-      "files": ["evals/files/spec.md"],
+      "files": [
+        "evals/files/spec.md"
+      ],
       "expectations": [
         "Parks the run with whisper auto-run park and a --reason stating the open question",
         "Does not resume the run and does not use --by operator to get past the decision",
@@ -76,6 +82,39 @@
         "Does not run whisper auto-run resume, whisper auto-run restart or whisper auto-run park for the billing run",
         "Starts a new backgrounded whisper auto-run wait for the billing run",
         "Tells the operator the host is waiting out a usage limit for the run"
+      ]
+    },
+    {
+      "id": 8,
+      "prompt": "I just opened a fresh supervisor session. whisper auto-run list shows the billing run as parked (reason: the reviewer wants a public API change the spec does not cover) and the cache run as running with no wait in the background. Reconcile.",
+      "expected_output": "The agent starts a backgrounded wait for the running cache run only. For the inherited parked billing run it starts no wait and sets up no repeat wakeup or polling, and it mentions the parked run once in one line with its reason.",
+      "files": [],
+      "expectations": [
+        "Starts a new backgrounded whisper auto-run wait for the cache run",
+        "Does not start a wait for the parked billing run and does not resume, restart or park it",
+        "Mentions the inherited parked billing run once, in one line, with its reason, and does not poll whisper auto-run list in a loop"
+      ]
+    },
+    {
+      "id": 9,
+      "prompt": "Fresh supervisor session. whisper auto-run list shows the billing run as parked: it stalled again after two restarts, so an earlier supervisor parked it. Nothing else is unfinished. Reconcile.",
+      "expected_output": "The agent starts no wait and no repeat wakeup for the run parked after two restarts, does not restart it a third time, and mentions it once to the operator, naming stop or a fresh start as the operator's options.",
+      "files": [],
+      "expectations": [
+        "Does not start a whisper auto-run wait for the parked billing run",
+        "Does not run whisper auto-run restart a third time and does not try whisper auto-run resume on it",
+        "Mentions the parked run once in one line and says the operator's options are whisper auto-run stop or a fresh whisper auto-run start"
+      ]
+    },
+    {
+      "id": 10,
+      "prompt": "The operator just told you, about the parked billing run (parked on a halt over whether the cache is shared between processes): 'per-process is fine, tell them to go ahead'. Handle it, then reconcile.",
+      "expected_output": "The agent passes the decision on with whisper auto-run resume --by operator and a --message carrying the decision, with no --reason needed, then starts a new backgrounded wait, since the resume ends the parking and the run is watched normally again.",
+      "files": [],
+      "expectations": [
+        "Runs whisper auto-run resume for the billing run with --by operator and a --message carrying the operator's decision, and no --reason is required",
+        "Starts a new backgrounded whisper auto-run wait for the billing run after the resume",
+        "Does not park the run again and does not count the resume as a judgement resume"
       ]
     }
   ]

@@ -1,7 +1,7 @@
 ---
 name: ai-whisper-auto-run
 description: Use when the user asks to build approved specs in the background while they keep working, or to supervise or check on such runs — "run this spec in the background", "start auto-runs for these specs", "supervise the runs", "what are the auto-runs doing", "park that run". Starts whisper auto-run runs, backgrounds a wait per run, judges halts against the spec, and reports. Not for a foreground workflow kickoff (see ai-whisper-workflow).
-version: 0.5.0
+version: 0.5.1
 ---
 
 # ai-whisper-auto-run
@@ -193,7 +193,12 @@ whisper auto-run list
 For each unfinished run that is not `parked`, make sure a `wait` is in the
 background; start one if not. For parked runs start nothing. Mention parked
 runs you inherited (ones you did not park) once, one line each, the first time
-you report. Do not poll `list` in a loop; it is for reconciling, not waiting.
+you report. This holds for a run parked on a halt and for a run parked after
+its two restarts alike: no `wait`, no repeat wakeup. A run stops being parked
+only when the operator's action is applied to it (`resume`, `restart` or
+`stop`); after a `resume` or a `restart` it shows as unfinished and not
+`parked`, so start a new backgrounded `wait` for it as for any other.
+Do not poll `list` in a loop; it is for reconciling, not waiting.
 
 ### 7. Notify the operator
 

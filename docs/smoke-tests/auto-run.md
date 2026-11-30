@@ -50,6 +50,11 @@ for something you saw; write down what you did not get to.
   `whisper auto-run resume <run> --by operator --message "<decision>"` and
   confirm it needs no `--reason`, does not count against the cap, and a new
   `wait` is started.
+  Repeat with a run parked after two restarts (restart a lost or stalled
+  run twice, let it fail a third time so it is parked): a fresh session shows
+  it `parked`, starts no `wait`, mentions it once; after `whisper auto-run
+  stop <run>` or a fresh `whisper auto-run start` the run is no longer parked
+  and (for a fresh start) its new `wait` is backgrounded.
 
 - [ ] **A real limit wait, end to end.**
   Needs a seat that is, or gets, limited. Do not use a seat you cannot afford

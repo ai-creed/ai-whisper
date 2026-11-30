@@ -38,7 +38,7 @@ describe("ai-whisper-auto-run skill", () => {
 
 	it("SKILL.md has name, version and description frontmatter", () => {
 		expect(text).toMatch(/^name:\s*ai-whisper-auto-run\s*$/m);
-		expect(parseSkillVersion(text)).toBe("0.5.0");
+		expect(parseSkillVersion(text)).toBe("0.5.1");
 		expect(text).toMatch(/^description:\s*\S.+$/m);
 	});
 
@@ -54,8 +54,8 @@ describe("ai-whisper-auto-run skill", () => {
 		expect(text).toMatch(/Do not poll `list` in a loop/);
 	});
 
-	it("the skill tells the supervisor to restart a lost or stalled run at most twice and its version is 0.5.0", () => {
-		expect(parseSkillVersion(text)).toBe("0.5.0");
+	it("the skill tells the supervisor to restart a lost or stalled run at most twice and its version is 0.5.1", () => {
+		expect(parseSkillVersion(text)).toBe("0.5.1");
 		for (const outcome of ["pair_lost", "stalled"]) {
 			expect(text).toMatch(
 				new RegExp(`\\|\\s*\`${outcome}\`\\s*\\|\\s*Restart it \\(below\\), at most twice per run; after that, park it\\.`),
@@ -132,6 +132,32 @@ describe("ai-whisper-auto-run skill", () => {
 		expect(text).toMatch(/only to pass on a decision the operator actually gave/);
 		expect(text).toMatch(/Never use it to get past the judgement cap/);
 		expect(text).toMatch(/Using `--by operator` to get past the judgement cap/);
+	});
+
+	it("a fresh reconcile starts nothing for either parked condition and resumes watching after the operator acts", () => {
+		expect(text).toMatch(/For parked runs start nothing\./);
+		expect(text).toMatch(/This holds for a run parked on a halt and for a run parked after\s+its two restarts alike: no `wait`, no repeat wakeup\./);
+		expect(text).toMatch(/Mention parked\s+runs you inherited \(ones you did not park\) once/);
+		expect(text).toMatch(/Never start a `wait` for a parked run/);
+		expect(text).toMatch(/Two already: do not restart; park the run/);
+		expect(text).toMatch(/A run stops being parked\s+only when the operator's action is applied to it \(`resume`, `restart` or\s+`stop`\)/);
+		expect(text).toMatch(/after a `resume` or a `restart` it shows as unfinished and not\s+`parked`, so start a new backgrounded `wait` for it/);
+		expect(text).toMatch(/After it, start a\s+new backgrounded `wait`\./);
+	});
+
+	it("the evals cover inherited parked halt, inherited two-restart park and the operator-action transition", () => {
+		const evals = JSON.parse(
+			readFileSync(join(sourceSkillsDir, "ai-whisper-auto-run", "evals", "evals.json"), "utf8"),
+		) as { evals: Array<{ id: number; prompt: string; expectations: string[] }> };
+		const text = (e: { prompt: string; expectations: string[] }) => `${e.prompt}\n${e.expectations.join("\n")}`;
+		const fresh = evals.evals.filter((e) => /fresh supervisor session/i.test(e.prompt));
+		const halt = fresh.find((e) => /parked/.test(e.prompt) && !/two restarts/.test(e.prompt));
+		const twice = fresh.find((e) => /two restarts/.test(e.prompt));
+		expect(halt && /Does not start a wait for the parked/.test(text(halt))).toBe(true);
+		expect(twice && /Does not start a whisper auto-run wait for the parked/.test(text(twice))).toBe(true);
+		const acted = evals.evals.find((e) => /operator just told you/.test(e.prompt));
+		expect(acted && /--by operator/.test(text(acted))).toBe(true);
+		expect(acted && /Starts a new backgrounded whisper auto-run wait/.test(text(acted))).toBe(true);
 	});
 
 	it("ai-whisper-workflow points to it and its version is 0.2.0", () => {
