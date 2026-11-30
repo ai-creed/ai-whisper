@@ -14,6 +14,7 @@ import {
 import { createStateReader } from "../../auto-run/state-reader.js";
 import { rebuildTimeline } from "../../auto-run/timeline.js";
 import { grantFolderTrust } from "../../auto-run/trust.js";
+import { getLiveSessionBrokerTempRoot } from "../../runtime/paths.js";
 import { connectToWorkspaceBroker } from "../../runtime/broker-connect.js";
 import { readProcessStartTime } from "../../runtime/process-start-time.js";
 import { runWorkflowHaltForRecovery } from "../workflow/halt-for-recovery.js";
@@ -154,6 +155,7 @@ export async function runAutoRunHostCommand(
 			runWhisper,
 			runSetup,
 			grantTrust: (paths) => grantFolderTrust(paths),
+			brokerTempRoot: getLiveSessionBrokerTempRoot(),
 			reader,
 			onRebuildTimeline: (id) => rebuildTimeline(id, { reader }),
 			now: () => Date.now(),

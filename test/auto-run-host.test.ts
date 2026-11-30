@@ -219,6 +219,13 @@ describe("auto-run host", () => {
 		rmSync(root, { recursive: true, force: true });
 	});
 
+	it("trusts the broker folder the mounts are handed, with the worktree, before any mount", async () => {
+		const h = makeHarness();
+		h.deps.brokerTempRoot = "/no/such/aiw-broker-root";
+		expect(await runAutoRunHost(h.deps)).toBe("done");
+		expect(h.calls.slice(1, 3)).toEqual([`trust:${WORKTREE},/no/such/aiw-broker-root`, "mount:claude"]);
+	});
+
 	it("runs setup, trust, both mounts and workflow start in order", async () => {
 		const h = makeHarness();
 		expect(await runAutoRunHost(h.deps)).toBe("done");
