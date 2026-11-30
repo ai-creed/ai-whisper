@@ -575,13 +575,32 @@ describe("limit controller", () => {
 		];
 		// 2 h 50 min before the restart and 1 h after it; the wait before the judgement resume does not count.
 		expect(consecutiveLimitWaitMs(events, T0 + 6 * HOUR + 10 * MINUTE)).toBe(3 * HOUR + 50 * MINUTE);
-		// A gap of more than 30 minutes between two waits is progress too.
-		const gap = [
+	});
+
+	it("consecutiveLimitWaitMs keeps the count across a long restart gap with no progress", () => {
+		const events = [
+			ev("limit_wait", T0),
+			ev("limit_wait_abandoned", T0 + 10 * HOUR),
+			ev("restart", T0 + 10 * HOUR + 36 * MINUTE),
+			ev("limit_wait", T0 + 10 * HOUR + 37 * MINUTE),
+		];
+		const now = T0 + 24 * HOUR + 37 * MINUTE;
+		expect(consecutiveLimitWaitMs(events, now)).toBe(24 * HOUR);
+	});
+
+	it("consecutiveLimitWaitMs keeps the count across a long gap even without a restart event", () => {
+		const events = [ev("limit_wait", T0), ev("limit_resumed", T0 + HOUR), ev("limit_wait", T0 + HOUR + 31 * MINUTE)];
+		expect(consecutiveLimitWaitMs(events, T0 + 2 * HOUR + 31 * MINUTE)).toBe(2 * HOUR);
+	});
+
+	it("consecutiveLimitWaitMs restarts the count after limit_agent_continued between waits", () => {
+		const events = [
 			ev("limit_wait", T0),
 			ev("limit_resumed", T0 + HOUR),
-			ev("limit_wait", T0 + HOUR + 31 * MINUTE),
+			ev("limit_agent_continued", T0 + HOUR + MINUTE, { agent: "claude" }),
+			ev("limit_wait", T0 + HOUR + 2 * MINUTE),
 		];
-		expect(consecutiveLimitWaitMs(gap, T0 + 2 * HOUR + 31 * MINUTE)).toBe(HOUR);
+		expect(consecutiveLimitWaitMs(events, T0 + 3 * HOUR + 2 * MINUTE)).toBe(2 * HOUR);
 	});
 
 	it("a wait that outlasts a clock jump of 3 hours resumes on the next tick", async () => {
@@ -624,7 +643,8 @@ describe("limit controller", () => {
 			ev("limit_agent_continued", T0 + 2 * HOUR, { agent: "claude" }),
 		];
 		expect(inLimitWait(closed)).toBe(false);
-		expect(consecutiveLimitWaitMs(closed, T0 + 2 * HOUR)).toBe(HOUR);
+		// The agent's own output after the resume is progress, so the finished wait no longer counts toward the next one.
+		expect(consecutiveLimitWaitMs(closed, T0 + 2 * HOUR)).toBe(0);
 		expect(runEventEntries([ev("limit_agent_continued", T0, { agent: "claude" })])).toEqual([]);
 	});
 });

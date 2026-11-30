@@ -23,12 +23,12 @@ export const CONTINUE_LINE =
 	"[ai-whisper] Your usage limit has reset. Continue the task you were working on and hand back as instructed.";
 export const LIMIT_EXPIRED_REASON = "usage limit did not clear within 24 hours";
 
-/** Two waits further apart than this had the pair working in between. */
-const PROGRESS_GAP_MS = 30 * 60_000;
+/** Events that show the pair worked between two waits; elapsed time alone (a dead host, a restart) does not. */
 const PROGRESS_EVENTS: readonly RunEventType[] = [
 	"workflow_started",
 	"judgement_resume",
 	"operator_resume",
+	"limit_agent_continued",
 ];
 const SPAN_END_EVENTS: readonly RunEventType[] = [
 	"limit_resumed",
@@ -60,8 +60,9 @@ function errorText(error: unknown): string {
 /**
  * The summed length of the limit waits that end the run's events with no progress between them. A
  * wait runs from `limit_wait` to the next `limit_resumed`, `limit_wait_abandoned` or
- * `limit_wait_expired`, or to `nowMs` while open. A `restart` is not progress, so the count carries
- * across one.
+ * `limit_wait_expired`, or to `nowMs` while open. Neither a `restart` nor any length of downtime is
+ * progress, so the count carries across them; only the agent's own output after a resume
+ * (`limit_agent_continued`) or a workflow/judgement/operator resume ends the chain.
  */
 export function consecutiveLimitWaitMs(events: RunEvent[], nowMs: number): number {
 	const spans: Array<{ start: number; end: number; startIndex: number; endIndex: number }> = [];
@@ -85,8 +86,6 @@ export function consecutiveLimitWaitMs(events: RunEvent[], nowMs: number): numbe
 	for (let i = spans.length - 1; i >= 0; i--) {
 		const span = spans[i]!;
 		if (progressBetween(span.endIndex, next.startIndex)) break;
-		const isLast = i === spans.length - 1;
-		if (!isLast && next.start - span.end > PROGRESS_GAP_MS) break;
 		total += Math.max(0, span.end - span.start);
 		next = span;
 	}
