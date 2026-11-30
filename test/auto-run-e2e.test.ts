@@ -1145,9 +1145,16 @@ describe.skipIf(!ptyWorks)("auto-run end to end with scripted agents", () => {
 			const waited = await whisper(sandbox, ["auto-run", "wait", runId]);
 			expect(waited.code, waited.stdout).toBe(0);
 			const record = expectCompletedRun(sandbox, evaluator, runId);
-			const [wait, resumed] = limitEvents(sandbox, runId);
-			expect([wait?.type, resumed?.type]).toEqual(["limit_wait", "limit_resumed"]);
+			const events = limitEvents(sandbox, runId);
+			expect(events[0]?.type).toBe("limit_wait");
+			const wait = events[0];
+			expect(events.map((e) => e.type)).toContain("limit_resumed");
 			const resetAt = Date.parse(String(wait!.resetAt));
+			// The reply during the pause is the pair's progress: the open wait is split at the reply's own time.
+			const progress = events.find((e) => e.type === "limit_progress");
+			expect(progress).toBeDefined();
+			expect(Date.parse(String(progress!.handbackAt))).toBeGreaterThan(Date.parse(String(wait!.at)));
+			expect(Date.parse(String(progress!.handbackAt))).toBeLessThan(resetAt);
 
 			const interrupted = firstClaudeHandoff(sandbox, record.workflowId!);
 			expect(replyCount(sandbox, interrupted.handoff_id)).toBe(1);
