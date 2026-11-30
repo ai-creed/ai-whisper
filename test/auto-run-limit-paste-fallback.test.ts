@@ -20,7 +20,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HostTickContext } from "../packages/cli/src/auto-run/host.ts";
-import { createLimitController } from "../packages/cli/src/auto-run/limit-controller.ts";
+import { createLimitController, LIMIT_HALT_WINDOW_MS } from "../packages/cli/src/auto-run/limit-controller.ts";
 import {
 	appendRunEvent,
 	readRunEvents,
@@ -89,8 +89,8 @@ function turnEvent(message: string, inputMessages: string[]): TurnEvent {
 	};
 }
 
-function runEvent(type: RunEventType, agent: AutoRunAgent): void {
-	appendRunEvent(RUN_ID, { at: new Date().toISOString(), type, agent });
+function runEvent(type: RunEventType, agent: AutoRunAgent, atMs = Date.now()): void {
+	appendRunEvent(RUN_ID, { at: new Date(atMs).toISOString(), type, agent });
 }
 
 /**
@@ -178,6 +178,7 @@ describe("limit screen on a paste-fallback handoff under pause", () => {
 		runEvent("limit_resumed", agent);
 		broker.control.resumeWorkflow({ workflowId, now: new Date().toISOString() });
 		await new Promise((r) => setImmediate(r)); // let the driver's resume kickoff run
+		runEvent("limit_agent_continued", agent);
 		screen.text = REAL_REPLY;
 		await relay.checkIdleActions(IDLE_MS);
 		await relay.checkIdleActions(IDLE_MS);
@@ -263,6 +264,74 @@ describe("limit screen on a paste-fallback handoff under pause", () => {
 		]);
 	});
 
+	/** A paste-fallback handoff held through a limit wait, with the workflow resumed at the reset. */
+	async function resumedAfterLimit(screen: { text: string }) {
+		process.env.AI_WHISPER_AUTO_RUN_ID = RUN_ID;
+		const broker = bootBroker();
+		const pasted = await pastedHandoff(broker, screen);
+		runEvent("limit_wait", pasted.agent);
+		broker.control.pauseWorkflow({ workflowId: pasted.workflowId, now: new Date().toISOString() });
+		runEvent("limit_resumed", pasted.agent);
+		broker.control.resumeWorkflow({ workflowId: pasted.workflowId, now: new Date().toISOString() });
+		await new Promise((r) => setImmediate(r)); // let the driver's resume kickoff run
+		return { broker, ...pasted };
+	}
+
+	it("after limit_resumed, with the screen still showing the limit, an idle tick does not capture it", async () => {
+		const { broker, relay, id } = await resumedAfterLimit({ text: LONG_LIMIT_SCREEN });
+
+		await relay.checkIdleActions(IDLE_MS);
+		await relay.checkIdleActions(IDLE_MS);
+
+		expect(handback(broker, id)).toEqual({ status: "accepted", handback_text: null });
+		expect(limitWaitDiagnostics(broker, id).length).toBeGreaterThan(0);
+	});
+
+	it("after limit_agent_continued the real reply is captured, exactly one handback", async () => {
+		const screen = { text: LONG_LIMIT_SCREEN };
+		const { broker, relay, id, agent } = await resumedAfterLimit(screen);
+		await relay.checkIdleActions(IDLE_MS);
+		expect(handback(broker, id)).toEqual({ status: "accepted", handback_text: null });
+
+		runEvent("limit_agent_continued", agent);
+		screen.text = REAL_REPLY;
+		await relay.checkIdleActions(IDLE_MS);
+		await relay.checkIdleActions(IDLE_MS);
+		await relay.checkIdleActions(IDLE_MS);
+
+		expect(handback(broker, id)).toEqual({ status: "handed_back", handback_text: REAL_REPLY });
+		expect(broker.control.listCaptureDiagnosticsByHandoff(id).filter((d) => d.captureStatus === "ok")).toHaveLength(1);
+	});
+
+	it("a limit_resumed older than 30 minutes no longer holds the capture", async () => {
+		process.env.AI_WHISPER_AUTO_RUN_ID = RUN_ID;
+		const broker = bootBroker();
+		const { relay, id, stored, agent } = await pastedHandoff(broker, { text: QUOTING_HANDBACK });
+		const resumedAt = Date.now() - LIMIT_HALT_WINDOW_MS - 1000;
+		runEvent("limit_wait", agent, resumedAt - 60_000);
+		runEvent("limit_resumed", agent, resumedAt);
+		runEvent("limit_nudge", agent, resumedAt + 1000);
+
+		await driveCaptureSignals(relay, QUOTING_HANDBACK, stored);
+
+		expect(handback(broker, id)).toEqual({ status: "handed_back", handback_text: QUOTING_HANDBACK });
+		expect(limitWaitDiagnostics(broker, id)).toEqual([]);
+	});
+
+	it("a restart event after limit_resumed releases the hold", async () => {
+		process.env.AI_WHISPER_AUTO_RUN_ID = RUN_ID;
+		const broker = bootBroker();
+		const { relay, id, stored, agent } = await pastedHandoff(broker, { text: QUOTING_HANDBACK });
+		runEvent("limit_wait", agent);
+		runEvent("limit_resumed", agent);
+		appendRunEvent(RUN_ID, { at: new Date().toISOString(), type: "restart", resume: true, workflowWas: "running" });
+
+		await driveCaptureSignals(relay, QUOTING_HANDBACK, stored);
+
+		expect(handback(broker, id)).toEqual({ status: "handed_back", handback_text: QUOTING_HANDBACK });
+		expect(limitWaitDiagnostics(broker, id)).toEqual([]);
+	});
+
 	it("a manual mount captures a short handback that quotes the limit wording", async () => {
 		const broker = bootBroker();
 		const { relay, id, stored, agent } = await pastedHandoff(broker, { text: QUOTING_HANDBACK });
@@ -283,6 +352,7 @@ describe("limit screen on a paste-fallback handoff under pause", () => {
 		runEvent("limit_wait", agent);
 		runEvent("limit_resumed", agent);
 		runEvent("limit_nudge", agent);
+		runEvent("limit_agent_continued", agent);
 
 		await driveCaptureSignals(relay, QUOTING_HANDBACK, stored);
 

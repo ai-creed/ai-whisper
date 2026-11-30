@@ -3,6 +3,7 @@ import type { AgentType } from "@ai-whisper/shared";
 import { isMidCompositionShape } from "./mid-composition-shape.js";
 import type { NoticePathState } from "@ai-whisper/broker";
 import { buildQueuedLine, createNoticePathDriver } from "./notice-path-driver.js";
+import { LIMIT_HALT_WINDOW_MS } from "../auto-run/limit-constants.js";
 import { readRunEvents, type RunEventType } from "../auto-run/run-store.js";
 
 type RelayTurnState = {
@@ -298,17 +299,22 @@ function isAutonomousHandoff(handoffId: string, broker: BrokerLike): boolean {
 	return wf?.status === "running" && chain?.status === "active";
 }
 
-const LIMIT_WAIT_EVENTS: readonly RunEventType[] = [
+const LIMIT_HOLD_EVENTS: readonly RunEventType[] = [
 	"limit_wait",
 	"limit_resumed",
+	"limit_agent_continued",
 	"limit_wait_abandoned",
 	"limit_wait_expired",
 ];
 
 /**
- * True when this mount belongs to an auto-run (`AI_WHISPER_AUTO_RUN_ID`) whose latest limit
- * event is a `limit_wait` for `agent`. A manual mount never reads anything; an unreadable
- * events file or a malformed run id means not in a limit wait.
+ * True when this mount belongs to an auto-run (`AI_WHISPER_AUTO_RUN_ID`) that is holding `agent`'s
+ * automatic capture for a usage limit: from `limit_wait` until the agent shows output of its own
+ * after the resume (`limit_agent_continued`). Right after `limit_resumed` the screen can still show
+ * the limit, so the hold lasts past it, for at most `LIMIT_HALT_WINDOW_MS` in case the host never
+ * records the agent continuing. A `restart` after the resume releases it. An event with no agent
+ * (a restart's `limit_wait_abandoned`) applies to every agent. A manual mount never reads anything;
+ * an unreadable events file or a malformed run id means no hold.
  */
 function inAutoRunLimitWait(agent: AgentType): boolean {
 	const runId = process.env["AI_WHISPER_AUTO_RUN_ID"];
@@ -319,11 +325,18 @@ function inAutoRunLimitWait(agent: AgentType): boolean {
 	} catch {
 		return false;
 	}
+	let restartAfter = false;
 	for (let i = events.length - 1; i >= 0; i--) {
 		const event = events[i]!;
-		if (LIMIT_WAIT_EVENTS.includes(event.type)) {
-			return event.type === "limit_wait" && event.agent === agent;
+		if (event.type === "restart") {
+			restartAfter = true;
+			continue;
 		}
+		if (!LIMIT_HOLD_EVENTS.includes(event.type)) continue;
+		if (event.agent !== undefined && event.agent !== agent) continue;
+		if (event.type === "limit_wait") return true;
+		if (event.type !== "limit_resumed" || restartAfter) return false;
+		return Date.now() - Date.parse(event.at) < LIMIT_HALT_WINDOW_MS;
 	}
 	return false;
 }

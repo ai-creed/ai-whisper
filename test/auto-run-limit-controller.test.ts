@@ -21,6 +21,7 @@ import {
 	type RunEvent,
 	type RunRecord,
 } from "../packages/cli/src/auto-run/run-store.ts";
+import { runEventEntries } from "../packages/cli/src/auto-run/timeline.ts";
 import { createFakePty } from "./helpers/fake-pty.ts";
 
 const RUN_ID = "ar_20261129130000_c0ffee";
@@ -121,6 +122,21 @@ async function hitLimit(h: Harness, message = LIMIT_WITH_RESET): Promise<void> {
 	await h.tick();
 }
 
+const TICK_MS = 2000;
+const PAUSE_ATTEMPTS = 5;
+
+/** Claude hits a limit and every pause attempt fails until the wait is abandoned. */
+async function failPauseUntilAbandoned(h: Harness): Promise<void> {
+	for (let i = 0; i < PAUSE_ATTEMPTS; i++) {
+		h.pauseWorkflow.mockRejectedValueOnce(new Error("broker unreachable"));
+	}
+	await hitLimit(h, LIMIT_NO_RESET);
+	for (let i = 1; i < PAUSE_ATTEMPTS; i++) {
+		h.advance(TICK_MS);
+		await h.tick();
+	}
+}
+
 function ev(type: RunEvent["type"], atMs: number, fields: Record<string, unknown> = {}): RunEvent {
 	return { at: new Date(atMs).toISOString(), type, ...fields };
 }
@@ -177,15 +193,37 @@ describe("limit controller", () => {
 		expect(types()).toEqual(["limit_wait", "limit_resumed"]);
 	});
 
-	it("abandons the wait when pauseWorkflow throws for another reason", async () => {
+	it("keeps the wait and retries the pause on the next tick when pauseWorkflow throws for another reason", async () => {
 		const h = makeHarness();
 		h.pauseWorkflow.mockRejectedValueOnce(new Error("broker unreachable"));
 		await hitLimit(h);
+		expect(types()).toEqual(["limit_wait"]);
+		expect(h.status.value).toBe("running");
+		h.advance(TICK_MS);
+		await h.tick();
+		expect(h.pauseWorkflow).toHaveBeenCalledTimes(2);
+		expect(h.status.value).toBe("paused");
+		expect(types()).toEqual(["limit_wait"]);
+		// The wait goes on as usual: the workflow is resumed at the reset.
+		h.advance(RESET_AT - h.clock.t);
+		await h.tick();
+		expect(types()).toEqual(["limit_wait", "limit_resumed"]);
+		expect(h.status.value).toBe("running");
+	});
+
+	it("abandons the wait after 5 consecutive pause failures", async () => {
+		const h = makeHarness();
+		await failPauseUntilAbandoned(h);
+		expect(h.pauseWorkflow).toHaveBeenCalledTimes(PAUSE_ATTEMPTS);
 		expect(types()).toEqual(["limit_wait", "limit_wait_abandoned"]);
+		expect(readRunEvents(RUN_ID).at(-1)).toMatchObject({
+			agent: "claude",
+			reason: "could not pause the workflow: broker unreachable",
+		});
 		// Idle again: the next limit sighting retries.
 		h.advance(5 * MINUTE);
 		await hitLimit(h, LIMIT_NO_RESET);
-		expect(h.pauseWorkflow).toHaveBeenCalledTimes(2);
+		expect(h.pauseWorkflow).toHaveBeenCalledTimes(PAUSE_ATTEMPTS + 1);
 		expect(types()).toEqual(["limit_wait", "limit_wait_abandoned", "limit_wait"]);
 		expect(h.status.value).toBe("paused");
 	});
@@ -235,6 +273,93 @@ describe("limit controller", () => {
 		expect(readRunEvents(RUN_ID).filter((e) => e.type === "limit_nudge")).toEqual([
 			expect.objectContaining({ agent: "claude" }),
 		]);
+	});
+
+	it("agent output after the resume records limit_agent_continued", async () => {
+		const h = makeHarness();
+		await hitLimit(h);
+		h.advance(RESET_AT - h.clock.t);
+		await h.tick();
+		// A blank redraw and the mount's own lines are not the agent continuing.
+		h.feed("claude", "\x1b[?25h\r\n  \x1b[0m");
+		h.feed("claude", "\x1b[2K\r[ai-whisper] Reminder: handoff ho_1 is still unread.\r\n");
+		await h.tick();
+		expect(types()).toEqual(["limit_wait", "limit_resumed"]);
+		h.advance(MINUTE);
+		h.feed("claude", "Continuing with the plan.\n");
+		await h.tick();
+		expect(readRunEvents(RUN_ID).at(-1)).toEqual({
+			at: new Date(h.clock.t).toISOString(),
+			type: "limit_agent_continued",
+			agent: "claude",
+		});
+		// Recorded once: later output is ordinary work.
+		h.advance(MINUTE);
+		h.feed("claude", "Running the tests.\n");
+		await h.tick();
+		expect(types()).toEqual(["limit_wait", "limit_resumed", "limit_agent_continued"]);
+	});
+
+	it("after a nudge, agent output still records limit_agent_continued and no second nudge is typed", async () => {
+		const h = makeHarness();
+		await hitLimit(h);
+		h.advance(RESET_AT - h.clock.t);
+		await h.tick();
+		h.advance(LIMIT_NUDGE_AFTER_MS);
+		await h.tick();
+		expect(types()).toEqual(["limit_wait", "limit_resumed", "limit_nudge"]);
+		h.advance(LIMIT_NUDGE_AFTER_MS);
+		await h.tick();
+		h.advance(MINUTE);
+		h.feed("claude", "Picking the task up again.\n");
+		await h.tick();
+		h.advance(LIMIT_NUDGE_AFTER_MS);
+		await h.tick();
+		expect(types()).toEqual(["limit_wait", "limit_resumed", "limit_nudge", "limit_agent_continued"]);
+		expect(h.ptys.claude.writes).toEqual([CONTINUE_LINE, "\r"]);
+	});
+
+	it("a halted resume also watches and records limit_agent_continued", async () => {
+		const h = makeHarness();
+		h.status.value = "halted";
+		await hitLimit(h);
+		expect(readRunEvents(RUN_ID)[0]).toMatchObject({ type: "limit_wait", workflowWas: "halted" });
+		h.advance(RESET_AT - h.clock.t);
+		await h.tick();
+		expect(h.resumeWorkflow).toHaveBeenCalledWith(WORKFLOW_ID, LIMIT_HALT_RESUME_MESSAGE);
+		// A halted resume sends a fresh handoff: no nudge, however long the agent is silent.
+		h.advance(2 * LIMIT_NUDGE_AFTER_MS);
+		await h.tick();
+		expect(typed(h)).toEqual([]);
+		expect(types()).toEqual(["limit_wait", "limit_resumed"]);
+		h.feed("claude", "Starting the phase again.\n");
+		await h.tick();
+		expect(types()).toEqual(["limit_wait", "limit_resumed", "limit_agent_continued"]);
+		expect(readRunEvents(RUN_ID).at(-1)).toMatchObject({ agent: "claude" });
+	});
+
+	it("a paused-workflow wait also watches and records limit_agent_continued", async () => {
+		const h = makeHarness();
+		h.status.value = "paused";
+		await hitLimit(h);
+		h.advance(RESET_AT - h.clock.t);
+		await h.tick();
+		h.advance(MINUTE);
+		h.feed("claude", "Continuing.\n");
+		await h.tick();
+		expect(types()).toEqual(["limit_wait", "limit_resumed", "limit_agent_continued"]);
+	});
+
+	it("a fresh limit during the watch starts a new wait instead of recording limit_agent_continued", async () => {
+		const h = makeHarness();
+		await hitLimit(h, LIMIT_NO_RESET);
+		h.advance(LIMIT_RETRY_MS);
+		await h.tick();
+		h.advance(LIMIT_NUDGE_AFTER_MS);
+		await h.tick();
+		await hitLimit(h, LIMIT_NO_RESET);
+		expect(types()).toEqual(["limit_wait", "limit_resumed", "limit_nudge", "limit_wait"]);
+		expect(h.status.value).toBe("paused");
 	});
 
 	it("the mount's own [ai-whisper] lines and blank redraws are not agent output", async () => {
@@ -293,8 +418,7 @@ describe("limit controller", () => {
 	it("a limit followed by a halt resumes the halted workflow with the fixed message and types nothing", async () => {
 		const h = makeHarness();
 		// The pause fails, so the wait is abandoned and the workflow keeps running.
-		h.pauseWorkflow.mockRejectedValueOnce(new Error("broker unreachable"));
-		await hitLimit(h, LIMIT_NO_RESET);
+		await failPauseUntilAbandoned(h);
 		expect(types()).toEqual(["limit_wait", "limit_wait_abandoned"]);
 		// The workflow then escalates the silent agent.
 		h.advance(10 * MINUTE);
@@ -352,7 +476,7 @@ describe("limit controller", () => {
 		await h.tick();
 		h.advance(HOUR);
 		await h.tick();
-		expect(types()).toEqual(["limit_wait", "limit_resumed"]);
+		expect(types()).toEqual(["limit_wait", "limit_resumed", "limit_agent_continued"]);
 		expect(h.resumeWorkflow).toHaveBeenCalledTimes(1);
 	});
 
@@ -372,8 +496,7 @@ describe("limit controller", () => {
 
 	it("after a halted resume, a halt with no new limit message is left alone", async () => {
 		const h = makeHarness();
-		h.pauseWorkflow.mockRejectedValueOnce(new Error("broker unreachable"));
-		await hitLimit(h, LIMIT_NO_RESET);
+		await failPauseUntilAbandoned(h);
 		h.advance(10 * MINUTE);
 		h.status.value = "halted";
 		await h.tick();
@@ -489,5 +612,19 @@ describe("limit controller", () => {
 		expect(
 			inLimitWait([ev("limit_wait", T0), ev("limit_resumed", T0 + 1), ev("limit_nudge", T0 + 2)]),
 		).toBe(false);
+	});
+
+	it("limit_agent_continued neither opens nor closes a wait and is not shown in the timeline", () => {
+		const open = [ev("limit_wait", T0), ev("limit_agent_continued", T0 + MINUTE, { agent: "claude" })];
+		expect(inLimitWait(open)).toBe(true);
+		expect(consecutiveLimitWaitMs(open, T0 + HOUR)).toBe(HOUR);
+		const closed = [
+			ev("limit_wait", T0),
+			ev("limit_resumed", T0 + HOUR),
+			ev("limit_agent_continued", T0 + 2 * HOUR, { agent: "claude" }),
+		];
+		expect(inLimitWait(closed)).toBe(false);
+		expect(consecutiveLimitWaitMs(closed, T0 + 2 * HOUR)).toBe(HOUR);
+		expect(runEventEntries([ev("limit_agent_continued", T0, { agent: "claude" })])).toEqual([]);
 	});
 });

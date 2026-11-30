@@ -1092,8 +1092,13 @@ describe.skipIf(!ptyWorks)("auto-run end to end with scripted agents", () => {
 			const waited = await whisper(sandbox, ["auto-run", "wait", runId]);
 			expect(waited.code, waited.stdout).toBe(0);
 			const record = expectCompletedRun(sandbox, evaluator, runId);
-			expect(limitEvents(sandbox, runId).map((e) => e.type)).toEqual(["limit_wait", "limit_resumed"]);
+			expect(limitEvents(sandbox, runId).map((e) => e.type)).toEqual([
+				"limit_wait",
+				"limit_resumed",
+				"limit_agent_continued",
+			]);
 			expect(limitEvents(sandbox, runId)[0]).toMatchObject({ agent: "claude", workflowWas: "running" });
+			expect(limitEvents(sandbox, runId)[2]).toMatchObject({ agent: "claude" });
 			expect(continueLineReached(sandbox)).toEqual([]);
 			const interrupted = firstClaudeHandoff(sandbox, record.workflowId!);
 			expect(replyCount(sandbox, interrupted.handoff_id)).toBe(1);
@@ -1117,8 +1122,10 @@ describe.skipIf(!ptyWorks)("auto-run end to end with scripted agents", () => {
 				"limit_wait",
 				"limit_resumed",
 				"limit_nudge",
+				"limit_agent_continued",
 			]);
 			expect(limitEvents(sandbox, runId)[2]).toMatchObject({ agent: "claude" });
+			expect(limitEvents(sandbox, runId)[3]).toMatchObject({ agent: "claude" });
 			expect(continueLineReached(sandbox)).toEqual(["claude"]);
 			const interrupted = firstClaudeHandoff(sandbox, record.workflowId!);
 			expect(replyCount(sandbox, interrupted.handoff_id)).toBe(1);

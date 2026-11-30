@@ -1,5 +1,5 @@
 import type { HostTickContext } from "./host.js";
-import { LIMIT_HALT_RESUME_MESSAGE } from "./limit-constants.js";
+import { LIMIT_HALT_RESUME_MESSAGE, LIMIT_HALT_WINDOW_MS } from "./limit-constants.js";
 import {
 	appendRunEvent,
 	readRunEvents,
@@ -14,11 +14,10 @@ import {
 	type SeenLimit,
 } from "./usage-limit.js";
 
-export { LIMIT_HALT_RESUME_MESSAGE };
+export { LIMIT_HALT_RESUME_MESSAGE, LIMIT_HALT_WINDOW_MS };
 
 export const LIMIT_RETRY_MS = 15 * 60_000;
 export const LIMIT_NUDGE_AFTER_MS = 10 * 60_000;
-export const LIMIT_HALT_WINDOW_MS = 30 * 60_000;
 export const LIMIT_GIVE_UP_MS = 24 * 60 * 60_000;
 export const CONTINUE_LINE =
 	"[ai-whisper] Your usage limit has reset. Continue the task you were working on and hand back as instructed.";
@@ -40,6 +39,8 @@ const SPAN_END_EVENTS: readonly RunEventType[] = [
 const LIMIT_MESSAGE_SETTLE_MS = 2000;
 const CARRY_CHARS = 200;
 const NOT_RUNNING_PAUSE_ERROR = /only running workflows can be paused/;
+/** Consecutive failed pause attempts, one per tick, before a wait is abandoned. */
+const PAUSE_ATTEMPTS = 5;
 const WHISPER_LINE_PREFIX = "[ai-whisper]";
 
 /** True when a chunk shows something besides blank space and the mount's own `[ai-whisper]` lines. */
@@ -123,7 +124,7 @@ interface AgentMemory {
 	workOutputAt: number | null;
 	/** The last limit taken from the watcher; cleared once a halted resume has used it. */
 	limit: SeenLimit | null;
-	/** When this agent's last limit wait was resumed into a running workflow (the watch). */
+	/** When this agent's last limit wait was resumed without a halt; a halted resume clears it. */
 	resumedAt: number | null;
 }
 
@@ -134,8 +135,11 @@ type State =
 			agent: AutoRunAgent;
 			workflowWas: WorkflowWas;
 			targetMs: number;
+			/** Failed attempts to pause the workflow so far; 0 once paused or not needed. */
+			pauseFailures: number;
 	  }
-	| { kind: "watching"; agent: AutoRunAgent; resumedAt: number };
+	/** After a resume, until the agent shows output of its own (`limit_agent_continued`). */
+	| { kind: "watching"; agent: AutoRunAgent; resumedAt: number; mayNudge: boolean };
 
 /**
  * Holds the workflow's clock while an agent waits out a usage limit. The providers continue by
@@ -211,20 +215,35 @@ export function createLimitController(deps: LimitControllerDeps): LimitControlle
 			resetAt: resetAt === null ? null : new Date(resetAt).toISOString(),
 			workflowWas,
 		});
-		state = {
+		const wait: Extract<State, { kind: "waiting" }> = {
 			kind: "waiting",
 			agent,
 			workflowWas,
 			targetMs: resetAt ?? nowMs + LIMIT_RETRY_MS,
+			pauseFailures: 0,
 		};
-		if (workflowWas !== "running") return;
+		state = wait;
+		if (workflowWas === "running") await pause(workflowId, wait);
+	};
+
+	/** Pauses the workflow. A failure is retried on the next tick; the last failed attempt abandons the wait. */
+	const pause = async (workflowId: string, wait: Extract<State, { kind: "waiting" }>): Promise<void> => {
 		try {
 			await deps.pauseWorkflow(workflowId);
+			wait.pauseFailures = 0;
 		} catch (error) {
 			// The workflow already left running: the next tick works from its new status.
-			if (NOT_RUNNING_PAUSE_ERROR.test(errorText(error))) return;
+			if (NOT_RUNNING_PAUSE_ERROR.test(errorText(error))) {
+				wait.pauseFailures = 0;
+				return;
+			}
+			wait.pauseFailures++;
 			log(`limit wait: pausing the workflow failed: ${errorText(error)}`);
-			event("limit_wait_abandoned", { agent, reason: `could not pause the workflow: ${errorText(error)}` });
+			if (wait.pauseFailures < PAUSE_ATTEMPTS) return;
+			event("limit_wait_abandoned", {
+				agent: wait.agent,
+				reason: `could not pause the workflow: ${errorText(error)}`,
+			});
 			state = { kind: "idle" };
 		}
 	};
@@ -265,7 +284,12 @@ export function createLimitController(deps: LimitControllerDeps): LimitControlle
 			state = { kind: "idle" };
 			return;
 		}
-		if (nowMs < wait.targetMs) return;
+		if (nowMs < wait.targetMs) {
+			if (wait.pauseFailures === 0) return;
+			if (status === "running") await pause(workflowId, wait);
+			else wait.pauseFailures = 0;
+			return;
+		}
 
 		const halted = status === "halted";
 		// A workflow someone else paused is theirs to resume, and so is a halt that came after it.
@@ -280,15 +304,15 @@ export function createLimitController(deps: LimitControllerDeps): LimitControlle
 		event("limit_resumed", { agent: wait.agent });
 		const m = agentMemory(wait.agent);
 		if (halted) {
-			// A halted resume sends a fresh handoff, which is its own prompt: there is nothing to watch. The
-			// limit is used up, so a later halt counts as a limit halt only after a new limit message.
+			// A halted resume sends a fresh handoff, which is its own prompt: nothing is typed. The limit is
+			// used up, so a later halt counts as a limit halt only after a new limit message.
 			m.limit = null;
 			m.resumedAt = null;
-			state = { kind: "idle" };
-			return;
+		} else {
+			m.resumedAt = nowMs;
 		}
-		m.resumedAt = nowMs;
-		state = { kind: "watching", agent: wait.agent, resumedAt: nowMs };
+		// Watched either way: the mounts hold their capture until the agent shows output of its own.
+		state = { kind: "watching", agent: wait.agent, resumedAt: nowMs, mayNudge: !halted };
 	};
 
 	const tickWatching = (
@@ -296,11 +320,13 @@ export function createLimitController(deps: LimitControllerDeps): LimitControlle
 		watch: Extract<State, { kind: "watching" }>,
 	): void => {
 		if (outputSince(watch.agent, watch.resumedAt)) {
+			event("limit_agent_continued", { agent: watch.agent });
 			state = { kind: "idle" };
 			return;
 		}
-		if (deps.now() - watch.resumedAt < nudgeAfterMs) return;
-		state = { kind: "idle" };
+		if (!watch.mayNudge || deps.now() - watch.resumedAt < nudgeAfterMs) return;
+		// The fallback is offered once; the watch goes on so the agent's answer is still recorded.
+		watch.mayNudge = false;
 		if (ctx.workflow!.status !== "running") return;
 		const pty = ctx.ptys[watch.agent];
 		pty.write(CONTINUE_LINE);
