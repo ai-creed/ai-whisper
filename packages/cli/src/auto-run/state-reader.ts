@@ -85,6 +85,11 @@ export interface WorkflowHistory {
 	handoffs: HandoffRow[];
 }
 
+/** The time of the workflow's latest handback, or null when it has none. */
+export interface HandbackReader {
+	readLastHandbackAt(workflowId: string): string | null;
+}
+
 /** Kept apart from StateReader so callers that only poll status need not provide it. */
 export interface WorkflowHistoryReader {
 	readWorkflowHistory(workflowId: string, runEvents: RunEvent[]): WorkflowHistory | null;
@@ -201,7 +206,7 @@ export function isBusy(error: unknown): boolean {
 
 export function createStateReader(
 	sqlitePath: string = getSharedSqlitePath(),
-): StateReader & WorkflowHistoryReader {
+): StateReader & WorkflowHistoryReader & HandbackReader {
 	function attempt<T>(fn: (db: Database.Database) => T): T {
 		const db = new Database(sqlitePath, { readonly: true, fileMustExist: true });
 		try {
@@ -304,6 +309,19 @@ export function createStateReader(
 						? { phaseRunId: phase.phase_run_id, outcome: phase.outcome }
 						: null,
 				};
+			});
+		},
+
+		readLastHandbackAt(workflowId) {
+			// The same handback time the timeline shows: resolution, else the last activity.
+			return read<string | null>(null, (db) => {
+				const row = db
+					.prepare(
+						`SELECT MAX(COALESCE(resolved_at, last_activity_at)) AS at
+						 FROM relay_handoff WHERE workflow_id = ? AND handback_text IS NOT NULL`,
+					)
+					.get(workflowId) as { at: string | null } | undefined;
+				return row?.at ?? null;
 			});
 		},
 

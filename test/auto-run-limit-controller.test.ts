@@ -69,12 +69,18 @@ function makeHarness() {
 	const haltForRecovery = vi.fn(async (_id: string, _reason: string) => {
 		status.value = "halted";
 	});
+	/** The workflow's latest handback time, as the broker database would report it. */
+	const handback: { at: string | null } = { at: null };
+	const lastHandbackAt = vi.fn((_id: string) => handback.at);
+	const log = vi.fn((_line: string) => undefined);
 	const controller = createLimitController({
 		runId: RUN_ID,
 		now: () => clock.t,
 		pauseWorkflow,
 		resumeWorkflow,
 		haltForRecovery,
+		lastHandbackAt,
+		log,
 	});
 	const ctx = (): HostTickContext => ({
 		record: makeRecord(),
@@ -97,6 +103,9 @@ function makeHarness() {
 		pauseWorkflow,
 		resumeWorkflow,
 		haltForRecovery,
+		handback,
+		lastHandbackAt,
+		log,
 		controller,
 		tick: () => controller.tick(ctx()),
 		feed: (agent: AutoRunAgent, chunk: string) => controller.feed(agent, chunk),
@@ -646,5 +655,106 @@ describe("limit controller", () => {
 		// The agent's own output after the resume is progress, so the finished wait no longer counts toward the next one.
 		expect(consecutiveLimitWaitMs(closed, T0 + 2 * HOUR)).toBe(0);
 		expect(runEventEntries([ev("limit_agent_continued", T0, { agent: "claude" })])).toEqual([]);
+	});
+
+	it("consecutiveLimitWaitMs restarts the count after limit_progress between waits; limit_progress is not a wait and not shown", () => {
+		const events = [
+			ev("limit_wait", T0),
+			ev("limit_wait_abandoned", T0 + 10 * HOUR),
+			ev("restart", T0 + 10 * HOUR),
+			ev("limit_progress", T0 + 30 * HOUR, { handbackAt: new Date(T0 + 29 * HOUR).toISOString() }),
+			ev("limit_wait", T0 + 40 * HOUR),
+		];
+		expect(consecutiveLimitWaitMs(events, T0 + 54 * HOUR)).toBe(14 * HOUR);
+		expect(inLimitWait(events.slice(0, 4))).toBe(false);
+		expect(runEventEntries([events[3]!])).toEqual([]);
+	});
+
+	/** The events a lost host and `auto-run restart` leave behind: 10 h of waiting, then an abandoned wait. */
+	function seedRestartAfterWait(): void {
+		appendRunEvent(RUN_ID, ev("workflow_started", T0 - HOUR, { workflowId: WORKFLOW_ID }));
+		appendRunEvent(RUN_ID, ev("limit_wait", T0, { agent: "claude" }));
+		appendRunEvent(RUN_ID, ev("limit_wait_abandoned", T0 + 10 * HOUR));
+		appendRunEvent(RUN_ID, ev("restart", T0 + 10 * HOUR, { resume: true, workflowWas: "paused" }));
+		appendRunEvent(RUN_ID, ev("restart_resumed", T0 + 10 * HOUR + MINUTE, { workflowId: WORKFLOW_ID }));
+	}
+
+	it("after a restart, a handback replied after the abandoned wait records limit_progress once, so a new wait starts a fresh count", async () => {
+		seedRestartAfterWait();
+		const h = makeHarness();
+		h.advance(10 * HOUR + 2 * MINUTE);
+		await h.tick();
+		expect(types().at(-1)).toBe("restart_resumed");
+		// The pair works for days and the workflow records a handback.
+		h.advance(3 * 24 * HOUR);
+		h.handback.at = new Date(h.clock.t - HOUR).toISOString();
+		await h.tick();
+		expect(readRunEvents(RUN_ID).at(-1)).toMatchObject({ type: "limit_progress", handbackAt: h.handback.at });
+		h.advance(TICK_MS);
+		await h.tick();
+		expect(types().filter((type) => type === "limit_progress")).toHaveLength(1);
+
+		await hitLimit(h, LIMIT_NO_RESET);
+		const waitStart = h.clock.t;
+		while (h.clock.t - waitStart < 14 * HOUR) {
+			h.advance(LIMIT_RETRY_MS);
+			await h.tick();
+			if (h.status.value === "running") await hitLimit(h, LIMIT_NO_RESET);
+		}
+		expect(h.haltForRecovery).not.toHaveBeenCalled();
+		expect(consecutiveLimitWaitMs(readRunEvents(RUN_ID), h.clock.t)).toBe(14 * HOUR);
+	});
+
+	it("after a restart with no handback since the abandoned wait, a new wait adds to the old one and expires", async () => {
+		seedRestartAfterWait();
+		const h = makeHarness();
+		// A handback from before the wait ended is not progress after it.
+		h.handback.at = new Date(T0 - MINUTE).toISOString();
+		h.advance(10 * HOUR + 2 * MINUTE);
+		await hitLimit(h, LIMIT_NO_RESET);
+		const waitStart = h.clock.t;
+		while (h.haltForRecovery.mock.calls.length === 0) {
+			h.advance(LIMIT_RETRY_MS);
+			await h.tick();
+			if (h.status.value === "running") await hitLimit(h, LIMIT_NO_RESET);
+			expect(h.clock.t - waitStart).toBeLessThanOrEqual(14 * HOUR);
+		}
+		expect(h.clock.t - waitStart).toBe(14 * HOUR);
+		expect(types()).not.toContain("limit_progress");
+		expect(readRunEvents(RUN_ID).at(-1)).toMatchObject({ type: "limit_wait_expired" });
+	});
+
+	it("a wait abandoned after failed pauses, followed by a handback, records limit_progress and resets the count", async () => {
+		const h = makeHarness();
+		await failPauseUntilAbandoned(h);
+		expect(types()).toEqual(["limit_wait", "limit_wait_abandoned"]);
+		h.advance(TICK_MS);
+		await h.tick();
+		expect(h.lastHandbackAt).toHaveBeenCalledWith(WORKFLOW_ID);
+		expect(types()).toEqual(["limit_wait", "limit_wait_abandoned"]);
+		h.advance(2 * HOUR);
+		h.handback.at = new Date(h.clock.t).toISOString();
+		await h.tick();
+		expect(types()).toEqual(["limit_wait", "limit_wait_abandoned", "limit_progress"]);
+		await hitLimit(h, LIMIT_NO_RESET);
+		h.advance(HOUR);
+		expect(consecutiveLimitWaitMs(readRunEvents(RUN_ID), h.clock.t)).toBe(HOUR);
+	});
+
+	it("does not ask for handbacks while no finished wait awaits progress, and survives a failed read", async () => {
+		const h = makeHarness();
+		await h.tick();
+		expect(h.lastHandbackAt).not.toHaveBeenCalled();
+		await failPauseUntilAbandoned(h);
+		h.lastHandbackAt.mockImplementationOnce(() => {
+			throw new Error("database is locked");
+		});
+		h.advance(TICK_MS);
+		await h.tick();
+		expect(h.log).toHaveBeenCalledWith(expect.stringMatching(/database is locked/));
+		h.handback.at = new Date(h.clock.t).toISOString();
+		h.advance(TICK_MS);
+		await h.tick();
+		expect(types().at(-1)).toBe("limit_progress");
 	});
 });

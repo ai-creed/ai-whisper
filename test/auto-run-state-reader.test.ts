@@ -118,10 +118,29 @@ describe("createStateReader", () => {
 		});
 	});
 
+	it("reads the time of the workflow's latest handback, and null before the first one", async () => {
+		const { broker, sqlitePath, workflowId, beginPhase } = build();
+		const { handoffId } = beginPhase();
+		expect(createStateReader(sqlitePath).readLastHandbackAt(workflowId)).toBeNull();
+		broker.control.acceptRelayHandoff({ handoffId, acceptedAt: "2026-04-21T00:02:00Z" });
+		broker.control.handoffBackRelay({
+			handoffId,
+			senderAgent: "codex",
+			targetAgent: "claude",
+			requestText: "Approved.",
+			now: "2026-04-21T00:03:00Z",
+		});
+		await broker.stop();
+		const reader = createStateReader(sqlitePath);
+		expect(reader.readLastHandbackAt(workflowId)).toBe("2026-04-21T00:03:00Z");
+		expect(reader.readLastHandbackAt("wf_missing")).toBeNull();
+	});
+
 	it("returns null or empty when the database file does not exist", () => {
 		const reader = createStateReader(join(tmpdir(), "aiw-no-such-dir", "state.db"));
 		expect(reader.readCollabForWorkspace("/work/space")).toBeNull();
 		expect(reader.readBoundAgents(COLLAB_ID)).toEqual([]);
 		expect(reader.readWorkflow("wf_x")).toBeNull();
+		expect(reader.readLastHandbackAt("wf_x")).toBeNull();
 	});
 });

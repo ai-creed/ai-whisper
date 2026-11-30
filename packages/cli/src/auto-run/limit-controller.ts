@@ -29,6 +29,7 @@ const PROGRESS_EVENTS: readonly RunEventType[] = [
 	"judgement_resume",
 	"operator_resume",
 	"limit_agent_continued",
+	"limit_progress",
 ];
 const SPAN_END_EVENTS: readonly RunEventType[] = [
 	"limit_resumed",
@@ -62,7 +63,8 @@ function errorText(error: unknown): string {
  * wait runs from `limit_wait` to the next `limit_resumed`, `limit_wait_abandoned` or
  * `limit_wait_expired`, or to `nowMs` while open. Neither a `restart` nor any length of downtime is
  * progress, so the count carries across them; only the agent's own output after a resume
- * (`limit_agent_continued`) or a workflow/judgement/operator resume ends the chain.
+ * (`limit_agent_continued`), a handback after the wait (`limit_progress`) or a
+ * workflow/judgement/operator resume ends the chain.
  */
 export function consecutiveLimitWaitMs(events: RunEvent[], nowMs: number): number {
 	const spans: Array<{ start: number; end: number; startIndex: number; endIndex: number }> = [];
@@ -92,12 +94,38 @@ export function consecutiveLimitWaitMs(events: RunEvent[], nowMs: number): numbe
 	return total;
 }
 
+/**
+ * When the run's last wait ended, if no wait is open and no progress event followed it; otherwise
+ * null. Such a wait still counts toward the next one, until progress is recorded.
+ */
+export function waitAwaitingProgressSince(events: RunEvent[]): number | null {
+	let open = false;
+	let endedAt: number | null = null;
+	for (const event of events) {
+		if (event.type === "limit_wait") {
+			open = true;
+			endedAt = null;
+		} else if (SPAN_END_EVENTS.includes(event.type)) {
+			if (open) endedAt = Date.parse(event.at);
+			open = false;
+		} else if (PROGRESS_EVENTS.includes(event.type)) {
+			endedAt = null;
+		}
+	}
+	return open || endedAt === null || Number.isNaN(endedAt) ? null : endedAt;
+}
+
 export interface LimitControllerDeps {
 	runId: string;
 	now(): number;
 	pauseWorkflow(workflowId: string): Promise<void>;
 	resumeWorkflow(workflowId: string, message?: string): Promise<void>;
 	haltForRecovery(workflowId: string, reason: string): Promise<void>;
+	/**
+	 * When the workflow last received a handback, from the broker database; null when it has none. A
+	 * handback after a finished wait is the pair's progress, whatever host was alive to see it.
+	 */
+	lastHandbackAt?(workflowId: string): string | null;
 	/** Where a failed broker call is reported; the controller retries on a later tick. */
 	log?(line: string): void;
 	/** Test-only: replaces `LIMIT_NUDGE_AFTER_MS`. */
@@ -169,8 +197,16 @@ export function createLimitController(deps: LimitControllerDeps): LimitControlle
 		return found;
 	};
 
+	/**
+	 * False while the run's events may hold a finished wait not yet followed by progress. Only a wait
+	 * this controller ends, or one ended before it started (a restart's abandoned wait), can be such a
+	 * wait, so the events are read again only after the controller ends one.
+	 */
+	let progressSettled = false;
+
 	const event = (type: RunEventType, fields: Record<string, unknown>): void => {
 		appendRunEvent(deps.runId, { at: new Date(deps.now()).toISOString(), type, ...fields });
+		if (SPAN_END_EVENTS.includes(type)) progressSettled = false;
 	};
 
 	const log = (line: string): void => {
@@ -314,6 +350,30 @@ export function createLimitController(deps: LimitControllerDeps): LimitControlle
 		state = { kind: "watching", agent: wait.agent, resumedAt: nowMs, mayNudge: !halted };
 	};
 
+	/**
+	 * Records `limit_progress` when the workflow received a handback after the last finished wait. This
+	 * sees work done while no host watched the terminals (a restart, a wait abandoned for failed
+	 * pauses); terminal output is not used, since a fresh mount's banner is not work.
+	 */
+	const recordHandbackProgress = (workflowId: string): void => {
+		if (progressSettled || !deps.lastHandbackAt) return;
+		const endedAt = waitAwaitingProgressSince(readRunEvents(deps.runId));
+		if (endedAt === null) {
+			progressSettled = true;
+			return;
+		}
+		let handbackAt: string | null;
+		try {
+			handbackAt = deps.lastHandbackAt(workflowId);
+		} catch (error) {
+			log(`limit wait: reading the workflow's handbacks failed: ${errorText(error)}`);
+			return;
+		}
+		if (handbackAt === null || !(Date.parse(handbackAt) > endedAt)) return;
+		event("limit_progress", { handbackAt });
+		progressSettled = true;
+	};
+
 	const tickWatching = (
 		ctx: HostTickContext,
 		watch: Extract<State, { kind: "watching" }>,
@@ -371,6 +431,9 @@ export function createLimitController(deps: LimitControllerDeps): LimitControlle
 				await tickWaiting(ctx, workflowId, state);
 				return;
 			}
+
+			// Before a new wait can start, so a handback since the last wait keeps the two apart.
+			recordHandbackProgress(workflowId);
 
 			if (seen) {
 				const { agent, limit } = seen;

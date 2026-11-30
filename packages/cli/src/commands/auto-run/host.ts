@@ -142,6 +142,7 @@ export async function runAutoRunHostCommand(
 			),
 		resumeWorkflow,
 		haltForRecovery,
+		lastHandbackAt: (workflowId) => reader.readLastHandbackAt(workflowId),
 		log,
 		...(nudgeAfterMs !== undefined ? { nudgeAfterMs } : {}),
 		...(resetAfterMs !== undefined ? { resetAfterMs } : {}),

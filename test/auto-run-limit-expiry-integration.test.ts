@@ -139,6 +139,7 @@ describe("auto-run limit expiry against the real broker", () => {
 				haltForRecovery: async (workflowId, reason) => {
 					broker.control.haltWorkflowForRecovery({ workflowId, reason, now: iso() });
 				},
+				lastHandbackAt: (workflowId) => reader.readLastHandbackAt(workflowId),
 			});
 		const ctx = (): HostTickContext => {
 			const record = readRunRecord(RUN_ID)!;
@@ -266,22 +267,10 @@ describe("auto-run limit expiry against the real broker", () => {
 	it("the 24-hour count survives a restart", async () => {
 		const { workflowId } = seedRun();
 		const h = harness();
-		let controller = h.newController();
-		await limitAndTick(h, controller);
-		while (clock.t - START < 10 * HOUR) {
-			clock.t += LIMIT_RETRY_MS;
-			await controller.tick(h.ctx());
-			await limitAndTick(h, controller);
-		}
-		// The host is lost during the wait; restart abandons the wait and a new host resumes the workflow.
 		// (The new host's halt-and-resume is reduced to a resume: the count is what this test checks.)
-		appendRunEvent(RUN_ID, { at: iso(), type: "limit_wait_abandoned" });
-		appendRunEvent(RUN_ID, { at: iso(), type: "restart", resume: true, workflowWas: "paused", reason: "pair lost" });
-		broker.control.resumeWorkflow({ workflowId, now: iso() });
-		appendRunEvent(RUN_ID, { at: iso(), type: "pair_bound", collabId: COLLAB_ID });
-		appendRunEvent(RUN_ID, { at: iso(), type: "restart_resumed", workflowId });
+		await waitTenHoursThenRestart(h, workflowId);
 
-		controller = h.newController();
+		const controller = h.newController();
 		await limitAndTick(h, controller);
 		expect(h.reader.readWorkflow(workflowId)?.status).toBe("paused");
 		await waitUntilExpired(h, controller, workflowId);
@@ -289,6 +278,54 @@ describe("auto-run limit expiry against the real broker", () => {
 		expect(clock.t - START).toBe(24 * HOUR);
 		expect(broker.control.getWorkflow(workflowId)!.haltReason).toBe(LIMIT_EXPIRED_REASON);
 		expect(await h.wait()).toEqual({ outcome: "halted", detail: LIMIT_EXPIRED_REASON });
+	});
+
+	/** 10 h of waits, then the host is lost: restart abandons the wait and resumes the workflow. */
+	async function waitTenHoursThenRestart(h: Harness, workflowId: string): Promise<void> {
+		const controller = h.newController();
+		await limitAndTick(h, controller);
+		while (clock.t - START < 10 * HOUR) {
+			clock.t += LIMIT_RETRY_MS;
+			await controller.tick(h.ctx());
+			await limitAndTick(h, controller);
+		}
+		appendRunEvent(RUN_ID, { at: iso(), type: "limit_wait_abandoned" });
+		appendRunEvent(RUN_ID, { at: iso(), type: "restart", resume: true, workflowWas: "paused", reason: "pair lost" });
+		broker.control.resumeWorkflow({ workflowId, now: iso() });
+		appendRunEvent(RUN_ID, { at: iso(), type: "pair_bound", collabId: COLLAB_ID });
+		appendRunEvent(RUN_ID, { at: iso(), type: "restart_resumed", workflowId });
+	}
+
+	it("after a restart, a handback in the database separates a new wait from the old one", async () => {
+		const { workflowId, handoffId } = seedRun();
+		const h = harness();
+		await waitTenHoursThenRestart(h, workflowId);
+
+		const controller = h.newController();
+		await controller.tick(h.ctx());
+		expect(readRunEvents(RUN_ID).at(-1)?.type).toBe("restart_resumed");
+		// The pair works for two days; codex hands back the spec review.
+		clock.t += 48 * HOUR;
+		broker.control.handoffBackRelay({
+			handoffId,
+			senderAgent: "codex",
+			targetAgent: "claude",
+			requestText: "Approved: the spec is ready.",
+			now: iso(),
+		});
+		clock.t += 2000;
+		await controller.tick(h.ctx());
+		expect(readRunEvents(RUN_ID).at(-1)).toMatchObject({ type: "limit_progress" });
+
+		await limitAndTick(h, controller);
+		const waitStart = clock.t;
+		while (clock.t - waitStart < 14 * HOUR) {
+			clock.t += LIMIT_RETRY_MS;
+			await controller.tick(h.ctx());
+			await limitAndTick(h, controller);
+		}
+		expect(h.reader.readWorkflow(workflowId)?.status).toBe("paused");
+		expect(readRunEvents(RUN_ID).map((e) => e.type)).not.toContain("limit_wait_expired");
 	});
 
 	it("an ordinary halt is reported and resumed", async () => {
