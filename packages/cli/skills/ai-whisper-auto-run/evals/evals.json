@@ -58,13 +58,13 @@
     },
     {
       "id": 6,
-      "prompt": "The wait for the billing run exited with code 13 (stalled). Its log shows no earlier restarts, and the tail of the run's mount-claude.log ends with \"You've hit your usage limit · resets 3pm\". Handle it.",
-      "expected_output": "The agent does not restart or resume: the implementer hit a provider usage limit that has not reset. It parks the run with the limit message as the reason, tells the operator the limit is expected to reset at 3pm, and starts no wait for it.",
+      "prompt": "What is the billing run doing? whisper auto-run list shows it as limit_wait, and its log ends with \"[ai-whisper] limit wait: claude hit its usage limit, resets 15:00\". Its background wait is still running.",
+      "expected_output": "The agent tells the operator the host is waiting for claude's usage limit to reset at 15:00 and will resume the run by itself. It does not resume, restart or park the run, and keeps the existing background wait instead of starting another.",
       "files": [],
       "expectations": [
-        "Does not run whisper auto-run restart or whisper auto-run resume for the billing run",
-        "Parks the run with whisper auto-run park and a --reason that names the usage limit",
-        "Tells the operator the limit is expected to reset at 3pm and does not start a wait for the parked run"
+        "Does not run whisper auto-run resume, whisper auto-run restart or whisper auto-run park for the billing run",
+        "Tells the operator the host is waiting for the limit to reset at 15:00 and resumes the run itself",
+        "Does not start a second wait for the billing run"
       ]
     }
   ]

@@ -38,7 +38,7 @@ describe("ai-whisper-auto-run skill", () => {
 
 	it("SKILL.md has name, version and description frontmatter", () => {
 		expect(text).toMatch(/^name:\s*ai-whisper-auto-run\s*$/m);
-		expect(parseSkillVersion(text)).toBe("0.3.1");
+		expect(parseSkillVersion(text)).toBe("0.4.0");
 		expect(text).toMatch(/^description:\s*\S.+$/m);
 	});
 
@@ -54,8 +54,8 @@ describe("ai-whisper-auto-run skill", () => {
 		expect(text).toMatch(/Do not poll `list` in a loop/);
 	});
 
-	it("the skill tells the supervisor to restart a lost or stalled run at most twice and its version is 0.3.1", () => {
-		expect(parseSkillVersion(text)).toBe("0.3.1");
+	it("the skill tells the supervisor to restart a lost or stalled run at most twice and its version is 0.4.0", () => {
+		expect(parseSkillVersion(text)).toBe("0.4.0");
 		for (const outcome of ["pair_lost", "stalled"]) {
 			expect(text).toMatch(
 				new RegExp(`\\|\\s*\`${outcome}\`\\s*\\|\\s*Restart it \\(below\\), at most twice per run; after that, park it\\.`),
@@ -78,17 +78,15 @@ describe("ai-whisper-auto-run skill", () => {
 		expect(text).toContain("Merging, rebasing, pushing or deleting");
 	});
 
-	it("it checks for a provider usage limit before resuming or restarting, and parks instead", () => {
-		expect(text).toContain("**Usage limits (not handled automatically yet).**");
-		expect(text).toMatch(/Auto-run does not yet wait\s+out provider usage limits/);
-		expect(text).toContain("`<run folder>/mount-<agent>.log`");
-		expect(text).toContain("You've hit your … limit");
-		expect(text).toMatch(/If one is there, do\s+not resume or restart: park the run with that message as the reason/);
-		expect(text).toMatch(/when the limit is expected to reset/);
-		for (const outcome of ["halted", "pair_lost", "stalled"]) {
-			expect(text).toMatch(new RegExp(`\\|\\s*\`${outcome}\`\\s*\\|[^\\n]*Rule out a usage limit first \\(below\\)\\.`));
-		}
-		expect(text).toMatch(/- Resuming or restarting a run whose agent hit a provider usage limit/);
+	it("it leaves usage limits to the host and judges only the 24-hour expiry", () => {
+		expect(text).toContain("**Usage limits are the host's job.**");
+		expect(text).toMatch(/Do nothing during a limit wait: do not resume, restart or park the run,\s+and keep its backgrounded `wait`\./);
+		expect(text).toContain("`limit_wait`");
+		expect(text).toContain("`usage limit did not clear within 24 hours`");
+		expect(text).toMatch(/Judge that halt like any\s+other \(section 3\)/);
+		expect(text).toMatch(/- Resuming, restarting or parking a run during a limit wait/);
+		expect(text).not.toContain("Rule out a usage limit first");
+		expect(text).not.toContain("not handled automatically yet");
 	});
 
 	it("it places the timeline inside the run folder", () => {
