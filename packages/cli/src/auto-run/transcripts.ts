@@ -19,7 +19,7 @@ import {
 	type RunEventType,
 	type RunRecord,
 } from "./run-store.js";
-import { isHostAlive } from "./wait.js";
+import { isHostAlive, runHostAlive } from "./wait.js";
 
 export interface TimelineEntry {
 	at: string;
@@ -353,13 +353,27 @@ function lastMountWriteMs(runId: string): number | null {
 }
 
 /**
- * The run's host intervals, with the last host closed when it is recorded but no longer alive. A
- * null host (not recorded yet, or a restart launching a new one) is left open: its launch is under way.
+ * The run's host intervals, with the last host closed when it is no longer alive (`runHostAlive`:
+ * a recorded host by `alive`, a host not recorded yet by its launch grace). A null host is judged by
+ * the grace only while no host has started since the launch; once one has, it recorded itself first,
+ * so a null host beside its `host_started` is no evidence either way and is left open.
  */
-function runIntervals(runId: string, record: RunRecord, alive: HostAliveCheck = (host) => isHostAlive(host)): HostInterval[] {
-	const dead = record.host !== null && !alive(record.host);
+function runIntervals(
+	runId: string,
+	record: RunRecord,
+	alive: HostAliveCheck = (host) => isHostAlive(host),
+	nowMs: number = Date.now(),
+): HostInterval[] {
+	const events = readRunEvents(runId);
+	let startedSinceLaunch = false;
+	for (const event of events) {
+		if (event.type === "restart") startedSinceLaunch = false;
+		else if (event.type === "host_started") startedSinceLaunch = true;
+	}
+	const dead =
+		(record.host !== null || !startedSinceLaunch) && !runHostAlive(record, events, nowMs, alive);
 	return hostIntervals(
-		readRunEvents(runId),
+		events,
 		record.createdAt,
 		dead ? { lastActivityMs: lastMountWriteMs(runId) } : undefined,
 	);

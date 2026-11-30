@@ -396,6 +396,36 @@ describe("transcript files", () => {
 			});
 		});
 
+		describe("a restart whose new host never recorded itself", () => {
+			const relaunched = (runId: string, restartMs: number): RunRecord => {
+				const run = makeRecord({ runId, createdAt: iso(startedAt - min), host: null });
+				appendRunEvent(runId, { at: iso(startedAt), type: "host_started" });
+				appendRunEvent(runId, { at: iso(startedAt + 5 * min), type: "workflow_started" });
+				appendRunEvent(runId, { at: iso(restartMs), type: "restart" });
+				return run;
+			};
+
+			it("past the launch grace, ends the interval at the restart and excludes a later session", () => {
+				const run = relaunched("ar_20261129100211_dead03", restartAt);
+				claudeAt("dead-host", startedAt + min, restartAt - 3 * min);
+				claudeAt("later", restartAt + 10 * min, restartAt + 12 * min);
+				expect(copied("claude", run)).toEqual(["claude-dead-host.jsonl"]);
+				writeFileSync(
+					path.join(runDir(run.runId), "transcripts", "claude-later.jsonl"),
+					claudeSession(restartAt + 10 * min, "later"),
+				);
+				const texts = readCopiedTranscripts(run.runId, run).entries.map((e) => e.text);
+				expect(texts).toEqual(["dead-host"]);
+			});
+
+			it("within the launch grace, keeps the interval open", () => {
+				const restartMs = Date.now() - 10_000;
+				const run = relaunched("ar_20261129100211_dead04", restartMs);
+				claudeAt("new-host", restartMs + 5_000, Date.now());
+				expect(copied("claude", run)).toEqual(["claude-new-host.jsonl"]);
+			});
+		});
+
 		it("excludes codex subagent rollouts", () => {
 			const spawn = { subagent: { thread_spawn: { parent_thread_id: "p", depth: 1, agent_nickname: "n" } } };
 			codexAt("main", startedAt + min, startedAt + 5 * min);

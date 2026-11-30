@@ -13,6 +13,7 @@ import {
 	readRunEvents,
 	readRunRecord,
 	runDir,
+	type RunEvent,
 	type RunRecord,
 } from "./run-store.js";
 import { tolerantReader, type StateReader } from "./state-reader.js";
@@ -69,6 +70,22 @@ export function isConfirmedHost(
 	return startTime !== null && startTime === host.startTime;
 }
 
+/**
+ * Whether the run's host is alive: a recorded host by `alive`; a host not recorded yet by the launch
+ * grace. A restart clears the host and launches a new one, so its grace runs from the restart.
+ */
+export function runHostAlive(
+	record: RunRecord,
+	events: RunEvent[],
+	nowMs: number,
+	alive: (host: NonNullable<RunRecord["host"]>) => boolean,
+): boolean {
+	if (record.host !== null) return alive(record.host);
+	const launchedAt =
+		events.filter((event) => event.type === "restart").at(-1)?.at ?? record.createdAt;
+	return isHostAlive(null, undefined, { createdAt: launchedAt, nowMs });
+}
+
 function mtimeMs(file: string): number | null {
 	try {
 		return statSync(file).mtimeMs;
@@ -94,13 +111,7 @@ export function observeRun(
 		workflow ? Date.parse(workflow.updatedAt) : null,
 	].filter((ms): ms is number => ms !== null && !Number.isNaN(ms));
 	const events = readRunEvents(runId);
-	// A restart clears the host and launches a new one, so its grace runs from the restart.
-	const launchedAt =
-		events.filter((event) => event.type === "restart").at(-1)?.at ?? record.createdAt;
-	const hostAlive =
-		record.host === null
-			? isHostAlive(null, undefined, { createdAt: launchedAt, nowMs: deps.nowMs })
-			: deps.isHostAlive(record.host);
+	const hostAlive = runHostAlive(record, events, deps.nowMs, (host) => deps.isHostAlive(host));
 	return {
 		record,
 		events,
