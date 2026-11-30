@@ -64,7 +64,9 @@ function errorText(error: unknown): string {
  * `limit_wait_expired`, or to `nowMs` while open. Neither a `restart` nor any length of downtime is
  * progress, so the count carries across them; only the agent's own output after a resume
  * (`limit_agent_continued`), a handback after the wait (`limit_progress`) or a
- * workflow/judgement/operator resume ends the chain.
+ * workflow/judgement/operator resume ends the chain. A `limit_progress` counts at its handback's own
+ * time (`handbackAt`), wherever it was appended: a handback found late still ends the chain where it
+ * happened, and one during a wait counts only the waiting after it.
  */
 export function consecutiveLimitWaitMs(events: RunEvent[], nowMs: number): number {
 	const spans: Array<{ start: number; end: number; startIndex: number; endIndex: number }> = [];
@@ -81,13 +83,25 @@ export function consecutiveLimitWaitMs(events: RunEvent[], nowMs: number): numbe
 	if (open !== null) spans.push({ ...open, end: nowMs, endIndex: events.length });
 
 	const progressBetween = (from: number, to: number): boolean =>
-		events.slice(from + 1, to).some((event) => PROGRESS_EVENTS.includes(event.type));
+		events
+			.slice(from + 1, to)
+			.some((event) => event.type !== "limit_progress" && PROGRESS_EVENTS.includes(event.type));
+	const handbacks = events
+		.filter((event) => event.type === "limit_progress")
+		.map((event) => Date.parse(typeof event.handbackAt === "string" ? event.handbackAt : event.at))
+		.filter((ms) => !Number.isNaN(ms));
 
 	let total = 0;
 	let next: { start: number; startIndex: number } = { start: nowMs, startIndex: events.length };
 	for (let i = spans.length - 1; i >= 0; i--) {
 		const span = spans[i]!;
 		if (progressBetween(span.endIndex, next.startIndex)) break;
+		if (handbacks.some((ms) => ms > span.end && ms <= next.start)) break;
+		const inside = handbacks.filter((ms) => ms > span.start && ms <= span.end);
+		if (inside.length > 0) {
+			total += Math.max(0, span.end - Math.max(...inside));
+			break;
+		}
 		total += Math.max(0, span.end - span.start);
 		next = span;
 	}
@@ -95,8 +109,9 @@ export function consecutiveLimitWaitMs(events: RunEvent[], nowMs: number): numbe
 }
 
 /**
- * When the run's last wait ended, if no wait is open and no progress event followed it; otherwise
- * null. Such a wait still counts toward the next one, until progress is recorded.
+ * When the run's last finished wait ended, if no progress event followed it (a wait open since then
+ * does not settle it); otherwise null. Such a wait still counts toward the next one until progress
+ * is recorded.
  */
 export function waitAwaitingProgressSince(events: RunEvent[]): number | null {
 	let open = false;
@@ -104,7 +119,6 @@ export function waitAwaitingProgressSince(events: RunEvent[]): number | null {
 	for (const event of events) {
 		if (event.type === "limit_wait") {
 			open = true;
-			endedAt = null;
 		} else if (SPAN_END_EVENTS.includes(event.type)) {
 			if (open) endedAt = Date.parse(event.at);
 			open = false;
@@ -112,7 +126,7 @@ export function waitAwaitingProgressSince(events: RunEvent[]): number | null {
 			endedAt = null;
 		}
 	}
-	return open || endedAt === null || Number.isNaN(endedAt) ? null : endedAt;
+	return endedAt === null || Number.isNaN(endedAt) ? null : endedAt;
 }
 
 export interface LimitControllerDeps {
@@ -351,9 +365,10 @@ export function createLimitController(deps: LimitControllerDeps): LimitControlle
 	};
 
 	/**
-	 * Records `limit_progress` when the workflow received a handback after the last finished wait. This
-	 * sees work done while no host watched the terminals (a restart, a wait abandoned for failed
-	 * pauses); terminal output is not used, since a fresh mount's banner is not work.
+	 * Records `limit_progress` when the workflow received a handback after the last finished wait that
+	 * no progress followed. This sees work done while no host watched the terminals (a restart, a wait
+	 * abandoned for failed pauses); terminal output is not used, since a fresh mount's banner is not
+	 * work. A failed lookup leaves the boundary pending, to be retried on a later tick, waiting or not.
 	 */
 	const recordHandbackProgress = (workflowId: string): void => {
 		if (progressSettled || !deps.lastHandbackAt) return;
@@ -374,15 +389,18 @@ export function createLimitController(deps: LimitControllerDeps): LimitControlle
 		progressSettled = true;
 	};
 
+	/** Ends a watch whose agent has shown output of its own since the resume; true when it did. */
+	const settleWatch = (): boolean => {
+		if (state.kind !== "watching" || !outputSince(state.agent, state.resumedAt)) return false;
+		event("limit_agent_continued", { agent: state.agent });
+		state = { kind: "idle" };
+		return true;
+	};
+
 	const tickWatching = (
 		ctx: HostTickContext,
 		watch: Extract<State, { kind: "watching" }>,
 	): void => {
-		if (outputSince(watch.agent, watch.resumedAt)) {
-			event("limit_agent_continued", { agent: watch.agent });
-			state = { kind: "idle" };
-			return;
-		}
 		if (!watch.mayNudge || deps.now() - watch.resumedAt < nudgeAfterMs) return;
 		// The fallback is offered once; the watch goes on so the agent's answer is still recorded.
 		watch.mayNudge = false;
@@ -427,14 +445,16 @@ export function createLimitController(deps: LimitControllerDeps): LimitControlle
 			const seen = takeLimits(ctx);
 			if (status === "done" || status === "canceled") return;
 
+			// The boundary after the last wait is resolved before anything else, a new wait included: the
+			// watched agent's own output first (it is the progress of a normal resume), then the database's
+			// handbacks, retried each tick (waiting too) until one is found or progress is recorded.
+			settleWatch();
+			recordHandbackProgress(workflowId);
+
 			if (state.kind === "waiting") {
 				await tickWaiting(ctx, workflowId, state);
 				return;
 			}
-
-			// Only while idle: in a watch the agent's own output is the progress. Checked before a new wait
-			// can start, so a handback since the last wait keeps the two apart.
-			if (state.kind === "idle") recordHandbackProgress(workflowId);
 
 			if (seen) {
 				const { agent, limit } = seen;
