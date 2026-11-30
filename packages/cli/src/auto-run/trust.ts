@@ -106,17 +106,50 @@ function readCodex(path: string): string {
 	return existsSync(path) ? readFileSync(path, "utf8") : "";
 }
 
+const TRUST_LINE = /^(\s*)trust_level\s*=\s*(.*?)\s*$/;
+const TRUSTED_VALUE = /^"trusted"\s*(#.*)?$/;
+const TRUSTED_LINE = 'trust_level = "trusted"';
+
+/** Where a folder's table body sits in the file's lines: the header index, and the trust_level line index if it has one. */
+function findCodexTable(lines: readonly string[], folder: string): { header: number; trustLine: number | null } | null {
+	const header = lines.findIndex((line) => line.trim() === codexHeader(folder));
+	if (header < 0) return null;
+	for (let i = header + 1; i < lines.length; i++) {
+		if (lines[i]!.trim().startsWith("[")) break;
+		if (TRUST_LINE.test(lines[i]!)) return { header, trustLine: i };
+	}
+	return { header, trustLine: null };
+}
+
+function codexTrusted(lines: readonly string[], folder: string): boolean {
+	const table = findCodexTable(lines, folder);
+	if (table === null || table.trustLine === null) return false;
+	const value = TRUST_LINE.exec(lines[table.trustLine]!)![2]!;
+	return TRUSTED_VALUE.test(value);
+}
+
 function codexMissing(path: string, folders: readonly string[]): string[] {
-	const lines = new Set(readCodex(path).split("\n").map((line) => line.trim()));
-	return folders.filter((folder) => !lines.has(codexHeader(folder)));
+	const lines = readCodex(path).split("\n");
+	return folders.filter((folder) => !codexTrusted(lines, folder));
 }
 
 function grantCodex(path: string, folders: readonly string[]): void {
-	const missing = codexMissing(path, folders);
-	if (missing.length === 0) return;
+	const pending = codexMissing(path, folders);
+	if (pending.length === 0) return;
 	let text = readCodex(path);
-	for (const folder of missing) {
-		text = `${text.length > 0 && !text.endsWith("\n") ? `${text}\n` : text}\n${codexHeader(folder)}\ntrust_level = "trusted"\n`;
+	for (const folder of pending) {
+		const lines = text.split("\n");
+		const table = findCodexTable(lines, folder);
+		if (table === null) {
+			text = `${text.length > 0 && !text.endsWith("\n") ? `${text}\n` : text}\n${codexHeader(folder)}\n${TRUSTED_LINE}\n`;
+		} else if (table.trustLine === null) {
+			lines.splice(table.header + 1, 0, TRUSTED_LINE);
+			text = lines.join("\n");
+		} else {
+			const indent = TRUST_LINE.exec(lines[table.trustLine]!)![1]!;
+			lines[table.trustLine] = `${indent}${TRUSTED_LINE}`;
+			text = lines.join("\n");
+		}
 	}
 	writeAtomic(path, text);
 }

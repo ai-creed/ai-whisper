@@ -81,6 +81,36 @@ describe("grantFolderTrust", () => {
 		expect(text).toContain('trust_level = "trusted"');
 	});
 
+	describe("existing codex project table", () => {
+		const seed = (text: string): void => {
+			mkdirSync(join(root, "codex"), { recursive: true });
+			writeFileSync(config.codexToml, text);
+		};
+		const read = (): string => readFileSync(config.codexToml, "utf8");
+
+		it("turns an untrusted table into a trusted one and leaves the rest byte-identical", () => {
+			seed('model = "x"\n\n[projects."/p"]\ntrust_level = "untrusted"\nnote = 1\n\n[projects."/q"]\ntrust_level = "untrusted"\n');
+			grantFolderTrust(["/p"], config);
+			expect(read()).toBe('model = "x"\n\n[projects."/p"]\ntrust_level = "trusted"\nnote = 1\n\n[projects."/q"]\ntrust_level = "untrusted"\n');
+		});
+
+		it("does not rewrite a table that is already trusted", () => {
+			const text = '[projects."/p"]\ntrust_level = "trusted"  # mine\n';
+			seed(text);
+			const old = new Date(Date.now() - 60_000);
+			utimesSync(config.codexToml, old, old);
+			grantFolderTrust(["/p"], config);
+			expect(read()).toBe(text);
+			expect(statSync(config.codexToml).mtimeMs).toBe(old.getTime());
+		});
+
+		it("adds trust_level to a table that has none", () => {
+			seed('[projects."/p"]\nother = true\n\n[projects."/q"]\ntrust_level = "untrusted"\n');
+			grantFolderTrust(["/p"], config);
+			expect(read()).toBe('[projects."/p"]\ntrust_level = "trusted"\nother = true\n\n[projects."/q"]\ntrust_level = "untrusted"\n');
+		});
+	});
+
 	it("creates both files when they do not exist", () => {
 		grantFolderTrust(["/p"], config);
 		expect(readClaude().projects["/p"]).toEqual({ hasTrustDialogAccepted: true });
