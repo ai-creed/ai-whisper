@@ -432,8 +432,9 @@ export function createLimitController(deps: LimitControllerDeps): LimitControlle
 				return;
 			}
 
-			// Before a new wait can start, so a handback since the last wait keeps the two apart.
-			recordHandbackProgress(workflowId);
+			// Only while idle: in a watch the agent's own output is the progress. Checked before a new wait
+			// can start, so a handback since the last wait keeps the two apart.
+			if (state.kind === "idle") recordHandbackProgress(workflowId);
 
 			if (seen) {
 				const { agent, limit } = seen;

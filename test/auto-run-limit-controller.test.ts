@@ -741,6 +741,25 @@ describe("limit controller", () => {
 		expect(consecutiveLimitWaitMs(readRunEvents(RUN_ID), h.clock.t)).toBe(HOUR);
 	});
 
+	it("a normal resume followed by a handback and the agent's output records limit_agent_continued, not limit_progress", async () => {
+		const h = makeHarness();
+		await hitLimit(h);
+		h.advance(RESET_AT - h.clock.t);
+		await h.tick();
+		expect(types()).toEqual(["limit_wait", "limit_resumed"]);
+		// While watching, a handback is already in the database before the agent's output is seen.
+		h.advance(MINUTE);
+		h.handback.at = new Date(h.clock.t).toISOString();
+		await h.tick();
+		h.feed("claude", "Back at work: running the tests.\n");
+		h.advance(TICK_MS);
+		await h.tick();
+		h.advance(TICK_MS);
+		await h.tick();
+		expect(types()).toEqual(["limit_wait", "limit_resumed", "limit_agent_continued"]);
+		expect(h.lastHandbackAt).not.toHaveBeenCalled();
+	});
+
 	it("does not ask for handbacks while no finished wait awaits progress, and survives a failed read", async () => {
 		const h = makeHarness();
 		await h.tick();
