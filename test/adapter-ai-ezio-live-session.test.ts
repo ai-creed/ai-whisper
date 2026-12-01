@@ -439,7 +439,11 @@ describe.runIf(haxBuilt)(
 			"persists the title, switches the live session, and re-renders the banner",
 			async () => {
 				const saved = process.env.HAX_PROVIDER;
+				const savedNoSession = process.env.HAX_NO_SESSION;
 				process.env.HAX_PROVIDER = "mock";
+				// hax's default (no_session=auto) skips session recording for the mock
+				// provider; /resume needs the past session recorded.
+				process.env.HAX_NO_SESSION = "0";
 				try {
 					const { Session } = await import("@ai-ezio/harness");
 
@@ -523,6 +527,8 @@ describe.runIf(haxBuilt)(
 				} finally {
 					if (saved === undefined) delete process.env.HAX_PROVIDER;
 					else process.env.HAX_PROVIDER = saved;
+					if (savedNoSession === undefined) delete process.env.HAX_NO_SESSION;
+					else process.env.HAX_NO_SESSION = savedNoSession;
 				}
 			},
 			30_000, // generous timeout for real hax spawns
