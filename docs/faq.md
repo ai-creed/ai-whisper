@@ -20,13 +20,13 @@ Committed code **plus a review trail** — per-step verdicts, round counts, the 
 Because a second model gating the first catches what the first misses. You get multi-agent review built in: the implementer can't merge its own homework — the reviewer has to sign off first.
 
 **Why live in the terminal instead of a slick web UI?**
-The mounted sessions are the *real* agent sessions, right there in your terminal — not a simulation or a hidden API conversation. That means you can **watch and intervene** at any moment, and what the reviewer judges is what the agent *actually* produced. Nothing important hides behind a daemon.
+The mounted sessions are the *real* agent sessions, right there in your terminal — not a simulation or a hidden API conversation. That means you can **watch and intervene** at any moment, and what the reviewer judges is what the agent *actually* produced. Nothing important hides behind a daemon. Even [auto-run](#can-it-build-a-spec-while-i-work-on-something-else)'s hidden sessions are the real CLIs, and it keeps a copy of their transcripts for you to read.
 
 **Why should I trust it to run autonomously?**
 Because autonomy here is **supervised, not opaque**. Every handoff, every verdict, every round, and the running cost are visible live. And it's **resumable** — state is durable, so if you stop for the day (or the broker restarts), you reconnect and pick up where it left off instead of starting over.
 
 **Who's this really for?**
-Engineers who already lean on coding agents and want more structure: you want two models checking each other, you live terminal-first, and you run long structured workflows (spec → plan → implement → review) rather than one-off prompts. It's *not* for quick one-shot "vibe coding" or fully-invisible background automation.
+Engineers who already lean on coding agents and want more structure: you want two models checking each other, you live terminal-first, and you run long structured workflows (spec → plan → implement → review) rather than one-off prompts. It's *not* for quick one-shot "vibe coding" or background automation nobody watches — even auto-run's background runs report to a supervisor session and leave the merge to you.
 
 ## 🟣 The How
 
@@ -68,6 +68,10 @@ It **escalates** — it doesn't crash. If the round budget's spent, an agent say
 whisper collab dashboard
 ```
 Live baton handoffs, per-phase verdicts, round counts, and cost.
+
+<a id="can-it-build-a-spec-while-i-work-on-something-else"></a>
+**Can it build a spec while I work on something else?**
+Yes — that's **auto-run**. `whisper auto-run start --spec <path> --name <topic>` gives the spec its own git worktree and its own hidden claude + codex pair, then runs spec-driven-development there with nobody at the terminals. You keep working in a supervisor session (Claude Code with the bundled `ai-whisper-auto-run` skill), which starts runs, waits on them, judges halts against the spec, and tells you when one is done or needs you. Several specs can build at once, usage limits are waited out, and nothing is ever merged or pushed for you. See the [README](../README.md#auto-run) and [Workflows](workflows.md#auto-run-building-a-spec-in-the-background).
 
 ## 🔬 Under the hood (for the deep-dive questions)
 
@@ -161,7 +165,7 @@ We deliberately trade cost for autonomy + quality (hopefully but proven).
 Because the real CLI session *is* the source of truth — you can watch and intervene, and the evaluator judges what the agent actually produced, not a hidden summary. Bonus: it reuses your existing CLI auth and tooling, nothing to re-plumb.
 
 **"Can I leave it running overnight?"**
-Yes — supervised. State is durable and resumable, and it escalates the moment it's genuinely stuck rather than burning rounds. You come back to a dashboard trail, not a mystery.
+Yes — supervised. State is durable and resumable, and it escalates the moment it's genuinely stuck rather than burning rounds. You come back to a dashboard trail, not a mystery. With auto-run, a provider usage limit pauses the run until the reset instead of failing it, and `whisper auto-run log <run>` gives you one merged timeline of the night.
 
 **"Am I locked into Claude + Codex?"**
 No — it's provider-agnostic by design. Any two of Claude / Codex / ezio today; more CLIs can slot in behind the same relay later.

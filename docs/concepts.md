@@ -36,6 +36,16 @@ This matters for two reasons:
 
 Mounted agents run in full-permission mode so the relay can drive them unattended. `mount` already passes the right autonomy flags for each provider — you do not pass them yourself.
 
+### Hidden mounts: auto-run
+
+`whisper auto-run` is the one place mounts run out of sight. A run host, one per run, starts the same real claude and codex CLIs through the same `mount`, but in pseudo-terminals nobody looks at, inside the run's own git worktree. Nothing about the pair changes: one baton, the same broker, the same evaluator, the same workflow state. What changes is who watches:
+
+- **A supervisor session watches instead of you.** It is a Claude Code session using the bundled `ai-whisper-auto-run` skill. It starts runs, waits on each one, decides halts that the spec answers (each decision is recorded with its reason and is capped), and brings you everything else.
+- **The record replaces the terminal.** The run host copies each agent's session transcript and merges it with the workflow history into one timeline (`whisper auto-run log <run>`), so you can still read what the agents actually did.
+- **The merge stays yours.** Auto-run never merges, rebases or pushes. A finished run leaves its worktree and branch for you to review.
+
+The details are in the [README](../README.md#auto-run) and [Workflows](workflows.md#auto-run-building-a-spec-in-the-background).
+
 ## Autonomy is inspectable and resumable
 
 ai-whisper automates the judgment loop — after a handback, an LLM evaluator decides whether the deliverable satisfies the request and what happens next — but the automation is supervised, not opaque:

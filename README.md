@@ -49,7 +49,7 @@ ai-whisper is for engineers who already lean on coding agents and want more stru
 It is **not** for:
 
 - one-shot "vibe coding" where you just want a quick answer.
-- invisible background automation you never watch.
+- background automation nobody watches. [Auto-run](#auto-run) builds specs in the background, but a supervisor session watches every run, and the results wait for you to review and merge.
 - people new to coding agents looking for a guided, hand-holding experience.
 
 ## Prerequisites
