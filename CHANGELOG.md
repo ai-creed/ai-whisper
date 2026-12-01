@@ -7,12 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-01
+
 ### Added
 
 - **`whisper auto-run`: build an approved spec in the background.** `start`, `wait`, `list`, `log`, `park`, `resume`, `restart` and `stop` run the spec-driven-development workflow unattended in its own git worktree with a hidden claude and codex pair, one run host per run, so several specs can build in parallel under one supervisor session. `wait` reports the outcome by exit code (0 done, 10 halted, 11 canceled, 12 pair lost, 13 stalled, 14 setup failed). Each run keeps a run record, events, a merged timeline and transcript copies under `<state root>/auto-runs/<run id>/`. Before the agents start, the host grants both providers folder trust for the worktree and for the broker temp folder the mounts are handed with `--add-dir`, so no trust dialog stops a hidden agent. Supervisor judgement resumes are capped (default 2) and carry a reason. Limits: SDD only, claude and codex only, the spec must be inside the repo, nothing is merged or pushed and the worktree and branch are left for the operator.
 - **Usage limits during an auto-run are waited out.** The host pauses the workflow at a provider usage limit and resumes it at the reset time; the agents continue by themselves and the host types nothing, except one fixed line if the agent shows no output 10 minutes after the resume. A limit that already halted the workflow is resumed after the reset. After 24 hours of consecutive limit waits the host halts the run for the supervisor. An unreadable reset time falls back to a 15-minute retry; real-provider reset wording is only partly verified. Auto-run mounts do not auto-capture a handback from the start of a limit wait until the agent shows output of its own after the resume, with a 30-minute safety release (new capture diagnostic status `auto_run_limit_wait`).
 - **New bundled skill `ai-whisper-auto-run`** for the supervisor session: starts runs, backgrounds a `wait` per run, judges halts against the spec, and reports.
 - **New broker operation** to halt a running or paused workflow whose agents are gone, so the halted resume can restart the phase (it ends the open phase run as escalated and the interrupted handoff as failed). No schema change: the schema version is unchanged and there is no new table.
+
+### Security
+
+- Patched Dependabot advisories: `fastify` raised to ^5.12.7 and `nanoid` to ^5.1.16, and the override floors raised for the MCP SDK, `hono`, the `express` chain, `ip-address` and `fast-uri`, plus the dev-only `vite`, `source-map-js`, `js-yaml`, `brace-expansion` and `@humanfs/node`.
 
 ## [0.17.0] - 2026-10-31
 
@@ -814,6 +820,8 @@ Requires `@ai-creed/ai-ezio` ≥ 0.2.0-beta.4 (the `@ai-ezio/surface` slash seam
   (Claude + Codex) driven by structured workflows, with npm metadata
   (description, repository, homepage).
 
+[0.18.0]: https://github.com/ai-creed/ai-whisper/releases/tag/v0.18.0
+[0.17.0]: https://github.com/ai-creed/ai-whisper/releases/tag/v0.17.0
 [0.16.0]: https://github.com/ai-creed/ai-whisper/releases/tag/v0.16.0
 [0.15.1]: https://github.com/ai-creed/ai-whisper/releases/tag/v0.15.1
 [0.15.0]: https://github.com/ai-creed/ai-whisper/releases/tag/v0.15.0
