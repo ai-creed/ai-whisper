@@ -253,6 +253,9 @@ describe("auto-run commands", () => {
 
 		it("quick-task preflight validates the calling checkout's bytes", async () => {
 			const repo = makeRepo();
+			writeFileSync(path.join(repo, "brief.md"), "## Task\nDo it.\n");
+			git(repo, "add", "brief.md");
+			git(repo, "commit", "-m", "invalid brief");
 			writeFileSync(path.join(repo, "brief.md"), VALID_BRIEF);
 			const result = await start(repo, { workflowType: "quick-task", spec: "brief.md" })
 				.promise;

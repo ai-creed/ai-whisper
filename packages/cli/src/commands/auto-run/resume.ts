@@ -24,7 +24,7 @@ export async function runAutoRunResume(input: {
 	const supervisor = input.by === "supervisor";
 	if (supervisor && reason === "") {
 		throw new Error(
-			"--reason is required for a judgement resume: say why this stays within the approved spec.",
+			"--reason is required for a judgement resume: say why this stays within the approved input (spec, brief, bug report or goal).",
 		);
 	}
 
