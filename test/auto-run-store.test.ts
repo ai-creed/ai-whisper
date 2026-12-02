@@ -1,17 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+	AUTO_RUN_WORKFLOW_TYPES,
 	appendRunEvent,
 	getAutoRunsDir,
 	listRunRecords,
 	newRunId,
+	parseAutoRunWorkflowType,
 	patchRunRecord,
 	readRunEvents,
 	readRunRecord,
 	resolveRun,
 	runDir,
+	runWorkflowType,
+	workflowTypeLabel,
 	writeRunRecord,
 	type RunRecord,
 } from "../packages/cli/src/auto-run/run-store.ts";
@@ -135,5 +139,44 @@ describe("auto-run run-store", () => {
 
 	it("newRunId formats timestamp and suffix", () => {
 		expect(newRunId(new Date("2026-11-29T10:02:11Z"), () => "a1b2c3")).toBe("ar_20261129100211_a1b2c3");
+	});
+
+	it("parseAutoRunWorkflowType accepts exactly the four types", () => {
+		expect([...AUTO_RUN_WORKFLOW_TYPES]).toEqual([
+			"spec-driven-development",
+			"quick-task",
+			"complex-bug-fixing",
+			"ralph-loop",
+		]);
+		for (const type of AUTO_RUN_WORKFLOW_TYPES) expect(parseAutoRunWorkflowType(type)).toBe(type);
+	});
+
+	it("parseAutoRunWorkflowType refuses deliberation with the accepted list", () => {
+		expect(() => parseAutoRunWorkflowType("deliberation")).toThrow(
+			/does not run deliberation.*spec-driven-development, quick-task, complex-bug-fixing, ralph-loop/,
+		);
+	});
+
+	it("parseAutoRunWorkflowType refuses unknown, mis-cased and padded types", () => {
+		for (const value of ["bugfix", "Quick-Task", " quick-task", ""]) {
+			expect(() => parseAutoRunWorkflowType(value)).toThrow(
+				/Unknown workflow type .*auto-run accepts: spec-driven-development, quick-task, complex-bug-fixing, ralph-loop/,
+			);
+		}
+	});
+
+	it("a record without workflowType reads as spec-driven-development", () => {
+		const record = makeRecord();
+		writeRunRecord(record);
+		const read = readRunRecord(record.runId);
+		expect(runWorkflowType(read!)).toBe("spec-driven-development");
+		const onDisk = JSON.parse(readFileSync(path.join(runDir(record.runId), "run.json"), "utf8"));
+		expect(onDisk).not.toHaveProperty("workflowType");
+	});
+
+	it("workflowTypeLabel", () => {
+		expect(workflowTypeLabel("spec-driven-development")).toBe("sdd");
+		expect(workflowTypeLabel("quick-task")).toBe("quick-task");
+		expect(workflowTypeLabel("future-type")).toBe("future-type");
 	});
 });

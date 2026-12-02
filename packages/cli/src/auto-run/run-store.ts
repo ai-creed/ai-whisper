@@ -14,6 +14,27 @@ import { getStateRoot } from "../runtime/state-root.js";
 export const AUTO_RUN_AGENTS = ["claude", "codex"] as const satisfies readonly AgentType[];
 export type AutoRunAgent = (typeof AUTO_RUN_AGENTS)[number];
 
+export const AUTO_RUN_WORKFLOW_TYPES = [
+	"spec-driven-development",
+	"quick-task",
+	"complex-bug-fixing",
+	"ralph-loop",
+] as const;
+export type AutoRunWorkflowType = (typeof AUTO_RUN_WORKFLOW_TYPES)[number];
+export const DEFAULT_AUTO_RUN_WORKFLOW_TYPE: AutoRunWorkflowType = "spec-driven-development";
+
+export function parseAutoRunWorkflowType(value: string): AutoRunWorkflowType {
+	const accepted = AUTO_RUN_WORKFLOW_TYPES.join(", ");
+	if (value === "deliberation") {
+		throw new Error(`auto-run does not run deliberation; use one of: ${accepted}.`);
+	}
+	const match = AUTO_RUN_WORKFLOW_TYPES.find((type) => type === value);
+	if (!match) {
+		throw new Error(`Unknown workflow type "${value}"; auto-run accepts: ${accepted}.`);
+	}
+	return match;
+}
+
 export interface RunRecord {
 	runId: string;
 	name: string;
@@ -31,6 +52,16 @@ export interface RunRecord {
 	host: { pid: number; startTime: string } | null;
 	collabId: string | null;
 	workflowId: string | null;
+	/** Absent on records written before workflow types; typed string so an unknown stored value is carried through. */
+	workflowType?: string;
+}
+
+export function runWorkflowType(record: Pick<RunRecord, "workflowType">): string {
+	return record.workflowType ?? DEFAULT_AUTO_RUN_WORKFLOW_TYPE;
+}
+
+export function workflowTypeLabel(type: string): string {
+	return type === "spec-driven-development" ? "sdd" : type;
 }
 
 export type RunEventType =
