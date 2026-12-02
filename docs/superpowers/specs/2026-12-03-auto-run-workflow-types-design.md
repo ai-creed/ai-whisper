@@ -17,7 +17,7 @@ ai-whisper's part is only the execution: auto-run must run quick-task, complex-b
 ## Goals
 
 - `whisper auto-run start` runs `spec-driven-development`, `quick-task`, `complex-bug-fixing` or `ralph-loop`.
-- A malformed input is refused at `start`, before a worktree or pair exists.
+- A quick-task brief that fails the broker's task-brief validator is refused at `start`, before a worktree or pair exists. Inputs for the other types get today's file checks (exists, readable, inside the repo); their content is not validated by `start`.
 - The bundled `ai-whisper-auto-run` skill teaches the supervisor to write a precise quick-task brief, bug report or goal file, and to start the run without asking when the operator has delegated the work.
 - The supervisor judges each halt with rules that fit the run's type.
 - Existing SDD auto-runs, their commands and their run records keep working unchanged.
@@ -47,7 +47,7 @@ ai-whisper's part is only the execution: auto-run must run quick-task, complex-b
 
 - New option `--type <type>`, default `spec-driven-development`. Accepted: `spec-driven-development`, `quick-task`, `complex-bug-fixing`, `ralph-loop`. `deliberation` and unknown types exit non-zero with a message naming the accepted types.
 - `--spec <path>` keeps its name for every type: it is the workflow's input document, as in `whisper workflow start`. The "inside the repo" rule and the commit-onto-the-new-branch behaviour are unchanged.
-- **Input preflight.** For `quick-task`, `start` runs the broker's `validateTaskBrief` on the file and, on failure, prints every violation and exits non-zero without creating a worktree. Other types keep today's checks (file exists, readable, inside the repo).
+- **Input preflight.** For `quick-task`, `start` runs the broker's `validateTaskBrief` on the file and, on failure, prints every violation and exits non-zero without creating a worktree. Other types keep today's checks (file exists, readable, inside the repo) and no content check: whether a bug report has reproduction steps or a goal file has completion criteria is the supervisor's responsibility when writing the input (see the precision rule below), not a `start` guarantee. SDD's preflight is therefore unchanged.
 - **Default branch prefix** follows the type: `fix/<name>` for `complex-bug-fixing`, `feat/<name>` otherwise. `--branch` still overrides. *(Builder's call adopted in this design.)*
 
 ### Run record and host
@@ -80,7 +80,7 @@ ai-whisper's part is only the execution: auto-run must run quick-task, complex-b
 
 ## Verification
 
-- Unit tests: type parsing and refusal of `deliberation`; quick-task preflight refusal leaves no worktree or run record; record without `workflowType` reads as SDD; host passes the recorded type; branch prefix by type; `list`/`log` show the type.
+- Unit tests: type parsing and refusal of `deliberation`; quick-task preflight refusal leaves no worktree or run record; a missing or out-of-repo input is still refused for every type; record without `workflowType` reads as SDD; host passes the recorded type; branch prefix by type; `list`/`log` show the type.
 - Skill: `shakespii lint` and `shakespii test` clean; version bumped (`scripts/check-skill-version-bump.mjs`).
 - `pnpm test`, `pnpm typecheck`, `pnpm lint`, `pnpm build`.
 - **Real smoke: out of scope for the builder.** The implementation is complete when the checks above are clean. Do not create smoke fixtures, touch `~/Dev/aiw-smoke`, install skills, start auto-runs, or write the smoke-test doc; the plan must not contain a smoke task. The supervisor that started the build owns the smoke after the run finishes, as follows.
