@@ -56,7 +56,7 @@ whisper auto-run start --spec <path> --name <topic> [--type <type>] [--setup "<c
 - `--name` is lowercase letters, digits and dashes. It is the run's handle in
   every later command (a run id also works).
 - `--setup` runs once in the new worktree before the pair starts (for example
-  an install). Pass it only when the spec needs it.
+  an install). Pass it only when the run needs it.
 - Optional flags: `--branch` (default `fix/<name>` for `complex-bug-fixing`, `feat/<name>` otherwise), `--base` (default
   `HEAD`), `--implementer` and `--reviewer` (default `claude` and `codex`;
   they must differ), `--max-judgement-resumes <n>` (default 2).
@@ -170,9 +170,9 @@ instruction you would give stays inside the run's input (the approved spec for
 spec-driven-development). Park the run
 instead when any of these is true:
 
-- resolving the halt could go against the approved spec;
+- resolving the halt could go against the approved spec, brief, bug report or goal;
 - resolving it would change product behaviour that has no prior approval;
-- the spec does not answer the question the pair is stuck on;
+- the input does not answer the question the pair is stuck on;
 - the judgement-resume cap is reached (default 2 per run; the command refuses
   past it);
 - you are unsure which of the above applies.
@@ -187,7 +187,7 @@ Per workflow type:
 To resume:
 
 ```bash
-whisper auto-run resume <run> --message "<instruction to the pair>" --reason "<why this stays inside the spec>"
+whisper auto-run resume <run> --message "<instruction to the pair>" --reason "<why this stays inside the approved input>"
 ```
 
 `resume` refuses a run with no live pair; restart it first (section 2).
@@ -195,7 +195,7 @@ whisper auto-run resume <run> --message "<instruction to the pair>" --reason "<w
 `--message` goes to the agents. `--reason` is for the record and must cite the
 spec section, brief section, bug report or diagnosis line, or completion
 criterion you relied on (for example "spec section 4 already says the
-cache is per-process"). A reason with no section is not a reason. Both are
+cache is per-process"). A reason that cites nothing from the input is not a reason. Both are
 required for a judgement resume. Then start a new backgrounded
 `whisper auto-run wait <run>` and tell the operator in one line.
 

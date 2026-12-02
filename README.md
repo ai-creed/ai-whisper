@@ -151,7 +151,7 @@ The commands (every one takes a run id or the run's name):
 | `list` | One line per run: name, type, state, phase and round, worktree, age. |
 | `log <run>` | Rebuilds and prints the timeline; `--path` prints only the file's path. |
 | `park <run> --reason <text>` | Records that the run waits for the operator in its current condition. |
-| `resume <run> --by operator --message <text>` | Resumes a halted run with your own decision; needs no `--reason` and does not count against the cap. Without `--by operator` the command requires `--reason` (the supervisor cites the spec) and counts against the supervisor's cap. |
+| `resume <run> --by operator --message <text>` | Resumes a halted run with your own decision; needs no `--reason` and does not count against the cap. Without `--by operator` the command requires `--reason` (the supervisor cites the approved input) and counts against the supervisor's cap. |
 | `restart <run>` | Brings up a new host and pair for a run that lost its pair or stalled, and continues the workflow. |
 | `stop <run>` | Cancels the workflow and shuts the pair down. Keeps the worktree, branch and run folder. |
 
