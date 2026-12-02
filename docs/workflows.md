@@ -217,7 +217,9 @@ whisper auto-run start --spec docs/specs/cache.md --name cache --setup "pnpm ins
 whisper auto-run wait cache
 ```
 
-`start` creates `.worktrees/<name>` on branch `feat/<name>` (`--branch` sets the branch, `--base` the base ref; the worktree path is always `.worktrees/<name>`), commits the spec into the worktree if its copy there differs, and returns once the host is launched. `--setup` runs once in the worktree before the pair starts. The pair is claude implementing and codex reviewing unless you override `--implementer` and `--reviewer`.
+`--type` picks the workflow: `spec-driven-development` (the default), `quick-task`, `complex-bug-fixing` or `ralph-loop`. `--spec` is the input file for every type: a spec, task brief, bug report or goal. For example, `whisper auto-run start --spec docs/bugs/login.md --name login-fix --type complex-bug-fixing`. A `quick-task` brief that fails the task-brief validator is refused, with every violation printed, before anything is created.
+
+`start` creates `.worktrees/<name>` on branch `feat/<name>` (`fix/<name>` for `complex-bug-fixing`; `--branch` sets the branch, `--base` the base ref; the worktree path is always `.worktrees/<name>`), commits the input file into the worktree if its copy there differs, and returns once the host is launched. `--setup` runs once in the worktree before the pair starts. The pair is claude implementing and codex reviewing unless you override `--implementer` and `--reviewer`.
 
 ### Reading `wait`
 
@@ -235,7 +237,7 @@ whisper auto-run wait cache
 
 ### Halts, parking and restarts
 
-A halted run is judged against the spec. If the answer is already in the approved spec, the supervisor resumes it with `whisper auto-run resume <run> --message ... --reason ...`, citing the spec section; this is capped (2 per run by default, `--max-judgement-resumes`). Anything else is parked with `whisper auto-run park <run> --reason ...`, and `list` shows it as `parked` until you decide. You pass your decision on with `resume --by operator --message ...`, which needs no reason and does not count against the cap. A run that lost its pair or stalled is brought back with `whisper auto-run restart <run>`; the supervisor does this at most twice per run and parks it after that. `whisper auto-run stop <run>` cancels the workflow and shuts the pair down.
+A halted run is judged against the approved input (the spec, brief, bug report or goal). If the answer is already in it, the supervisor resumes it with `whisper auto-run resume <run> --message ... --reason ...`, citing the section; this is capped (2 per run by default, `--max-judgement-resumes`). Anything else is parked with `whisper auto-run park <run> --reason ...`, and `list` shows it as `parked` until you decide. You pass your decision on with `resume --by operator --message ...`, which needs no reason and does not count against the cap. A run that lost its pair or stalled is brought back with `whisper auto-run restart <run>`; the supervisor does this at most twice per run and parks it after that. `whisper auto-run stop <run>` cancels the workflow and shuts the pair down.
 
 ### Usage limits
 
