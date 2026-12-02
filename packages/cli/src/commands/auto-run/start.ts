@@ -1,8 +1,11 @@
 import { spawn } from "node:child_process";
+import { validateTaskBrief } from "@ai-whisper/broker";
 import { deriveRunState } from "../../auto-run/run-state.js";
 import {
+	DEFAULT_AUTO_RUN_WORKFLOW_TYPE,
 	listRunRecords,
 	newRunId,
+	parseAutoRunWorkflowType,
 	readRunRecord,
 	writeRunRecord,
 	type AutoRunAgent,
@@ -25,6 +28,7 @@ export interface AutoRunStartInput {
 	cwd: string;
 	spec: string;
 	name: string;
+	workflowType?: string;
 	branch?: string;
 	base?: string;
 	implementer?: AutoRunAgent;
@@ -44,6 +48,9 @@ export async function runAutoRunStart(
 	input: AutoRunStartInput,
 ): Promise<{ runId: string; worktree: string; branch: string }> {
 	validateRunName(input.name);
+	const workflowType = parseAutoRunWorkflowType(
+		input.workflowType ?? DEFAULT_AUTO_RUN_WORKFLOW_TYPE,
+	);
 
 	let earlier: RunRecord | null = null;
 	for (const existing of listRunRecords()) {
@@ -64,6 +71,18 @@ export async function runAutoRunStart(
 	}
 
 	const spec = resolveSpec({ cwd: input.cwd, spec: input.spec });
+	if (workflowType === "quick-task") {
+		const { ok, violations } = validateTaskBrief(spec.bytes.toString("utf8"));
+		if (!ok) {
+			throw new Error(
+				[
+					"Task brief failed the quick-task scope gate:",
+					...violations.map((violation) => `  - ${violation}`),
+					"No worktree was created. Fix the brief, split the task, or use spec-driven-development.",
+				].join("\n"),
+			);
+		}
+	}
 	const implementer = input.implementer ?? DEFAULT_IMPLEMENTER;
 	const reviewer = input.reviewer ?? DEFAULT_REVIEWER;
 	if (implementer === reviewer) {
@@ -72,7 +91,8 @@ export async function runAutoRunStart(
 		);
 	}
 
-	const branch = input.branch ?? `feat/${input.name}`;
+	const branch = input.branch ??
+		`${workflowType === "complex-bug-fixing" ? "fix" : "feat"}/${input.name}`;
 	let prepared: ReturnType<typeof prepareWorktree>;
 	try {
 		prepared = prepareWorktree({
@@ -105,6 +125,7 @@ export async function runAutoRunStart(
 		worktree: prepared.worktree,
 		branch,
 		baseCommit: prepared.baseCommit,
+		workflowType,
 		specPath: spec.specPath,
 		specSha256: spec.sha256,
 		implementer,

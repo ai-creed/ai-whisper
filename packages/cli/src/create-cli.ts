@@ -839,17 +839,21 @@ export function createCli(): Command {
 
 	const autoRun = cli
 		.command("auto-run")
-		.description("Run a spec-driven workflow unattended in its own worktree");
+		.description("Run an ai-whisper workflow unattended in its own worktree");
 
 	const agentOption = (flags: string, description: string) =>
 		new Option(flags, description).choices([...AUTO_RUN_AGENTS]);
 
 	autoRun
 		.command("start")
-		.description("Create a worktree and launch a run host for a spec")
-		.requiredOption("--spec <path>", "Spec file path (inside the repo)")
+		.description("Create a worktree and launch a run host for a workflow input")
+		.requiredOption("--spec <path>", "Input file inside the repo: spec, task brief, bug report or goal")
+		.option(
+			"--type <type>",
+			"Workflow type: spec-driven-development (default), quick-task, complex-bug-fixing, ralph-loop",
+		)
 		.requiredOption("--name <topic>", "Run name (lowercase letters, digits, dashes)")
-		.option("--branch <name>", "Branch name (default feat/<name>)")
+		.option("--branch <name>", "Branch name (default fix/<name> for complex-bug-fixing, feat/<name> otherwise)")
 		.option("--base <ref>", "Base ref (default HEAD)")
 		.addOption(agentOption("--implementer <agent>", "Implementer agent (default claude)"))
 		.addOption(agentOption("--reviewer <agent>", "Reviewer agent (default codex)"))
@@ -872,6 +876,7 @@ export function createCli(): Command {
 					opts: WorkspaceOpts & {
 						spec: string;
 						name: string;
+						type?: string;
 						branch?: string;
 						base?: string;
 						implementer?: AutoRunAgent;
@@ -884,6 +889,7 @@ export function createCli(): Command {
 						cwd: opts.workspace,
 						spec: opts.spec,
 						name: opts.name,
+						...(opts.type !== undefined ? { workflowType: opts.type } : {}),
 						...(opts.branch !== undefined ? { branch: opts.branch } : {}),
 						...(opts.base !== undefined ? { base: opts.base } : {}),
 						...(opts.implementer ? { implementer: opts.implementer } : {}),

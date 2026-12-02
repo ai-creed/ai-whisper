@@ -148,4 +148,11 @@ describe("cli command wiring", () => {
 			expect(option?.argChoices).toEqual(["claude", "codex"]);
 		}
 	});
+
+	it("auto-run start has a --type option", () => {
+		const cli = createCli();
+		const autoRun = cli.commands.find((c) => c.name() === "auto-run")!;
+		const start = autoRun.commands.find((c) => c.name() === "start")!;
+		expect(start.options.find((o) => o.long === "--type")).toBeDefined();
+	});
 });

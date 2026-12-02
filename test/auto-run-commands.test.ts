@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import {
 	existsSync,
 	mkdtempSync,
+	readFileSync,
 	realpathSync,
 	rmSync,
 	writeFileSync,
@@ -9,6 +10,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { validateTaskBrief } from "@ai-whisper/broker";
 import { runAutoRunList } from "../packages/cli/src/commands/auto-run/list.ts";
 import { runAutoRunPark } from "../packages/cli/src/commands/auto-run/park.ts";
 import {
@@ -21,6 +23,7 @@ import { deriveRunState, type WorkflowSnapshot } from "../packages/cli/src/auto-
 import { isConfirmedHost, isHostAlive, observeRun } from "../packages/cli/src/auto-run/wait.ts";
 import {
 	appendRunEvent,
+	listRunRecords,
 	readRunEvents,
 	readRunRecord,
 	resolveRun,
@@ -32,6 +35,19 @@ import type { StateReader } from "../packages/cli/src/auto-run/state-reader.ts";
 const T0 = Date.parse("2026-11-29T12:00:00.000Z");
 const RUN = "ar_20261129120000_0a1";
 const dirs: string[] = [];
+const VALID_BRIEF = `## Task
+Add a helper.
+
+## Approved approach
+Do X.
+
+## Scope
+- src/helper.ts
+- test/helper.test.ts
+
+## Acceptance checks
+- tests pass
+`;
 
 function git(cwd: string, ...args: string[]): string {
 	return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -163,6 +179,127 @@ describe("auto-run commands", () => {
 			expect(formatAutoRunStart(result)).toBe(
 				`Auto-run started: ${result.runId}\nworktree: ${result.worktree}\nbranch: ${result.branch}`,
 			);
+		});
+
+		it("start records spec-driven-development when --type is omitted", async () => {
+			const repo = makeRepo();
+			const result = await start(repo).promise;
+			expect(readRunRecord(result.runId)!.workflowType).toBe("spec-driven-development");
+			expect(readRunRecord(result.runId)!.branch).toBe("feat/nightly");
+		});
+
+		it("start records each accepted type", async () => {
+			const repo = makeRepo();
+			writeFileSync(path.join(repo, "brief.md"), VALID_BRIEF);
+			git(repo, "add", ".");
+			git(repo, "commit", "-q", "-m", "brief");
+			const cases = [
+				["quick-task", "brief.md"],
+				["complex-bug-fixing", "spec.md"],
+				["ralph-loop", "spec.md"],
+			] as const;
+			for (const [index, [type, spec]] of cases.entries()) {
+				const result = await start(repo, {
+					workflowType: type,
+					spec,
+					name: type,
+					randomHex: () => `1000000${index}`,
+				}).promise;
+				expect(readRunRecord(result.runId)!.workflowType).toBe(type);
+			}
+		});
+
+		it("start refuses deliberation and unknown types before touching git", async () => {
+			const repo = makeRepo();
+			for (const [type, pattern] of [
+				["deliberation", /does not run deliberation/],
+				["bogus", /Unknown workflow type/],
+			] as const) {
+				const { promise, launchHost } = start(repo, { workflowType: type });
+				await expect(promise).rejects.toThrow(pattern);
+				expect(launchHost).not.toHaveBeenCalled();
+				expect(git(repo, "worktree", "list").split("\n")).toHaveLength(1);
+				expect(listRunRecords()).toEqual([]);
+			}
+		});
+
+		it("a type error wins over a missing spec", async () => {
+			const repo = makeRepo();
+			const error = (await start(repo, { workflowType: "deliberation", spec: "nope.md" })
+				.promise.catch((e: unknown) => e)) as Error;
+			expect(error.message).toMatch(/deliberation/);
+			expect(error.message).not.toMatch(/Spec file not found/);
+		});
+
+		it("quick-task preflight refuses a failing brief with every violation and creates nothing", async () => {
+			const repo = makeRepo();
+			const text = "## Task\nDo it.\n";
+			writeFileSync(path.join(repo, "brief.md"), text);
+			const { violations } = validateTaskBrief(text);
+			expect(violations.length).toBeGreaterThanOrEqual(2);
+			const { promise, launchHost } = start(repo, {
+				workflowType: "quick-task",
+				spec: "brief.md",
+			});
+			const error = (await promise.catch((e: unknown) => e)) as Error;
+			expect(error).toBeInstanceOf(Error);
+			expect(error.message).toContain("Task brief failed the quick-task scope gate");
+			for (const violation of violations) expect(error.message).toContain(violation);
+			expect(launchHost).not.toHaveBeenCalled();
+			expect(existsSync(path.join(repo, ".worktrees", "nightly"))).toBe(false);
+			expect(git(repo, "branch", "--list")).not.toContain("feat/nightly");
+			expect(listRunRecords()).toEqual([]);
+		});
+
+		it("quick-task preflight validates the calling checkout's bytes", async () => {
+			const repo = makeRepo();
+			writeFileSync(path.join(repo, "brief.md"), VALID_BRIEF);
+			const result = await start(repo, { workflowType: "quick-task", spec: "brief.md" })
+				.promise;
+			expect(readFileSync(path.join(result.worktree, "brief.md"), "utf8")).toBe(VALID_BRIEF);
+			expect(git(result.worktree, "log", "-1", "--format=%s")).toMatch(
+				/^docs\(spec\): brief.md/,
+			);
+		});
+
+		it("non-quick-task types get no content check", async () => {
+			const repo = makeRepo();
+			const result = await start(repo, { workflowType: "ralph-loop" }).promise;
+			expect(readRunRecord(result.runId)!.workflowType).toBe("ralph-loop");
+		});
+
+		it("a missing or out-of-repo input is refused for every type", async () => {
+			const repo = makeRepo();
+			const outside = realpathSync(mkdtempSync(path.join(os.tmpdir(), "aiw-outside-")));
+			dirs.push(outside);
+			writeFileSync(path.join(outside, "x.md"), "# x\n");
+			for (const type of [
+				"spec-driven-development",
+				"quick-task",
+				"complex-bug-fixing",
+				"ralph-loop",
+			]) {
+				await expect(
+					start(repo, { workflowType: type, spec: "missing.md" }).promise,
+				).rejects.toThrow(/Spec file not found/);
+				await expect(
+					start(repo, { workflowType: type, spec: path.join(outside, "x.md") }).promise,
+				).rejects.toThrow(/outside the repo root/);
+			}
+		});
+
+		it("complex-bug-fixing defaults to fix/<name>; --branch overrides", async () => {
+			const repo = makeRepo();
+			const first = await start(repo, { workflowType: "complex-bug-fixing" }).promise;
+			expect(readRunRecord(first.runId)!.branch).toBe("fix/nightly");
+			expect(git(repo, "branch", "--list", "fix/nightly")).toContain("fix/nightly");
+			const second = await start(repo, {
+				workflowType: "complex-bug-fixing",
+				name: "other",
+				branch: "feat/custom",
+				randomHex: () => "11111111",
+			}).promise;
+			expect(readRunRecord(second.runId)!.branch).toBe("feat/custom");
 		});
 
 		it("start refuses a second unfinished run with the same name and leaves git untouched", async () => {
