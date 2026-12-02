@@ -37,7 +37,7 @@ function haltRule(text: string, type: string): string {
 	if (lines.length !== 1) {
 		throw new Error(`expected exactly one halt rule for ${type}, found ${lines.length}`);
 	}
-	return lines[0];
+	return lines[0]!;
 }
 
 describe("ai-whisper-auto-run skill", () => {
