@@ -105,6 +105,18 @@ afterAll(() => {
 });
 
 describe("timeline rendering", () => {
+	it("the kickoff line names the type and its input", () => {
+		const history = emptyHistory({
+			lifecycle: [{ at: at("10:02:11"), name: "created", reason: null, key: null }],
+		});
+		const kickoff = (workflowType: string): string =>
+			renderTimeline(workflowEntries(makeRecord({ workflowType }), history), []);
+		expect(kickoff("complex-bug-fixing")).toContain(`kickoff complex-bug-fixing · bug report ${SPEC}`);
+		expect(kickoff("ralph-loop")).toContain(`kickoff ralph-loop · goal ${SPEC}`);
+		expect(kickoff("quick-task")).toContain(`kickoff quick-task · brief ${SPEC}`);
+		expect(kickoff("future-type")).toContain(`kickoff future-type · input ${SPEC}`);
+	});
+
 	it("orders entries from the three sources by timestamp", () => {
 		const history = emptyHistory({
 			lifecycle: [{ at: at("10:02:11"), name: "created", reason: null, key: null }],

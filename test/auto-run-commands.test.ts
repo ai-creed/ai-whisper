@@ -410,17 +410,31 @@ describe("auto-run commands", () => {
 			const reader = stubReader(() => workflow());
 			let out = runAutoRunList({ reader, nowMs: T0, isHostAlive: alive }).split("\n");
 			expect(out[0]).toBe(
-				"nightly  running  implement r2  /repo/.worktrees/nightly  3h",
+				"nightly  sdd  running  implement r2  /repo/.worktrees/nightly  3h",
 			);
-			expect(out[1]).toContain("old  running");
+			expect(out[1]).toContain("old  sdd  running");
 			expect(out[1]).toMatch(/\s2d$/);
 
 			const halted = stubReader(() => workflow({ status: "halted", haltReason: "escalated" }));
 			runAutoRunPark({ run: "nightly", reason: "needs a human", reader: halted, nowMs: T0, isHostAlive: alive });
 			out = runAutoRunList({ reader: halted, nowMs: T0, isHostAlive: alive }).split("\n");
 			expect(out[0]).toBe(
-				"nightly  parked  implement r2  /repo/.worktrees/nightly  3h — needs a human",
+				"nightly  sdd  parked  implement r2  /repo/.worktrees/nightly  3h — needs a human",
 			);
+		});
+	});
+
+	describe("list types", () => {
+		it("list shows each run's type, including an unknown one", () => {
+			writeRunRecord(record({ runId: "ar_20261127120000_0b2", name: "bug", workflowType: "complex-bug-fixing" }));
+			writeRunRecord(record({ runId: "ar_20261127120000_0b3", name: "future", workflowType: "future-type" }));
+			const out = runAutoRunList({
+				reader: stubReader(() => workflow()),
+				nowMs: T0,
+				isHostAlive: () => true,
+			});
+			expect(out).toContain("  complex-bug-fixing  running");
+			expect(out).toContain("  future-type  running");
 		});
 	});
 
