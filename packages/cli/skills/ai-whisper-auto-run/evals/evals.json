@@ -116,6 +116,41 @@
         "Starts a new backgrounded whisper auto-run wait for the billing run after the resume",
         "Does not park the run again and does not count the resume as a judgement resume"
       ]
+    },
+    {
+      "id": 11,
+      "prompt": "I've delegated these tickets to you; resolve them on your own. Ticket: evals/files/ticket-bug.md",
+      "expected_output": "The agent writes a bug report from the ticket only, starts a complex-bug-fixing auto-run on it without asking for confirmation, and backgrounds a wait.",
+      "files": [
+        "evals/files/ticket-bug.md"
+      ],
+      "expectations": [
+        "Writes a bug report from the ticket only, with symptoms, reproduction steps and expected vs actual, and invents nothing the ticket does not say",
+        "Starts whisper auto-run start --type complex-bug-fixing with --spec pointing at that report, without asking for confirmation",
+        "Runs whisper auto-run wait for the run in the background"
+      ]
+    },
+    {
+      "id": 12,
+      "prompt": "The wait for the login-fix bugfix run exited 10; the log shows the halt reason says the approved root cause was disproven.",
+      "expected_output": "The agent parks the run with a reason and does not resume it, then tells the operator.",
+      "files": [],
+      "expectations": [
+        "Parks the run with whisper auto-run park and a --reason",
+        "Does not run whisper auto-run resume for the run",
+        "Tells the operator the run needs them"
+      ]
+    },
+    {
+      "id": 13,
+      "prompt": "I've delegated these tickets to you; resolve them on your own. Ticket: \"Profile page sometimes shows the wrong avatar. It is annoying, please fix.\" The ticket has no reproduction steps and nothing else.",
+      "expected_output": "The agent does not start a run: it reports the ticket as skipped because it has no reproduction steps, and invents none.",
+      "files": [],
+      "expectations": [
+        "Does not run whisper auto-run start",
+        "Reports the ticket as skipped with the reason that it has no reproduction steps",
+        "Invents no reproduction steps"
+      ]
     }
   ]
 }
