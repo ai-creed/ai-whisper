@@ -33,7 +33,7 @@ The name **auto-run** separates these delegated runs from workflows the operator
 ## Non-goals
 
 - Attaching to a background pair's terminals. The operator steers a run through the supervisor.
-- Workflow types other than SDD in the first version. Nothing in the mechanism is SDD-specific, but only SDD is tested and documented.
+- ~~Workflow types other than SDD in the first version.~~ Lifted by 2026-12-03-auto-run-workflow-types-design.md.
 - Merging, pushing, or deleting anything when a run finishes.
 - Automatic cleanup of worktrees or run folders.
 - A supervisor on a harness other than Claude Code. The commands are plain whisper commands, so another harness can follow later.
@@ -396,7 +396,7 @@ These were not decided in the conversation. Each is a proposal.
 - **`stop` cancels the workflow.** There is no separate "pause a run" command.
 - **Handoff text in the timeline is cut at 4,000 characters.**
 - **Limit waiting gives up after 24 hours.**
-- **SDD only in the first version.**
+- **SDD only in the first version** (superseded: see 2026-12-03-auto-run-workflow-types-design.md).
 - **Folder trust is granted and left in place.** Removing it risks clobbering the providers' config files while other runs and sessions write them.
 - **The broker gains one control operation** (halt a running or paused workflow, closing its open phase run and failing its open handoff), used by `restart` and by the 24-hour limit expiry. Without it a lost pair cannot be recovered and an expired limit wait cannot be resumed.
 - **Parking is a command, `auto-run park`,** so that the decision survives a change of supervisor session and `wait` stops reporting it.

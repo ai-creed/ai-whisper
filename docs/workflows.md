@@ -210,7 +210,7 @@ When the evaluator cannot resolve a chain — the round budget is exhausted, the
 
 ## Auto-run: building a spec in the background
 
-`whisper auto-run` runs the spec-driven-development workflow unattended, in its own git worktree, with a hidden claude and codex pair, so you can keep working in your own session. Use it for a spec you have already approved. It is not a different workflow; it is the same SDD run with a host process holding the terminals and watching them. Ask your Claude Code session (with the bundled `ai-whisper-auto-run` skill installed) to "run this spec in the background", or drive the commands yourself.
+`whisper auto-run` runs the spec-driven-development, quick-task, complex-bug-fixing or ralph-loop workflow unattended, in its own git worktree, with a hidden claude and codex pair, so you can keep working in your own session. Use it for a spec, task brief, bug report or goal you have already approved. It is not a different workflow; it is the same workflow run with a host process holding the terminals and watching them. Ask your Claude Code session (with the bundled `ai-whisper-auto-run` skill installed) to "run this spec in the background", or drive the commands yourself.
 
 ```bash
 whisper auto-run start --spec docs/specs/cache.md --name cache --setup "pnpm install"
@@ -245,7 +245,7 @@ When an agent hits a provider usage limit, the host pauses the workflow and resu
 
 The run's history is in `<state root>/auto-runs/<run id>/`; `whisper auto-run log <run>` prints the timeline (`--path` prints its location). Auto-run merges nothing, pushes nothing and leaves the worktree and branch for you. Read the timeline, review the diff, run the result, and decide what to merge, as in [You are the final gatekeeper](#you-are-the-final-gatekeeper).
 
-Limits today: SDD only; claude and codex only; the spec must be a file inside the repo; the reset-time wording of real providers is only partly verified.
+Limits today: not for deliberation; claude and codex only; the input file must be inside the repo; the reset-time wording of real providers is only partly verified.
 
 ## You are the final gatekeeper
 
