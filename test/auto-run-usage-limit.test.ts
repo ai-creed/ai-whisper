@@ -35,17 +35,36 @@ describe("parseResetTime", () => {
 		process.env.TZ = "UTC";
 		expect(parseResetTime("resets 9am", now)).toBe(Date.UTC(2026, 10, 30, 9));
 	});
-	it("rolls a time equal to now to the next day", () => {
+	it("keeps a time equal to now instead of rolling it to the next day", () => {
 		process.env.TZ = "UTC";
-		expect(parseResetTime("resets 10am", now)).toBe(Date.UTC(2026, 10, 30, 10));
+		expect(parseResetTime("resets 10am", now)).toBe(Date.UTC(2026, 10, 29, 10));
+	});
+	it("keeps the codex reset minute when the limit is shown again seconds after it", () => {
+		process.env.TZ = "UTC";
+		const codex =
+			"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/ usage to purchase more credits or try again at 5:12 AM.";
+		expect(parseResetTime(codex, Date.UTC(2026, 10, 29, 5, 12, 4))).toBe(Date.UTC(2026, 10, 29, 5, 12));
+	});
+	it("keeps a reset time that passed up to 15 minutes ago", () => {
+		process.env.TZ = "UTC";
+		expect(parseResetTime("try again at 10:25 AM.", Date.UTC(2026, 10, 29, 10, 35, 4))).toBe(Date.UTC(2026, 10, 29, 10, 25));
+		expect(parseResetTime("try again at 10:25 AM.", Date.UTC(2026, 10, 29, 10, 40))).toBe(Date.UTC(2026, 10, 29, 10, 25));
+	});
+	it("rolls a reset time more than 15 minutes past to the next day", () => {
+		process.env.TZ = "UTC";
+		expect(parseResetTime("try again at 10:25 AM.", Date.UTC(2026, 10, 29, 10, 40, 1))).toBe(Date.UTC(2026, 10, 30, 10, 25));
+	});
+	it("keeps a reset time that just passed before midnight", () => {
+		process.env.TZ = "UTC";
+		expect(parseResetTime("try again at 11:58 PM.", Date.UTC(2026, 10, 30, 0, 5))).toBe(Date.UTC(2026, 10, 29, 23, 58));
 	});
 	it("honours a parenthesised IANA zone regardless of the local zone", () => {
 		process.env.TZ = "UTC";
 		// 4pm Saigon (UTC+7) is 09:00 UTC; now is 10:00 UTC, so it has passed and rolls to tomorrow
 		expect(parseResetTime("You've hit your limit · resets 4pm (Asia/Saigon)", now)).toBe(Date.UTC(2026, 10, 30, 9));
 		expect(parseResetTime("resets 6pm (Asia/Saigon)", now)).toBe(Date.UTC(2026, 10, 29, 11));
-		// 5pm Saigon is 10:00 UTC, equal to now, so it rolls to tomorrow
-		expect(parseResetTime("resets 5pm (Asia/Saigon)", now)).toBe(Date.UTC(2026, 10, 30, 10));
+		// 5pm Saigon is 10:00 UTC, equal to now, so it is kept (just reset)
+		expect(parseResetTime("resets 5pm (Asia/Saigon)", now)).toBe(Date.UTC(2026, 10, 29, 10));
 	});
 	it("handles a zone with daylight saving", () => {
 		process.env.TZ = "UTC";

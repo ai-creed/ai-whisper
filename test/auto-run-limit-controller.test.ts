@@ -10,6 +10,7 @@ import {
 	LIMIT_EXPIRED_REASON,
 	LIMIT_HALT_RESUME_MESSAGE,
 	LIMIT_NUDGE_AFTER_MS,
+	LIMIT_PASSED_RESET_RETRY_MS,
 	LIMIT_RETRY_MS,
 } from "../packages/cli/src/auto-run/limit-controller.ts";
 import { inLimitWait, type WorkflowSnapshot } from "../packages/cli/src/auto-run/run-state.ts";
@@ -412,6 +413,26 @@ describe("limit controller", () => {
 		expect(typed(h)).toEqual([]);
 	});
 
+	it("a limit shown again just after its reset time retries shortly, not the next day", async () => {
+		const h = makeHarness();
+		await hitLimit(h);
+		h.advance(RESET_AT - h.clock.t);
+		await h.tick();
+		expect(h.resumeWorkflow).toHaveBeenCalledTimes(1);
+		// codex-style: the provider still reports the same reset minute after the resume.
+		h.advance(4000);
+		await hitLimit(h);
+		const waits = readRunEvents(RUN_ID).filter((event) => event.type === "limit_wait");
+		expect(waits[1]).toEqual(expect.objectContaining({ resetAt: new Date(RESET_AT).toISOString() }));
+		const secondSeenAt = h.clock.t;
+		h.advance(secondSeenAt + LIMIT_PASSED_RESET_RETRY_MS - h.clock.t - 1);
+		await h.tick();
+		expect(h.resumeWorkflow).toHaveBeenCalledTimes(1);
+		h.advance(1);
+		await h.tick();
+		expect(h.resumeWorkflow).toHaveBeenCalledTimes(2);
+	});
+
 	it("a second limit straight after the resume starts a new wait", async () => {
 		const h = makeHarness();
 		await hitLimit(h, LIMIT_NO_RESET);
@@ -455,6 +476,11 @@ describe("limit controller", () => {
 		await h.tick();
 		expect(types()).toEqual(["limit_wait", "limit_resumed", "limit_wait"]);
 		expect(readRunEvents(RUN_ID).at(-1)).toMatchObject({ agent: "claude", workflowWas: "halted" });
+		// The reset time already passed, so the retry comes shortly after the halt.
+		h.advance(LIMIT_PASSED_RESET_RETRY_MS - 1);
+		await h.tick();
+		expect(h.resumeWorkflow).toHaveBeenCalledTimes(1);
+		h.advance(1);
 		await h.tick();
 		expect(h.resumeWorkflow).toHaveBeenLastCalledWith(WORKFLOW_ID, LIMIT_HALT_RESUME_MESSAGE);
 		expect(types().at(-1)).toBe("limit_resumed");

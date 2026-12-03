@@ -17,6 +17,11 @@ import {
 export { LIMIT_HALT_RESUME_MESSAGE, LIMIT_HALT_WINDOW_MS };
 
 export const LIMIT_RETRY_MS = 15 * 60_000;
+/**
+ * Retry this soon when the reset time in a limit message already passed: the provider names it only to the
+ * minute and can still show the limit, or repaint the old message, just after it.
+ */
+export const LIMIT_PASSED_RESET_RETRY_MS = 2 * 60_000;
 export const LIMIT_NUDGE_AFTER_MS = 10 * 60_000;
 export const LIMIT_GIVE_UP_MS = 24 * 60 * 60_000;
 export const CONTINUE_LINE =
@@ -236,7 +241,12 @@ export function createLimitController(deps: LimitControllerDeps): LimitControlle
 			kind: "waiting",
 			agent,
 			workflowWas,
-			targetMs: resetAt ?? nowMs + LIMIT_RETRY_MS,
+			targetMs:
+				resetAt === null
+					? nowMs + LIMIT_RETRY_MS
+					: resetAt > nowMs
+						? resetAt
+						: nowMs + LIMIT_PASSED_RESET_RETRY_MS,
 			pauseFailures: 0,
 		};
 		state = wait;
