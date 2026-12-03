@@ -226,6 +226,13 @@ describe("auto-run host", () => {
 		expect(h.calls.slice(1, 3)).toEqual([`trust:${WORKTREE},/no/such/aiw-broker-root`, "mount:claude"]);
 	});
 
+	it("workflow start receives the recorded type", async () => {
+		writeRunRecord(makeRecord({ workflowType: "quick-task" }));
+		const h = makeHarness();
+		expect(await runAutoRunHost(h.deps)).toBe("done");
+		expect(h.whisperCalls[0]![3]).toBe("quick-task");
+	});
+
 	it("runs setup, trust, both mounts and workflow start in order", async () => {
 		const h = makeHarness();
 		expect(await runAutoRunHost(h.deps)).toBe("done");

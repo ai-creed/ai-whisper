@@ -27,6 +27,19 @@ function copyRealSkills(): string {
 	return join(dest, "skills");
 }
 
+function haltRule(text: string, type: string): string {
+	const start = text.indexOf("### 3. Judge a halt");
+	const end = text.indexOf("### 4.", start);
+	const lines = text
+		.slice(start, end)
+		.split("\n")
+		.filter((line) => line.startsWith(`- ${type}:`));
+	if (lines.length !== 1) {
+		throw new Error(`expected exactly one halt rule for ${type}, found ${lines.length}`);
+	}
+	return lines[0]!;
+}
+
 describe("ai-whisper-auto-run skill", () => {
 	const text = readFileSync(skillPath, "utf8");
 
@@ -38,7 +51,7 @@ describe("ai-whisper-auto-run skill", () => {
 
 	it("SKILL.md has name, version and description frontmatter", () => {
 		expect(text).toMatch(/^name:\s*ai-whisper-auto-run\s*$/m);
-		expect(parseSkillVersion(text)).toBe("0.5.1");
+		expect(parseSkillVersion(text)).toBe("0.6.0");
 		expect(text).toMatch(/^description:\s*\S.+$/m);
 	});
 
@@ -54,8 +67,8 @@ describe("ai-whisper-auto-run skill", () => {
 		expect(text).toMatch(/Do not poll `list` in a loop/);
 	});
 
-	it("the skill tells the supervisor to restart a lost or stalled run at most twice and its version is 0.5.1", () => {
-		expect(parseSkillVersion(text)).toBe("0.5.1");
+	it("the skill tells the supervisor to restart a lost or stalled run at most twice and its version is 0.6.0", () => {
+		expect(parseSkillVersion(text)).toBe("0.6.0");
 		for (const outcome of ["pair_lost", "stalled"]) {
 			expect(text).toMatch(
 				new RegExp(`\\|\\s*\`${outcome}\`\\s*\\|\\s*Restart it \\(below\\), at most twice per run; after that, park it\\.`),
@@ -161,6 +174,59 @@ describe("ai-whisper-auto-run skill", () => {
 		const acted = evals.evals.find((e) => /operator just told you/.test(e.prompt));
 		expect(acted && /--by operator/.test(text(acted))).toBe(true);
 		expect(acted && /Starts a new backgrounded whisper auto-run wait/.test(text(acted))).toBe(true);
+	});
+
+	it("maps each workflow type and documents --type", () => {
+		expect(text).toMatch(/whisper auto-run start --spec <path> --name <topic> \[--type <type>\]/);
+		for (const type of ["quick-task", "complex-bug-fixing", "ralph-loop", "spec-driven-development"]) {
+			expect(text).toContain(`\`${type}\``);
+		}
+		expect(text).toMatch(/deliberation/);
+		expect(text).toMatch(/fix\/<name>/);
+	});
+
+	it("points at the existing input formats and the precision rule", () => {
+		expect(text).toContain("ai-whisper-quick-task");
+		expect(text).toContain("ai-whisper-bugfix");
+		expect(text).toContain("completion criteria");
+		expect(text).toContain("Never shrink Scope");
+		expect(text).toContain("report the ticket as skipped");
+	});
+
+	it("treats a delegated instruction as approval", () => {
+		expect(text).toMatch(/that instruction is the approval/);
+	});
+
+	it("bugfix halts for a wrong approved cause or an unreproducible bug are parked, never resumed", () => {
+		const rule = haltRule(text, "complex-bug-fixing");
+		expect(rule).toMatch(/approved cause proved wrong, park the run; never resume it\./);
+		expect(rule).toMatch(/bug cannot be reproduced, park the run; never resume it\./);
+		expect(rule.replaceAll("never resume it", "")).not.toMatch(/\bresume/i);
+	});
+
+	it("bugfix halts of other kinds are judged against the report and the diagnosis", () => {
+		const rule = haltRule(text, "complex-bug-fixing");
+		expect(rule).toMatch(/Other halts are judged against the bug report and the approved diagnosis\./);
+	});
+
+	it("quick-task scope-guard halts are parked, never resumed", () => {
+		const rule = haltRule(text, "quick-task");
+		expect(rule).toMatch(/judged against the brief/);
+		expect(rule).toMatch(/scope-guard halt[^.]*, park the run; never resume it\./);
+		expect(rule.replaceAll("never resume it", "")).not.toMatch(/\bresume/i);
+	});
+
+	it("ralph-loop halts are judged against the completion criteria", () => {
+		expect(haltRule(text, "ralph-loop")).toMatch(/judged against the goal's completion criteria/);
+	});
+
+	it("the evals cover a delegated bug ticket, a wrong-cause halt and a missing reproduction", () => {
+		const evals = JSON.parse(
+			readFileSync(join(sourceSkillsDir, "ai-whisper-auto-run", "evals", "evals.json"), "utf8"),
+		) as { evals: Array<{ id: number; prompt: string; expectations: string[] }> };
+		expect(evals.evals.some((e) => /delegated/.test(e.prompt) && /ticket-bug\.md/.test(e.prompt))).toBe(true);
+		expect(evals.evals.some((e) => /disproven/.test(e.prompt))).toBe(true);
+		expect(evals.evals.some((e) => /no reproduction steps/.test(e.prompt))).toBe(true);
 	});
 
 	it("ai-whisper-workflow points to it and its version is 0.2.0", () => {

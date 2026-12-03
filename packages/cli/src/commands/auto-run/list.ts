@@ -2,6 +2,8 @@ import { deriveRunState } from "../../auto-run/run-state.js";
 import {
 	listRunRecords,
 	type RunEvent,
+	runWorkflowType,
+	workflowTypeLabel,
 	type RunRecord,
 } from "../../auto-run/run-store.js";
 import type { StateReader } from "../../auto-run/state-reader.js";
@@ -40,7 +42,7 @@ export function runAutoRunList(deps: {
 			const state = deriveRunState(observation);
 			const phase = observation.workflow?.phaseName ?? "-";
 			const round = observation.workflow?.round ?? "-";
-			let line = `${record.name}  ${state}  ${phase} r${round}  ${record.worktree}  ${formatAge(record.createdAt, deps.nowMs)}`;
+			let line = `${record.name}  ${workflowTypeLabel(runWorkflowType(record))}  ${state}  ${phase} r${round}  ${record.worktree}  ${formatAge(record.createdAt, deps.nowMs)}`;
 			if (state === "parked") {
 				const reason = lastParkedReason(observation.events);
 				if (reason) line += ` — ${reason}`;

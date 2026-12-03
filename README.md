@@ -133,7 +133,7 @@ For the full mental model, read [Concepts](docs/concepts.md).
 
 ## Auto-run
 
-`whisper auto-run` builds an approved spec in the background while you keep working. Each run gets its own git worktree, its own hidden claude and codex pair, and runs the spec-driven-development workflow there with nobody at the terminals. A supervisor session (a Claude Code session using the bundled `ai-whisper-auto-run` skill) starts the runs, waits on them, and tells you when one finishes or needs a decision. You can run several at once.
+`whisper auto-run` builds an approved spec in the background while you keep working. Each run gets its own git worktree, its own hidden claude and codex pair, and runs one of the four workflow types there (spec-driven-development by default) with nobody at the terminals. A supervisor session (a Claude Code session using the bundled `ai-whisper-auto-run` skill) starts the runs, waits on them, and tells you when one finishes or needs a decision. You can run several at once.
 
 ```bash
 whisper auto-run start --spec docs/specs/cache.md --name cache --setup "pnpm install"
@@ -146,12 +146,12 @@ The commands (every one takes a run id or the run's name):
 
 | Command | What it does |
 |---|---|
-| `start --spec <path> --name <topic>` | Creates `.worktrees/<topic>` on a new branch, launches the run host, prints the run id and returns. Options: `--branch`, `--base`, `--implementer`, `--reviewer`, `--setup`, `--max-judgement-resumes`. |
+| `start --spec <path> --name <topic>` | Creates `.worktrees/<topic>` on a new branch, launches the run host, prints the run id and returns. Options: `--type` (`spec-driven-development` by default, `quick-task`, `complex-bug-fixing` or `ralph-loop`), `--branch` (default `feat/<name>`, or `fix/<name>` for `complex-bug-fixing`), `--base`, `--implementer`, `--reviewer`, `--setup`, `--max-judgement-resumes`. `--spec` is the input file for every type: a spec, task brief, bug report or goal. A `quick-task` brief that fails the task-brief validator is refused, with every violation printed, before any worktree, branch or run record exists. |
 | `wait <run>` | Blocks while the run is healthy. Returns on `done` (exit 0), `halted` (10), `canceled` (11), `pair_lost` (12), `stalled` (13) or `setup_failed` (14). A command error exits 1. |
-| `list` | One line per run: name, state, phase and round, worktree, age. |
+| `list` | One line per run: name, type, state, phase and round, worktree, age. |
 | `log <run>` | Rebuilds and prints the timeline; `--path` prints only the file's path. |
 | `park <run> --reason <text>` | Records that the run waits for the operator in its current condition. |
-| `resume <run> --by operator --message <text>` | Resumes a halted run with your own decision; needs no `--reason` and does not count against the cap. Without `--by operator` the command requires `--reason` (the supervisor cites the spec) and counts against the supervisor's cap. |
+| `resume <run> --by operator --message <text>` | Resumes a halted run with your own decision; needs no `--reason` and does not count against the cap. Without `--by operator` the command requires `--reason` (the supervisor cites the approved input) and counts against the supervisor's cap. |
 | `restart <run>` | Brings up a new host and pair for a run that lost its pair or stalled, and continues the workflow. |
 | `stop <run>` | Cancels the workflow and shuts the pair down. Keeps the worktree, branch and run folder. |
 
@@ -165,9 +165,9 @@ The commands (every one takes a run id or the run's name):
 
 Known limits:
 
-- SDD workflows only.
+- Not for deliberation.
 - claude and codex only (`--implementer` and `--reviewer` must differ).
-- The spec must be a file inside the repo.
+- The input file must be inside the repo.
 - Reset-time wording from real providers is only partly verified. When the reset time cannot be read, the host retries every 15 minutes.
 
 ## Duo characters

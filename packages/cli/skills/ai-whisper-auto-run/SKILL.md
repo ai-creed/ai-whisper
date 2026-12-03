@@ -1,7 +1,7 @@
 ---
 name: ai-whisper-auto-run
-description: Use when the user asks to build approved specs in the background while they keep working, or to supervise or check on such runs — "run this spec in the background", "start auto-runs for these specs", "supervise the runs", "what are the auto-runs doing", "park that run". Starts whisper auto-run runs, backgrounds a wait per run, judges halts against the spec, and reports. Not for a foreground workflow kickoff (see ai-whisper-workflow).
-version: 0.5.1
+description: Use when the user asks to build approved specs, tickets, bug reports or goals in the background while they keep working, or to supervise or check on such runs — "run this spec in the background", "start auto-runs for these specs", "supervise the runs", "what are the auto-runs doing", "park that run". Starts whisper auto-run runs, backgrounds a wait per run, judges halts against the run's input, and reports. Not for a foreground workflow kickoff (see ai-whisper-workflow).
+version: 0.6.0
 ---
 
 # ai-whisper-auto-run
@@ -9,9 +9,9 @@ version: 0.5.1
 ## Intent
 
 You are the supervisor of one or more auto-runs. An auto-run builds one
-approved spec unattended: it gets its own git worktree and its own
-implementer/reviewer pair, and runs the spec-driven-development workflow
-there. The operator keeps talking to you about other work.
+approved input unattended: it gets its own git worktree and its own
+implementer/reviewer pair, and runs one of four workflow types there
+(`spec-driven-development`, `quick-task`, `complex-bug-fixing`, `ralph-loop`). The operator keeps talking to you about other work.
 
 You watch the runs the way you watch subagent tasks: you start them, you
 background one `whisper auto-run wait` per run, and you go back to the
@@ -20,8 +20,10 @@ outcome. You do not merge anything and you do not make product decisions.
 
 ## Inputs
 
-- One or more approved spec paths, each with a short topic name (ask once if
-  the operator gives no name; derive one from the spec title if they say to).
+- One or more approved input paths, each with a short topic name (ask once if
+  the operator gives no name; derive one from the title if they say to). An
+  input is an approved spec, or an input you write from a ticket when the
+  operator has delegated that (section 1a).
 - Optionally a setup command, agent overrides, or a resume cap per run.
 - For supervision asks with no specs: the existing runs, from
   `whisper auto-run list`.
@@ -29,7 +31,8 @@ outcome. You do not merge anything and you do not make product decisions.
 ## Preconditions
 
 - The `whisper` CLI is on PATH.
-- Each spec is approved and is a file inside the repo you are working in.
+- Each input is approved (or written by you under a delegation) and is a file
+  inside the repo you are working in.
 - Your harness re-invokes you when a background command exits. Without that,
   a backgrounded `wait` cannot wake you; say so and do not start runs.
 
@@ -37,17 +40,24 @@ outcome. You do not merge anything and you do not make product decisions.
 
 ### 1. Start the runs
 
-One command per approved spec:
+One command per input:
 
 ```bash
-whisper auto-run start --spec <path> --name <topic> [--setup "<command>"]
+whisper auto-run start --spec <path> --name <topic> [--type <type>] [--setup "<command>"]
 ```
+
+- `--type` picks the workflow:
+  - small pre-scoped change: `quick-task`
+  - reported bug with unknown cause: `complex-bug-fixing`
+  - open-ended goal: `ralph-loop`
+  - approved spec: `spec-driven-development` (the default)
+- `start` refuses `deliberation` and any other type.
 
 - `--name` is lowercase letters, digits and dashes. It is the run's handle in
   every later command (a run id also works).
 - `--setup` runs once in the new worktree before the pair starts (for example
-  an install). Pass it only when the spec needs it.
-- Optional flags: `--branch` (default `feat/<name>`), `--base` (default
+  an install). Pass it only when the run needs it.
+- Optional flags: `--branch` (default `fix/<name>` for `complex-bug-fixing`, `feat/<name>` otherwise), `--base` (default
   `HEAD`), `--implementer` and `--reviewer` (default `claude` and `codex`;
   they must differ), `--max-judgement-resumes <n>` (default 2).
 
@@ -61,6 +71,33 @@ whisper auto-run wait <run>
 Never run `wait` in the foreground: it blocks until something needs you, which
 can be hours. Then tell the operator the runs started, with their worktrees,
 and return to the conversation.
+
+### 1a. Writing the input
+
+When the operator has delegated a ticket to you, write the input file first,
+in the format of the type you chose. Point at these formats; do not restate
+them:
+
+- `quick-task`: the four-section brief of `ai-whisper-quick-task` (`## Task`,
+  `## Approved approach`, `## Scope`, `## Acceptance checks`), with Scope
+  within the cap. `start` refuses a failing brief.
+- `complex-bug-fixing`: the bug report contract of `ai-whisper-bugfix`
+  (symptoms, reproduction steps, expected vs actual), plus environment and any
+  ticket evidence.
+- `ralph-loop`: a goal file with explicit completion criteria.
+
+**Precision rule.** Every statement comes from the ticket or the code. If the
+ticket lacks what the input needs (no reproduction steps, no clear
+acceptance), or the brief fails the scope gate, do not start the run, and
+report the ticket as skipped with the reason. Never shrink Scope to fit the
+cap. Never invent reproduction steps.
+
+**Delegated starts.** When the operator has told you to write inputs and run
+them on your own, that instruction is the approval: start runs without asking
+per ticket. Without that instruction, show the input and ask once.
+
+**No pacing rule.** Runs execute in parallel. A repo's own skill may limit how
+many to start.
 
 ### 2. When a wait returns
 
@@ -129,27 +166,36 @@ limits). Otherwise read the timeline first: `whisper auto-run log <run>` prints 
 (`--path` prints only the file path). Each agent's raw terminal is in
 `<run folder>/mount-<agent>.log`; the timeline that
 `whisper auto-run log <run> --path` prints is inside the run folder. Resume only when you are confident the
-instruction you would give stays inside the approved spec. Park the run
+instruction you would give stays inside the run's input (the approved spec for
+spec-driven-development). Park the run
 instead when any of these is true:
 
-- resolving the halt could go against the approved spec;
+- resolving the halt could go against the approved spec, brief, bug report or goal;
 - resolving it would change product behaviour that has no prior approval;
-- the spec does not answer the question the pair is stuck on;
+- the input does not answer the question the pair is stuck on;
 - the judgement-resume cap is reached (default 2 per run; the command refuses
   past it);
 - you are unsure which of the above applies.
 
+Per workflow type:
+
+- spec-driven-development: judged against the approved spec, as above.
+- quick-task: judged against the brief. If the halt is a scope-guard halt (the work is bigger than the brief), park the run; never resume it.
+- complex-bug-fixing: if the halt is because the approved cause proved wrong, park the run; never resume it. If the halt is because the bug cannot be reproduced, park the run; never resume it. Other halts are judged against the bug report and the approved diagnosis.
+- ralph-loop: judged against the goal's completion criteria.
+
 To resume:
 
 ```bash
-whisper auto-run resume <run> --message "<instruction to the pair>" --reason "<why this stays inside the spec>"
+whisper auto-run resume <run> --message "<instruction to the pair>" --reason "<why this stays inside the approved input>"
 ```
 
 `resume` refuses a run with no live pair; restart it first (section 2).
 
 `--message` goes to the agents. `--reason` is for the record and must cite the
-spec section you relied on (for example "spec section 4 already says the
-cache is per-process"). A reason with no section is not a reason. Both are
+spec section, brief section, bug report or diagnosis line, or completion
+criterion you relied on (for example "spec section 4 already says the
+cache is per-process"). A reason that cites nothing from the input is not a reason. Both are
 required for a judgement resume. Then start a new backgrounded
 `whisper auto-run wait <run>` and tell the operator in one line.
 
@@ -260,7 +306,11 @@ Output: Auto-run cache halted on a scope question; I resumed it (1 of 2).
 - Resuming to work around the spec, or when you are unsure; park instead.
 - Using `--by operator` to get past the judgement cap or to avoid writing a
   reason. It is only for a decision the operator gave.
-- A `--reason` with no spec section behind it.
+- A `--reason` with no spec section, brief section, bug report or diagnosis
+  line, or completion criterion behind it.
+- Shrinking a brief's Scope to get under the quick-task cap.
+- Inventing reproduction steps the ticket does not give.
+- Resuming a bugfix run halted because the approved cause was wrong.
 - Starting a `wait` for a parked run.
 - Restarting a run a third time; after two restarts it is parked.
 - Resuming, restarting or parking a run during a limit wait; the host resumes

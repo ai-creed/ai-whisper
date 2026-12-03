@@ -114,7 +114,7 @@ describe("auto-run resume", () => {
 	it("refuses a supervisor resume without a reason", async () => {
 		const { promise } = resume({ reason: " " });
 		await expect(promise).rejects.toThrow(
-			"--reason is required for a judgement resume: say why this stays within the approved spec.",
+			"--reason is required for a judgement resume: say why this stays within the approved input (spec, brief, bug report or goal).",
 		);
 		await expect(resume({}, snapshot(), true).promise).rejects.toThrow("--reason is required");
 	});

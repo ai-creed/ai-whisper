@@ -71,7 +71,7 @@ Live baton handoffs, per-phase verdicts, round counts, and cost.
 
 <a id="can-it-build-a-spec-while-i-work-on-something-else"></a>
 **Can it build a spec while I work on something else?**
-Yes — that's **auto-run**. `whisper auto-run start --spec <path> --name <topic>` gives the spec its own git worktree and its own hidden claude + codex pair, then runs spec-driven-development there with nobody at the terminals. You keep working in a supervisor session (Claude Code with the bundled `ai-whisper-auto-run` skill), which starts runs, waits on them, judges halts against the spec, and tells you when one is done or needs you. Several specs can build at once, usage limits are waited out, and nothing is ever merged or pushed for you. See the [README](../README.md#auto-run) and [Workflows](workflows.md#auto-run-building-a-spec-in-the-background).
+Yes — that's **auto-run**. `whisper auto-run start --spec <path> --name <topic>` gives the spec its own git worktree and its own hidden claude + codex pair, then runs spec-driven-development there with nobody at the terminals. You keep working in a supervisor session (Claude Code with the bundled `ai-whisper-auto-run` skill), which starts runs, waits on them, judges halts against the run's input (`--type` also runs quick-task, complex-bug-fixing or ralph-loop; SDD is the default), and tells you when one is done or needs you. Several specs can build at once, usage limits are waited out, and nothing is ever merged or pushed for you. See the [README](../README.md#auto-run) and [Workflows](workflows.md#auto-run-building-a-spec-in-the-background).
 
 ## 🔬 Under the hood (for the deep-dive questions)
 

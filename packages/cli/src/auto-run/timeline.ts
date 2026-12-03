@@ -9,6 +9,8 @@ import {
 	type RunEvent,
 	type RunEventType,
 	type RunRecord,
+	runWorkflowType,
+	workflowTypeLabel,
 } from "./run-store.js";
 import type { WorkflowHistory, WorkflowHistoryReader } from "./state-reader.js";
 import { copyTranscripts, readCopiedTranscripts, type TimelineEntry } from "./transcripts.js";
@@ -17,6 +19,13 @@ export const HANDOFF_CUT = 4000;
 
 const TIMELINE_FILE = "timeline.md";
 const INDENT = "    ";
+
+const INPUT_NOUN: Record<string, string> = {
+	"spec-driven-development": "spec",
+	"quick-task": "brief",
+	"complex-bug-fixing": "bug report",
+	"ralph-loop": "goal",
+};
 
 /**
  * Order of workflow entries that share a timestamp, following cause and effect: a handback is
@@ -57,13 +66,14 @@ export function workflowEntries(record: RunRecord, history: WorkflowHistory): Ti
 		ranked.push({ rank, entry: { at, actor: "ai-whisper", kind: "event", text, ...extra } });
 	};
 
+	const type = runWorkflowType(record);
 	for (const row of history.lifecycle) {
 		switch (row.name) {
 			case "created":
 				add(
 					TIE_RANK.created,
 					row.at,
-					`kickoff sdd · spec ${record.specPath} · ${record.implementer} implements, ${record.reviewer} reviews`,
+					`kickoff ${workflowTypeLabel(type)} · ${INPUT_NOUN[type] ?? "input"} ${record.specPath} · ${record.implementer} implements, ${record.reviewer} reviews`,
 				);
 				break;
 			case "halted":

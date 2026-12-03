@@ -210,14 +210,16 @@ When the evaluator cannot resolve a chain — the round budget is exhausted, the
 
 ## Auto-run: building a spec in the background
 
-`whisper auto-run` runs the spec-driven-development workflow unattended, in its own git worktree, with a hidden claude and codex pair, so you can keep working in your own session. Use it for a spec you have already approved. It is not a different workflow; it is the same SDD run with a host process holding the terminals and watching them. Ask your Claude Code session (with the bundled `ai-whisper-auto-run` skill installed) to "run this spec in the background", or drive the commands yourself.
+`whisper auto-run` runs the spec-driven-development, quick-task, complex-bug-fixing or ralph-loop workflow unattended, in its own git worktree, with a hidden claude and codex pair, so you can keep working in your own session. Use it for a spec, task brief, bug report or goal you have already approved. It is not a different workflow; it is the same workflow run with a host process holding the terminals and watching them. Ask your Claude Code session (with the bundled `ai-whisper-auto-run` skill installed) to "run this spec in the background", or drive the commands yourself.
 
 ```bash
 whisper auto-run start --spec docs/specs/cache.md --name cache --setup "pnpm install"
 whisper auto-run wait cache
 ```
 
-`start` creates `.worktrees/<name>` on branch `feat/<name>` (`--branch` sets the branch, `--base` the base ref; the worktree path is always `.worktrees/<name>`), commits the spec into the worktree if its copy there differs, and returns once the host is launched. `--setup` runs once in the worktree before the pair starts. The pair is claude implementing and codex reviewing unless you override `--implementer` and `--reviewer`.
+`--type` picks the workflow: `spec-driven-development` (the default), `quick-task`, `complex-bug-fixing` or `ralph-loop`. `--spec` is the input file for every type: a spec, task brief, bug report or goal. For example, `whisper auto-run start --spec docs/bugs/login.md --name login-fix --type complex-bug-fixing`. A `quick-task` brief that fails the task-brief validator is refused, with every violation printed, before anything is created.
+
+`start` creates `.worktrees/<name>` on branch `feat/<name>` (`fix/<name>` for `complex-bug-fixing`; `--branch` sets the branch, `--base` the base ref; the worktree path is always `.worktrees/<name>`), commits the input file into the worktree if its copy there differs, and returns once the host is launched. `--setup` runs once in the worktree before the pair starts. The pair is claude implementing and codex reviewing unless you override `--implementer` and `--reviewer`.
 
 ### Reading `wait`
 
@@ -235,7 +237,7 @@ whisper auto-run wait cache
 
 ### Halts, parking and restarts
 
-A halted run is judged against the spec. If the answer is already in the approved spec, the supervisor resumes it with `whisper auto-run resume <run> --message ... --reason ...`, citing the spec section; this is capped (2 per run by default, `--max-judgement-resumes`). Anything else is parked with `whisper auto-run park <run> --reason ...`, and `list` shows it as `parked` until you decide. You pass your decision on with `resume --by operator --message ...`, which needs no reason and does not count against the cap. A run that lost its pair or stalled is brought back with `whisper auto-run restart <run>`; the supervisor does this at most twice per run and parks it after that. `whisper auto-run stop <run>` cancels the workflow and shuts the pair down.
+A halted run is judged against the approved input (the spec, brief, bug report or goal). If the answer is already in it, the supervisor resumes it with `whisper auto-run resume <run> --message ... --reason ...`, citing the section; this is capped (2 per run by default, `--max-judgement-resumes`). Anything else is parked with `whisper auto-run park <run> --reason ...`, and `list` shows it as `parked` until you decide. You pass your decision on with `resume --by operator --message ...`, which needs no reason and does not count against the cap. A run that lost its pair or stalled is brought back with `whisper auto-run restart <run>`; the supervisor does this at most twice per run and parks it after that. `whisper auto-run stop <run>` cancels the workflow and shuts the pair down.
 
 ### Usage limits
 
@@ -245,7 +247,7 @@ When an agent hits a provider usage limit, the host pauses the workflow and resu
 
 The run's history is in `<state root>/auto-runs/<run id>/`; `whisper auto-run log <run>` prints the timeline (`--path` prints its location). Auto-run merges nothing, pushes nothing and leaves the worktree and branch for you. Read the timeline, review the diff, run the result, and decide what to merge, as in [You are the final gatekeeper](#you-are-the-final-gatekeeper).
 
-Limits today: SDD only; claude and codex only; the spec must be a file inside the repo; the reset-time wording of real providers is only partly verified.
+Limits today: not for deliberation; claude and codex only; the input file must be inside the repo; the reset-time wording of real providers is only partly verified.
 
 ## You are the final gatekeeper
 

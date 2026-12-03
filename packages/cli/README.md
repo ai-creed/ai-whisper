@@ -49,7 +49,7 @@ ai-whisper is for engineers who already lean on coding agents and want more stru
 It is **not** for:
 
 - one-shot "vibe coding" where you just want a quick answer.
-- invisible background automation you never watch.
+- background automation nobody watches. [Auto-run](#auto-run) builds specs in the background, but a supervisor session watches every run, and the results wait for you to review and merge.
 - people new to coding agents looking for a guided, hand-holding experience.
 
 ## Prerequisites
@@ -103,7 +103,7 @@ whisper collab mount claude
 whisper collab mount codex
 ```
 
-The first `mount` creates the collab and starts the broker daemon for the workspace; the second binds the other agent. From either session, start a workflow against a spec or goal file — `spec-driven-development` for a spec, `ralph-loop` for an open-ended goal, plus `quick-task`, `complex-bug-fixing`, and `deliberation` (see [Workflows](docs/workflows.md)). Watch it run with:
+The first `mount` creates the collab and starts the broker daemon for the workspace; the second binds the other agent. From either session, start a workflow against a spec or goal file — `spec-driven-development` for a spec, `ralph-loop` for an open-ended goal, plus `quick-task`, `complex-bug-fixing`, and `deliberation` (see [Workflows](docs/workflows.md)). Not sure what an autonomous run looks like? The [interactive demo](https://ai-creed.github.io/ai-whisper/workflows-visual/) plays back a simulated run of each workflow, gates and all. Watch a real one with:
 
 ```bash
 whisper collab dashboard
@@ -131,6 +131,45 @@ Claude, Codex, ezio, agy, and Cursor are supported today — you mount any two o
 
 For the full mental model, read [Concepts](docs/concepts.md).
 
+## Auto-run
+
+`whisper auto-run` builds an approved spec in the background while you keep working. Each run gets its own git worktree, its own hidden claude and codex pair, and runs one of the four workflow types there (spec-driven-development by default) with nobody at the terminals. A supervisor session (a Claude Code session using the bundled `ai-whisper-auto-run` skill) starts the runs, waits on them, and tells you when one finishes or needs a decision. You can run several at once.
+
+```bash
+whisper auto-run start --spec docs/specs/cache.md --name cache --setup "pnpm install"
+whisper auto-run wait cache      # blocks while the run is healthy; the exit code is the outcome
+whisper auto-run list            # one line per run
+whisper auto-run log cache       # the run's timeline
+```
+
+The commands (every one takes a run id or the run's name):
+
+| Command | What it does |
+|---|---|
+| `start --spec <path> --name <topic>` | Creates `.worktrees/<topic>` on a new branch, launches the run host, prints the run id and returns. Options: `--type` (`spec-driven-development` by default, `quick-task`, `complex-bug-fixing` or `ralph-loop`), `--branch` (default `feat/<name>`, or `fix/<name>` for `complex-bug-fixing`), `--base`, `--implementer`, `--reviewer`, `--setup`, `--max-judgement-resumes`. `--spec` is the input file for every type: a spec, task brief, bug report or goal. A `quick-task` brief that fails the task-brief validator is refused, with every violation printed, before any worktree, branch or run record exists. |
+| `wait <run>` | Blocks while the run is healthy. Returns on `done` (exit 0), `halted` (10), `canceled` (11), `pair_lost` (12), `stalled` (13) or `setup_failed` (14). A command error exits 1. |
+| `list` | One line per run: name, type, state, phase and round, worktree, age. |
+| `log <run>` | Rebuilds and prints the timeline; `--path` prints only the file's path. |
+| `park <run> --reason <text>` | Records that the run waits for the operator in its current condition. |
+| `resume <run> --by operator --message <text>` | Resumes a halted run with your own decision; needs no `--reason` and does not count against the cap. Without `--by operator` the command requires `--reason` (the supervisor cites the approved input) and counts against the supervisor's cap. |
+| `restart <run>` | Brings up a new host and pair for a run that lost its pair or stalled, and continues the workflow. |
+| `stop <run>` | Cancels the workflow and shuts the pair down. Keeps the worktree, branch and run folder. |
+
+**The run folder.** Each run keeps its history in `<state root>/auto-runs/<run id>/` (the state root is `~/.ai-whisper` unless `AI_WHISPER_STATE_ROOT` is set), outside the worktree. It holds `run.json` (the run record), `events.jsonl`, `timeline.md`, copies of each agent's session transcript in `transcripts/`, and `host.log` plus `mount-<agent>.log` for debugging. There is no new database table; the workflow's state stays in the shared database.
+
+**Reading the timeline.** `whisper auto-run log <run>` merges the database, the run's events and both agents' transcripts into one time-ordered file. Lines start with a time and a tag: `[ai-whisper]` for kickoff, handoffs, verdicts and halts, `[ai-whisper -> claude]` for what was sent to an agent, `[claude]` and `[codex]` for what the agents said and the tools they ran, and `[supervisor]` for every judgement resume and park, with its reason. Tool results and hidden reasoning are left out; search `transcripts/` for those.
+
+**Usage limits.** When an agent hits its provider's usage limit, the host pauses the workflow and resumes it at the reset time. The agents continue by themselves and the host types nothing, except one fixed line if the agent shows no output for 10 minutes after the resume. While it waits, `list` shows the run as `limit_wait` and `wait` keeps waiting. From the limit wait until the agent shows new output of its own after the resume, its mount does not auto-capture a handback (capture status `auto_run_limit_wait`), so the limit screen is not recorded as a reply; the hold is released after 30 minutes regardless, so a mount is never stuck. If the waits add up to 24 hours with no progress, the host halts the workflow with the reason `usage limit did not clear within 24 hours` and `wait` returns `halted` for the supervisor or you to judge. If the workflow was already halted when the 24 hours ran out, the earlier halt reason stays, and the timeline's `limit wait expired after 24 hours` line identifies it.
+
+**Nothing is merged.** Auto-run never merges, rebases or pushes, and it never deletes the worktree or branch. When a run is done, you read the timeline, review the worktree, and decide what to merge. For the workflow details see [Workflows](docs/workflows.md#auto-run-building-a-spec-in-the-background).
+
+Known limits:
+
+- Not for deliberation.
+- claude and codex only (`--implementer` and `--reviewer` must differ).
+- The input file must be inside the repo.
+- Reset-time wording from real providers is only partly verified. When the reset time cannot be read, the host retries every 15 minutes.
+
 ## Duo characters
 
 When enabled, a collab casts its two agents as a classic movie duo. The first `whisper collab mount` rolls a pair — Sherlock & Watson, Batman & Robin, Walter White & Jesse Pinkman, and four more — and each mount summons its character with ASCII art and an iconic one-liner before the agent CLI starts. The assignment sticks for the lifetime of the collab: the dashboard and relay chrome show `Batman (claude)` instead of a bare vendor name, and the agents themselves are told who they are (character flavor stays in conversational prose only — never in code, commits, or workflow verdicts).
@@ -139,7 +178,7 @@ It's cosmetic and **off by default** — a plain `whisper collab mount` rolls no
 
 ## Learn more
 
-- [Workflows](docs/workflows.md) — how to use the five workflows well: choosing between `spec-driven-development`, `quick-task`, `ralph-loop`, `complex-bug-fixing`, and `deliberation`, and authoring the spec, task brief, goal, bug report, or seed that drives the run.
+- [Workflows](docs/workflows.md) — how to use the five workflows well: choosing between `spec-driven-development`, `quick-task`, `ralph-loop`, `complex-bug-fixing`, and `deliberation`, authoring the spec, task brief, goal, bug report, or seed that drives the run, and running an approved spec in the background with `whisper auto-run`.
 - [Concepts](docs/concepts.md) — the mental model: baton handoff, real mounted sessions, supervised autonomy, workflow-first execution.
 - [Relay & handoff flows](docs/relay-handoff-flows.md) — the complete handoff state machine, capture-status table, hotkey reference, per-step verdicts, and troubleshooting.
 - [Evaluator configuration](docs/evaluator-configuration.md) — required credentials and options for the LLM evaluator that gates workflows.
