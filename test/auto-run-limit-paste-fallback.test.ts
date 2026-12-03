@@ -425,3 +425,54 @@ describe("limit screen on a paste-fallback handoff under pause", () => {
 		});
 	});
 });
+
+describe("notice-to-paste fallback during a limit hold", () => {
+	it("holds the paste while the resumed agent has not continued, then pastes once it has", async () => {
+		process.env.AI_WHISPER_AUTO_RUN_ID = RUN_ID;
+		const broker = bootBroker();
+		const { handoff } = await unfetchedPastReminder(broker);
+		const id = handoff.handoffId;
+		const agent = handoff.targetAgent as AutoRunAgent;
+		// The host resumed the workflow at the reset time; the agent is still on its limit screen.
+		runEvent("limit_wait", agent, Date.now() - 60_000);
+		runEvent("limit_resumed", agent);
+		const { relay, submitted, local } = makeRelay(broker, {
+			currentAgent: handoff.targetAgent,
+			deliveryMode: "notice",
+			eventPathEnabled: true,
+		});
+
+		await relay.checkIdleActions(IDLE_MS);
+		await relay.checkIdleActions(IDLE_MS);
+
+		expect(submitted).toEqual([]);
+		expect(rawRow(broker, id).delivery_path).toBe("notice");
+		expect(local.filter((line) => line.includes("paste fallback held"))).toEqual([
+			`[ai-whisper] ${id} paste fallback held — auto-run limit wait\r\n`,
+		]);
+
+		// The agent works again: the hold ends and the ladder pastes on the next idle tick.
+		runEvent("limit_agent_continued", agent);
+		await relay.checkIdleActions(IDLE_MS);
+
+		expect(submitted).toEqual([rawRow(broker, id).request_text]);
+		expect(rawRow(broker, id).delivery_path).toBe("paste");
+	});
+
+	it("pastes as before for the other agent", async () => {
+		process.env.AI_WHISPER_AUTO_RUN_ID = RUN_ID;
+		const broker = bootBroker();
+		const { handoff } = await unfetchedPastReminder(broker);
+		runEvent("limit_wait", otherAgent(handoff.targetAgent as AutoRunAgent));
+		const { relay, submitted } = makeRelay(broker, {
+			currentAgent: handoff.targetAgent,
+			deliveryMode: "notice",
+			eventPathEnabled: true,
+		});
+
+		await relay.checkIdleActions(IDLE_MS);
+
+		expect(rawRow(broker, handoff.handoffId).delivery_path).toBe("paste");
+		expect(submitted).toHaveLength(1);
+	});
+});

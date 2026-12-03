@@ -564,6 +564,52 @@ describe("limit controller", () => {
 		expect(types()).toEqual(["limit_wait", "limit_resumed"]);
 	});
 
+	it("a workflow resumed by someone else during the wait ends the wait without a resume call or a nudge", async () => {
+		const h = makeHarness();
+		await hitLimit(h);
+		expect(h.status.value).toBe("paused");
+		h.advance(TICK_MS);
+		await h.tick();
+		// The operator resumes the paused workflow by hand, well before the reset time.
+		h.status.value = "running";
+		h.advance(TICK_MS);
+		await h.tick();
+		expect(h.resumeWorkflow).not.toHaveBeenCalled();
+		expect(readRunEvents(RUN_ID).at(-1)).toMatchObject({ type: "limit_resumed", agent: "claude", by: "external" });
+		expect(inLimitWait(readRunEvents(RUN_ID))).toBe(false);
+		h.advance(LIMIT_NUDGE_AFTER_MS);
+		await h.tick();
+		expect(typed(h)).toEqual([]);
+		// Reaching the old reset time changes nothing.
+		h.advance(RESET_AT - h.clock.t);
+		await h.tick();
+		expect(h.resumeWorkflow).not.toHaveBeenCalled();
+	});
+
+	it("a halted workflow resumed by someone else during the wait ends the wait", async () => {
+		const h = makeHarness();
+		await hitLimit(h);
+		h.status.value = "halted";
+		h.advance(TICK_MS);
+		await h.tick();
+		h.status.value = "running";
+		h.advance(TICK_MS);
+		await h.tick();
+		expect(readRunEvents(RUN_ID).at(-1)).toMatchObject({ type: "limit_resumed", by: "external" });
+		expect(h.resumeWorkflow).not.toHaveBeenCalled();
+	});
+
+	it("a running status before the host's pause has shown does not end the wait", async () => {
+		const h = makeHarness();
+		// The pause call returns but the next snapshot still reads running (the broker has not caught up).
+		h.pauseWorkflow.mockImplementation(async () => {});
+		await hitLimit(h);
+		h.advance(TICK_MS);
+		await h.tick();
+		expect(types()).toEqual(["limit_wait"]);
+		expect(inLimitWait(readRunEvents(RUN_ID))).toBe(true);
+	});
+
 	it("does not resume a workflow that someone else paused", async () => {
 		const h = makeHarness();
 		h.status.value = "paused";
