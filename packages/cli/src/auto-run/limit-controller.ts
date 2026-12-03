@@ -154,6 +154,8 @@ type State =
 			targetMs: number;
 			/** Failed attempts to pause the workflow so far; 0 once paused or not needed. */
 			pauseFailures: number;
+			/** True once the workflow has been seen not running during this wait. */
+			stoppedSeen: boolean;
 	  }
 	/** After a resume, until the agent shows output of its own (`limit_agent_continued`). */
 	| { kind: "watching"; agent: AutoRunAgent; resumedAt: number; mayNudge: boolean };
@@ -248,6 +250,7 @@ export function createLimitController(deps: LimitControllerDeps): LimitControlle
 						? resetAt
 						: nowMs + LIMIT_PASSED_RESET_RETRY_MS,
 			pauseFailures: 0,
+			stoppedSeen: workflowWas !== "running",
 		};
 		state = wait;
 		if (workflowWas === "running") await pause(workflowId, wait);
@@ -309,6 +312,17 @@ export function createLimitController(deps: LimitControllerDeps): LimitControlle
 			}
 			event("limit_wait_expired", { agent: wait.agent, reason: LIMIT_EXPIRED_REASON });
 			state = { kind: "idle" };
+			return;
+		}
+		if (status !== "running") {
+			wait.stoppedSeen = true;
+		} else if (wait.stoppedSeen && wait.pauseFailures === 0) {
+			// Someone else resumed the workflow (an operator resume, or `workflow resume` by hand): the wait
+			// is over. Watched like any resume, so the mounts' capture hold ends when the agent continues; no
+			// nudge, since whoever resumed it is steering.
+			event("limit_resumed", { agent: wait.agent, by: "external" });
+			agentMemory(wait.agent).resumedAt = nowMs;
+			state = { kind: "watching", agent: wait.agent, resumedAt: nowMs, mayNudge: false };
 			return;
 		}
 		if (nowMs < wait.targetMs) {
