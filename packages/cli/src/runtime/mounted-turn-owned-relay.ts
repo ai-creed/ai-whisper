@@ -542,6 +542,7 @@ export function createMountedTurnOwnedRelay(input: {
 		return ` (fallback ${counted + (includeThis ? 1 : 0)} in ${workflowId})`;
 	}
 
+	const pasteHeldAnnounced = new Set<string>();
 	// Notice never fetched after the reminder: paste the stored request as today.
 	async function pasteNoticeFallback(handoffId: string): Promise<void> {
 		const control = input.broker.control;
@@ -550,6 +551,15 @@ export function createMountedTurnOwnedRelay(input: {
 		if (state === null || state.fetchedAt !== null || state.deliveryPath !== "notice") return;
 		const handoff = control.getRelayHandoff(handoffId);
 		if (!handoff || handoff.status !== "accepted") return;
+		// An auto-run agent still on its usage-limit screen would only answer the paste with the limit
+		// again. The ladder offers the fallback again on every idle tick, so it lands once the hold ends.
+		if (inAutoRunLimitWait(input.currentAgent)) {
+			if (!pasteHeldAnnounced.has(handoffId)) {
+				pasteHeldAnnounced.add(handoffId);
+				input.writeLocalMessage(`[ai-whisper] ${handoffId} paste fallback held — auto-run limit wait\r\n`);
+			}
+			return;
+		}
 		// The broker switches notice→paste only while the request is unfetched, in
 		// the same UPDATE; paste only when that switch landed.
 		if (!(control.markHandoffDeliveryPath?.({ handoffId, path: "paste" }) ?? false)) return;
