@@ -121,6 +121,43 @@ for something you saw; write down what you did not get to.
   Expect: workflow canceled, pair shut down, worktree, branch and run folder
   still present, `wait` exits 11.
 
+## Workflow types (happy paths)
+
+One real run per workflow type, run one at a time from a scratch repo with a
+scratch `AI_WHISPER_STATE_ROOT`. Each must end `done` (`wait` exits 0), and
+`whisper auto-run list` must show the run's type. Refusals, the quick-task
+brief preflight, halt paths and old-record compatibility are unit-tested and
+not part of this smoke.
+
+- [ ] **SDD regression.** `whisper auto-run start --spec <spec> --name <n>` with
+  no `--type`. Expect: `done`, branch `feat/<n>`, type shown as `sdd`.
+- [ ] **quick-task.** `--type quick-task --spec <four-section brief>`.
+  Expect: `start` accepts the brief, `done`, branch `feat/<n>`.
+- [ ] **complex-bug-fixing.** `--type complex-bug-fixing --spec <bug report>`
+  for a seeded bug. Expect: `done`, branch `fix/<n>`, phases diagnosis →
+  fix-and-verify → post-mortem, a reproduction test committed before the fix,
+  and the diagnosis and post-mortem under `.ai-whisper/bugfix/<workflow id>/`.
+- [ ] **ralph-loop.** `--type ralph-loop --spec <goal with completion criteria>`.
+  Expect: `done` after one or more iterations, branch `feat/<n>`.
+
+### Result, 2026-12-03
+
+Fixtures: `~/Dev/aiw-smoke`, branch `smoke/workflow-types` (`specs/a-slugify.md`,
+`tasks/q-clamp.md`, `bugs/median.md` with a seeded `src/median.js`,
+`goals/strings.md`), run against the `feat/auto-run-workflow-types` build.
+
+| Run | Type shown | Outcome | Branch | Evidence |
+|---|---|---|---|---|
+| `s-sdd` | `sdd` | done | `feat/s-sdd` | plan + slugify commits; `npm test` 6 pass |
+| `s-quick` | `quick-task` | done in 6 min | `feat/s-quick` | 1 commit, approved in round 2; `npm test` 6 pass |
+| `s-bug` | `complex-bug-fixing` | done in 10 min | `fix/s-bug` | repro test commit, then fix; `npm test` 8 pass; caller array not mutated |
+| `s-ralph` | `ralph-loop` | done in 11 min | `feat/s-ralph` | 4 iterations, one findings round; `npm test` 9 pass |
+
+Not related to workflow types: `s-sdd` stalled twice in a usage-limit wait
+(codex) because the next reset time rolled forward a day; the supervisor
+unpaused it with `whisper workflow resume`. Tracked as a separate
+limit-reset bug fix.
+
 ## After the run
 
 - Nothing was merged or pushed; the branches and worktrees are for you to review.
