@@ -30,7 +30,10 @@ export async function runAutoRunResume(input: {
 
 	const record = resolveRun(input.run);
 	const events = readRunEvents(record.runId);
-	if (inLimitWait(events)) {
+	// The operator may override a limit wait (for example after checking the provider is free again); the
+	// host sees the workflow running and ends its wait. The supervisor leaves limit waits to the host.
+	const limitWait = inLimitWait(events);
+	if (limitWait && supervisor) {
 		throw new Error(
 			`auto-run ${record.name} is waiting for a usage limit to reset; the host resumes it.`,
 		);
@@ -48,7 +51,14 @@ export async function runAutoRunResume(input: {
 		throw new Error(`auto-run ${record.name} has no live pair; restart it before resuming.`);
 	}
 	const workflow = observation.workflow;
-	if (workflow?.status !== "halted") {
+	if (limitWait) {
+		// A limit wait pauses a running workflow, or holds one that halted on the limit.
+		if (workflow?.status !== "paused" && workflow?.status !== "halted") {
+			throw new Error(
+				`auto-run ${record.name} is not paused or halted (workflow is ${workflow?.status ?? "not started"}).`,
+			);
+		}
+	} else if (workflow?.status !== "halted") {
 		throw new Error(
 			`auto-run ${record.name} is not halted (workflow is ${workflow?.status ?? "not started"}).`,
 		);

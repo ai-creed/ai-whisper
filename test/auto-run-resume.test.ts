@@ -119,12 +119,50 @@ describe("auto-run resume", () => {
 		await expect(resume({}, snapshot(), true).promise).rejects.toThrow("--reason is required");
 	});
 
-	it("refuses while the run waits for a usage limit", async () => {
+	it("refuses a supervisor resume while the run waits for a usage limit", async () => {
 		appendRunEvent("ar_20261129120000_0a1", { at: T0, type: "limit_wait" });
 		const { promise } = resume();
 		await expect(promise).rejects.toThrow(
 			"auto-run nightly is waiting for a usage limit to reset; the host resumes it.",
 		);
+	});
+
+	it("an operator resume during a limit wait resumes the paused workflow and records operator_resume", async () => {
+		appendRunEvent("ar_20261129120000_0a1", { at: T0, type: "limit_wait", agent: "codex" });
+		const { promise, resumeWorkflow } = resume(
+			{ by: "operator", message: "The limit has reset; continue." },
+			snapshot({ status: "paused", haltReason: null }),
+			true,
+		);
+		await expect(promise).resolves.toBe("Resumed auto-run nightly with the operator's decision.");
+		expect(resumeWorkflow).toHaveBeenCalledWith(
+			expect.objectContaining({ runId: "ar_20261129120000_0a1" }),
+			"The limit has reset; continue.",
+		);
+		expect(readRunEvents("ar_20261129120000_0a1").at(-1)).toMatchObject({
+			type: "operator_resume",
+			message: "The limit has reset; continue.",
+		});
+	});
+
+	it("an operator resume during a limit wait also resumes a halted workflow", async () => {
+		appendRunEvent("ar_20261129120000_0a1", { at: T0, type: "limit_wait", agent: "codex" });
+		const { promise, resumeWorkflow } = resume({ by: "operator" }, snapshot(), true);
+		await expect(promise).resolves.toBe("Resumed auto-run nightly with the operator's decision.");
+		expect(resumeWorkflow).toHaveBeenCalledTimes(1);
+	});
+
+	it("an operator resume during a limit wait refuses a workflow that is already running", async () => {
+		appendRunEvent("ar_20261129120000_0a1", { at: T0, type: "limit_wait", agent: "codex" });
+		const { promise, resumeWorkflow } = resume(
+			{ by: "operator" },
+			snapshot({ status: "running", haltReason: null }),
+			true,
+		);
+		await expect(promise).rejects.toThrow(
+			"auto-run nightly is not paused or halted (workflow is running).",
+		);
+		expect(resumeWorkflow).not.toHaveBeenCalled();
 	});
 
 	it("refuses when the run has no live pair, after the limit-wait check and before the halted check", async () => {
