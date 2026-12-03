@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **An auto-run no longer waits a day when a usage limit shows up again just after its reset.** Providers name the reset only to the minute, so a limit seen again seconds after the resume, or a repaint of the old message, named a time that had just passed, and the host rolled it to the same time tomorrow. A reset time that passed at most 15 minutes ago is now kept, and the host retries 2 minutes later instead of waiting until the next day. The first resume still happens at the reset time itself.
+
 ## [0.18.0] - 2026-12-01
 
 ### Added
