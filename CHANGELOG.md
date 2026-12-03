@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`whisper auto-run start --type`: auto-run is no longer SDD only.** `--type` accepts `spec-driven-development` (the default), `quick-task`, `complex-bug-fixing` and `ralph-loop`; `deliberation` and unknown types are refused with a message naming the accepted types. `--spec` is the input file for every type. For `quick-task`, `start` runs the task-brief validator and refuses a failing brief, printing every violation, before any worktree, branch or run record exists. The default branch is `fix/<name>` for `complex-bug-fixing` and `feat/<name>` otherwise; `--branch` overrides. Run records without a type read as SDD. `list` shows the type and the `log` kickoff line names the type and its input. Bundled skill `ai-whisper-auto-run` 0.6.0 picks the workflow type, writes the input file from a ticket, starts runs without asking when you delegated, and judges halts per type.
 
+### Fixed
+
+- **An auto-run no longer waits a day when a usage limit shows up again just after its reset.** Providers name the reset only to the minute, so a limit seen again seconds after the resume, or a repaint of the old message, named a time that had just passed, and the host rolled it to the same time tomorrow. A reset time that passed at most 15 minutes ago is now kept, and the host retries 2 minutes later instead of waiting until the next day. The first resume still happens at the reset time itself.
+
 ## [0.18.0] - 2026-12-01
 
 ### Added

@@ -61,6 +61,11 @@ const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 // anything else returns null so the host falls back to its fixed retry.
 const RESET_TIME = /(?:try again at|resets?(?: at)?)\s+(?:(sun|mon|tue|wed|thu|fri|sat)[a-z]*\.?\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s*\(([A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)*)\))?/i;
 const DAY_MS = 86_400_000;
+/**
+ * A reset time this recently past is kept rather than rolled to the next day. Providers name the reset
+ * only to the minute and can show the limit again just after it, or repaint the old message.
+ */
+export const RECENT_RESET_WINDOW_MS = 15 * 60_000;
 
 interface ZoneParts {
 	year: number;
@@ -108,7 +113,10 @@ function zonedInstant(timeZone: string | undefined, year: number, month: number,
 	return guess;
 }
 
-/** Epoch ms of the next occurrence after nowMs of the reset time in a limit message, or null when none parses. */
+/**
+ * Epoch ms of the reset time in a limit message: its next occurrence, or one that passed at most
+ * RECENT_RESET_WINDOW_MS ago. Null when none parses.
+ */
 export function parseResetTime(detail: string, nowMs: number): number | null {
 	const m = RESET_TIME.exec(detail);
 	if (!m) return null;
@@ -128,11 +136,11 @@ export function parseResetTime(detail: string, nowMs: number): number | null {
 	try {
 		const tz = zone || undefined;
 		const now = zoneParts(nowMs, tz);
-		for (let ahead = 0; ahead <= 7; ahead++) {
+		for (let ahead = -1; ahead <= 7; ahead++) {
 			const date = new Date(Date.UTC(now.year, now.month - 1, now.day) + ahead * DAY_MS);
 			if (weekday !== null && date.getUTCDay() !== weekday) continue;
 			const at = zonedInstant(tz, date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate(), hour, minute);
-			if (at > nowMs) return at;
+			if (at >= nowMs - RECENT_RESET_WINDOW_MS) return at;
 		}
 	} catch {
 		return null;

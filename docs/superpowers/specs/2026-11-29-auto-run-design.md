@@ -269,7 +269,7 @@ Both providers continue by themselves when their limit resets: the CLI gives the
 
 1. It records a `limit wait` event with the agent and the reset time worked out from the message.
 2. It pauses the workflow if it is running. A paused workflow sends no reminders and does not escalate for idleness.
-3. It waits until the reset time, judged by the wall clock so that a sleeping laptop does not stretch the wait. With no readable reset time it retries every 15 minutes.
+3. It waits until the reset time, judged by the wall clock so that a sleeping laptop does not stretch the wait. With no readable reset time it retries every 15 minutes. A reset time that passed at most 15 minutes ago is kept rather than rolled to the next day, and the host then retries 2 minutes after the limit was seen: providers name the reset only to the minute and can show the limit again, or repaint the old message, just after it (added 2026-12-03 after two smoke runs waited a day for a reset that had already happened).
 4. It resumes the workflow and records `resumed after limit reset`. It types nothing: the agent picks its interrupted handoff up again by itself, and a reply that arrives while the workflow is still paused is held and evaluated after the resume.
 5. **Fallback.** If the limited agent's terminal shows no new output for 10 minutes after the resume, the host types one fixed line into it, once, saying the limit has reset and the agent should continue what it was doing and hand back as instructed, and records a `limit nudge` event. This covers a provider version that does not continue by itself. If the limit in fact still holds, the agent answers the line with the limit message and a new wait starts.
 
