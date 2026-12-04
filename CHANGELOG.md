@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-04
+
 ### Added
 
 - **`whisper auto-run start --type`: auto-run is no longer SDD only.** `--type` accepts `spec-driven-development` (the default), `quick-task`, `complex-bug-fixing` and `ralph-loop`; `deliberation` and unknown types are refused with a message naming the accepted types. `--spec` is the input file for every type. For `quick-task`, `start` runs the task-brief validator and refuses a failing brief, printing every violation, before any worktree, branch or run record exists. The default branch is `fix/<name>` for `complex-bug-fixing` and `feat/<name>` otherwise; `--branch` overrides. Run records without a type read as SDD. `list` shows the type and the `log` kickoff line names the type and its input. Bundled skill `ai-whisper-auto-run` 0.6.0 picks the workflow type, writes the input file from a ticket, starts runs without asking when you delegated, and judges halts per type.
@@ -830,6 +832,7 @@ Requires `@ai-creed/ai-ezio` ≥ 0.2.0-beta.4 (the `@ai-ezio/surface` slash seam
   (Claude + Codex) driven by structured workflows, with npm metadata
   (description, repository, homepage).
 
+[0.19.0]: https://github.com/ai-creed/ai-whisper/releases/tag/v0.19.0
 [0.18.0]: https://github.com/ai-creed/ai-whisper/releases/tag/v0.18.0
 [0.17.0]: https://github.com/ai-creed/ai-whisper/releases/tag/v0.17.0
 [0.16.0]: https://github.com/ai-creed/ai-whisper/releases/tag/v0.16.0
