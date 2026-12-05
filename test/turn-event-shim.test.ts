@@ -1,11 +1,21 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { createServer, type Server } from "node:net";
-import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { createServer, type Server, type Socket } from "node:net";
+import { execFileSync, spawn } from "node:child_process";
+import {
+	closeSync,
+	constants as fsConstants,
+	mkdtempSync,
+	mkdirSync,
+	openSync,
+	readFileSync,
+	readdirSync,
+	writeSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { realpathSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { CLAUDE_DENY_MESSAGE } from "../packages/cli/src/bin/turn-event-shim-deny.ts";
 
 // Workspace-id mirror so the test computes the same socket the shim will target.
 function wsId(cwd: string): string {
@@ -29,7 +39,10 @@ describe("turn-event-shim", () => {
 	let server: Server | undefined;
 	afterEach(() => server?.close());
 
-	it("forwards the raw claude payload in an envelope to the mount socket and writes an arrival log", async () => {
+	it.each([
+		{ label: "without --event", event: undefined },
+		{ label: "with --event Stop", event: "Stop" },
+	])("forwards the raw claude payload in an envelope to the mount socket and writes an arrival log ($label)", async ({ event }) => {
 		const stateRoot = mkdtempSync(join(tmpdir(), "aiw-shim-"));
 		const socketsDir = join(stateRoot, "sockets");
 		const logsDir = join(stateRoot, "logs");
@@ -68,6 +81,7 @@ describe("turn-event-shim", () => {
 					socketsDir,
 					"--log-dir",
 					logsDir,
+					...(event ? ["--event", event] : []),
 				],
 				{ stdio: ["pipe", "inherit", "inherit"] },
 			);
@@ -96,6 +110,8 @@ describe("turn-event-shim", () => {
 				.last_assistant_message,
 		).toBe("done");
 		expect(envelope.receivedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+		if (event) expect(envelope).toHaveProperty("event", event);
+		else expect(envelope).not.toHaveProperty("event");
 
 		// An arrival log line was appended.
 		const logFile = readdirSync(logsDir).find((f) => f.startsWith("turn-events-"));
@@ -226,5 +242,190 @@ describe("turn-event-shim", () => {
 		// The event is dropped (nothing to route to), but the decision hook must
 		// STILL emit allow on the early-exit path — else PreToolUse blocks agy.
 		expect(stdoutBuf).toContain('{"decision":"allow"}');
+	});
+
+	describe("claude --deny", () => {
+		// Spawn slack on top of the shim's 300 ms watchdog.
+		const DENY_BUDGET_MS = 450;
+		const expectedDeny = {
+			hookSpecificOutput: {
+				hookEventName: "PermissionRequest",
+				decision: { behavior: "deny", message: CLAUDE_DENY_MESSAGE, interrupt: false },
+			},
+		};
+
+		function denyDirs(cwd?: string) {
+			const stateRoot = mkdtempSync(join(tmpdir(), "aiw-shim-deny-"));
+			const socketsDir = join(stateRoot, "sockets");
+			mkdirSync(socketsDir, { recursive: true });
+			const ws = cwd ?? realpathSync(mkdtempSync(join(tmpdir(), "aiw-ws-")));
+			return {
+				socketsDir,
+				logsDir: join(stateRoot, "logs"),
+				cwd: ws,
+				sockPath: join(socketsDir, `${wsId(ws)}-claude.sock`),
+			};
+		}
+
+		function permissionPayload(cwd: string): string {
+			return JSON.stringify({
+				cwd,
+				hook_event_name: "PermissionRequest",
+				tool_name: "Bash",
+				tool_input: { command: "rm -rf x" },
+			});
+		}
+
+		function listen(sockPath: string, onConn: (conn: Socket) => void): Promise<void> {
+			return new Promise<void>((resolve) => {
+				server = createServer(onConn);
+				server.listen(sockPath, resolve);
+			});
+		}
+
+		function runDeny(opts: {
+			socketsDir: string;
+			logsDir: string;
+			payload: string;
+			endStdin?: boolean;
+			stdout?: number;
+		}): Promise<{ code: number | null; stdout: string; ms: number }> {
+			return new Promise((resolve, reject) => {
+				const started = performance.now();
+				const child = spawn(
+					process.execPath,
+					[
+						"--experimental-strip-types",
+						shimPath,
+						"--provider",
+						"claude",
+						"--socket-dir",
+						opts.socketsDir,
+						"--log-dir",
+						opts.logsDir,
+						"--event",
+						"PermissionRequest",
+						"--deny",
+					],
+					{ stdio: ["pipe", opts.stdout ?? "pipe", "inherit"] },
+				);
+				const stdin = child.stdin!;
+				let stdout = "";
+				child.stdout?.on("data", (d: Buffer) => (stdout += d.toString("utf8")));
+				stdin.write(opts.payload);
+				if (opts.endStdin !== false) stdin.end();
+				child.on("exit", (code) => {
+					const ms = performance.now() - started;
+					stdin.destroy();
+					// Let the stdout pipe drain into the buffer before resolving.
+					setImmediate(() => resolve({ code, stdout, ms }));
+				});
+				child.on("error", reject);
+			});
+		}
+
+		it("denies within budget and forwards the PermissionRequest envelope", async () => {
+			const dirs = denyDirs();
+			const received: string[] = [];
+			await listen(dirs.sockPath, (conn) => {
+				let buf = "";
+				conn.on("data", (d) => (buf += d.toString("utf8")));
+				conn.on("end", () => received.push(buf));
+			});
+
+			const result = await runDeny({ ...dirs, payload: permissionPayload(dirs.cwd) });
+			await new Promise((r) => setTimeout(r, 100));
+
+			expect(result.code).toBe(0);
+			expect(result.ms).toBeLessThan(DENY_BUDGET_MS);
+			expect(JSON.parse(result.stdout)).toEqual(expectedDeny);
+			expect(received).toHaveLength(1);
+			const envelope = JSON.parse(received[0]!) as { provider: string; event: string; raw: string };
+			expect(envelope.provider).toBe("claude");
+			expect(envelope.event).toBe("PermissionRequest");
+			expect((JSON.parse(envelope.raw) as { tool_name: string }).tool_name).toBe("Bash");
+		});
+
+		it("denies within budget when no mount socket exists", async () => {
+			const dirs = denyDirs();
+			const result = await runDeny({ ...dirs, payload: permissionPayload(dirs.cwd) });
+			expect(result.code).toBe(0);
+			expect(result.ms).toBeLessThan(DENY_BUDGET_MS);
+			expect(JSON.parse(result.stdout)).toEqual(expectedDeny);
+		});
+
+		it("denies within budget when the socket accepts but never reads", async () => {
+			const dirs = denyDirs();
+			const held: Socket[] = [];
+			await listen(dirs.sockPath, (conn) => {
+				conn.pause();
+				held.push(conn);
+			});
+			try {
+				const result = await runDeny({ ...dirs, payload: permissionPayload(dirs.cwd) });
+				expect(result.code).toBe(0);
+				expect(result.ms).toBeLessThan(DENY_BUDGET_MS);
+				expect(JSON.parse(result.stdout)).toEqual(expectedDeny);
+			} finally {
+				for (const conn of held) conn.destroy();
+			}
+		});
+
+		it("denies within budget when stdin is held open", async () => {
+			const dirs = denyDirs();
+			const result = await runDeny({
+				...dirs,
+				payload: permissionPayload(dirs.cwd),
+				endStdin: false,
+			});
+			expect(result.code).toBe(0);
+			expect(result.ms).toBeLessThan(DENY_BUDGET_MS);
+			expect(JSON.parse(result.stdout)).toEqual(expectedDeny);
+		});
+
+		// macOS only: there, Node writes to a pipe stdout asynchronously, so a full
+		// pipe leaves the write callback pending and the watchdog must exit 1. On
+		// Linux pipe stdout is written synchronously and a full pipe blocks the
+		// event loop; Claude's hook timeout + onFailure "block" covers that case.
+		it.runIf(process.platform === "darwin")(
+			"exits 1 within budget when the decision cannot be flushed",
+			async () => {
+				const dirs = denyDirs();
+				const fifo = join(mkdtempSync(join(tmpdir(), "aiw-fifo-")), "stdout");
+				execFileSync("mkfifo", [fifo]);
+				// Read end first (non-blocking, so it does not wait for a writer), and never read.
+				const readFd = openSync(fifo, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK);
+				const writeFd = openSync(fifo, fsConstants.O_WRONLY | fsConstants.O_NONBLOCK);
+				try {
+					const chunk = Buffer.alloc(4096, "x");
+					for (;;) {
+						try {
+							writeSync(writeFd, chunk);
+						} catch (err) {
+							if ((err as NodeJS.ErrnoException).code === "EAGAIN") break;
+							throw err;
+						}
+					}
+					for (;;) {
+						try {
+							writeSync(writeFd, chunk, 0, 1);
+						} catch (err) {
+							if ((err as NodeJS.ErrnoException).code === "EAGAIN") break;
+							throw err;
+						}
+					}
+					const result = await runDeny({
+						...dirs,
+						payload: permissionPayload(dirs.cwd),
+						stdout: writeFd,
+					});
+					expect(result.code).toBe(1);
+					expect(result.ms).toBeLessThan(DENY_BUDGET_MS);
+				} finally {
+					closeSync(writeFd);
+					closeSync(readFd);
+				}
+			},
+		);
 	});
 });

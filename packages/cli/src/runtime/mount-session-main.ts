@@ -413,6 +413,8 @@ export function createMountSessionRuntime(input: {
 						shimPath,
 						socketsDir,
 						logsDir,
+						turnEvents: true,
+						permissions: "off",
 					});
 					_turnEventsInjection = { claudeSettingsFile: settingsFile };
 				} else if (input.target === "codex") {
