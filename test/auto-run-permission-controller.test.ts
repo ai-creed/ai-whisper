@@ -248,6 +248,25 @@ describe("createPermissionController", () => {
 		expect(w.haltForRecovery).toHaveBeenCalledTimes(2);
 	});
 
+	it("logs, rather than throws, when recording the halt fails", async () => {
+		const w = makeWorld([waiting(1)]);
+		const controller = createPermissionController({
+			runId: RUN_ID,
+			now: () => w.clock.t,
+			haltForRecovery: w.haltForRecovery,
+			lastTurnChangeAt: w.lastTurnChangeAt,
+			readEvents: () => w.events,
+			appendEvent: (event) => {
+				if (event.status === "done") throw new Error("disk full");
+				w.events.push(event);
+			},
+			log: w.log,
+		});
+		await expect(controller.tick(w.ctx())).resolves.toBeUndefined();
+		expect(w.haltForRecovery).toHaveBeenCalledTimes(1);
+		expect(w.log).toHaveBeenCalledWith(expect.stringContaining("disk full"));
+	});
+
 	it("skips the tick and logs when the turn-change lookup fails, then retries", async () => {
 		const w = makeWorld([denied(1, "rm x"), denied(2, "rm y"), denied(3, "rm z")]);
 		w.lastTurnChangeAt.mockImplementationOnce(() => {

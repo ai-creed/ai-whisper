@@ -33,7 +33,7 @@ describe("createPermissionSink", () => {
 				agentId: null,
 				subject: "rm x",
 			});
-			expect(typeof appended[0]!.event.at).toBe("string");
+			expect(appended[0]!.event.at).toBe(AT);
 			expect(waiting).toEqual([]);
 		});
 

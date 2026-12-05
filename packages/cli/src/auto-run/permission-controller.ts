@@ -89,15 +89,20 @@ export function createPermissionController(deps: PermissionControllerDeps): Perm
 	const log = (line: string): void => deps.log?.(line);
 	let ticking = false;
 
+	/** A failed write is logged, never thrown: the host loop must outlive a disk error. */
 	const record = (plan: HaltPlan, status: PermissionHaltStatus): void => {
-		appendEvent({
-			at: new Date(deps.now()).toISOString(),
-			type: "permission_halt",
-			reason: plan.reason,
-			kind: plan.kind,
-			eventIndex: plan.eventIndex,
-			status,
-		});
+		try {
+			appendEvent({
+				at: new Date(deps.now()).toISOString(),
+				type: "permission_halt",
+				reason: plan.reason,
+				kind: plan.kind,
+				eventIndex: plan.eventIndex,
+				status,
+			});
+		} catch (error) {
+			log(`permission halt: recording the ${status} halt failed: ${errorText(error)}`);
+		}
 	};
 
 	/** The halt the events call for, if any; a waiting prompt goes before denials. Throws if the turn lookup fails. */

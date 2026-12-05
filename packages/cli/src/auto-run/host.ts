@@ -70,6 +70,25 @@ export interface HostTickContext {
 	lastOutputAt(agent: AutoRunAgent): number;
 }
 
+/**
+ * Runs each tick in turn, each in its own try/catch: a tick that throws is logged and never skips
+ * the ticks after it or ends the host loop.
+ */
+export function isolatedTicks(
+	ticks: ReadonlyArray<{ name: string; tick: (ctx: HostTickContext) => Promise<void> | void }>,
+	log: (line: string) => void,
+): (ctx: HostTickContext) => Promise<void> {
+	return async (ctx) => {
+		for (const { name, tick } of ticks) {
+			try {
+				await tick(ctx);
+			} catch (error) {
+				log(`${name} tick failed: ${error instanceof Error ? error.message : String(error)}`);
+			}
+		}
+	};
+}
+
 export type HostExit =
 	| "done"
 	| "canceled"
