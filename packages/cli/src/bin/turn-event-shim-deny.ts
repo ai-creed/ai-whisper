@@ -24,9 +24,11 @@ function extractCwd(raw: string): string {
 	}
 }
 
-function logArrival(logDir: string, entry: Record<string, unknown>): void {
+// Awaited before the forward reports done, so process.exit cannot cut it off;
+// the watchdog still bounds the total time.
+function logArrival(logDir: string, entry: Record<string, unknown>): Promise<void> {
 	const ts = String(entry["ts"]);
-	mkdir(logDir, { recursive: true })
+	return mkdir(logDir, { recursive: true })
 		.then(() =>
 			appendFile(
 				join(logDir, `turn-events-${ts.slice(0, 10)}.jsonl`),
@@ -110,7 +112,7 @@ async function forward(
 		wid = "";
 	}
 	if (!wid) {
-		log("", "error", raw.length);
+		await log("", "error", raw.length);
 		return;
 	}
 	const socketPath = join(opts.socketDir, `${wid}-${provider}.sock`);
@@ -121,9 +123,8 @@ async function forward(
 		const done = (result: "ok" | "refused" | "error") => {
 			if (settled) return;
 			settled = true;
-			log(socketPath, result, out.length);
 			sock.end();
-			resolve();
+			void log(socketPath, result, out.length).then(resolve);
 		};
 		sock.on("connect", () => {
 			sock.write(out, (err) => done(err ? "error" : "ok"));

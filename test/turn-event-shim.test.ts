@@ -245,8 +245,10 @@ describe("turn-event-shim", () => {
 	});
 
 	describe("claude --deny", () => {
-		// Spawn slack on top of the shim's 300 ms watchdog.
-		const DENY_BUDGET_MS = 450;
+		// Budgets are net of node startup (see baselineMs): the normal path finishes
+		// inside the 300 ms watchdog; watchdog-bound cases get 100 ms slack on it.
+		const NORMAL_BUDGET_MS = 300;
+		const WATCHDOG_BUDGET_MS = 400;
 		const expectedDeny = {
 			hookSpecificOutput: {
 				hookEventName: "PermissionRequest",
@@ -283,7 +285,38 @@ describe("turn-event-shim", () => {
 			});
 		}
 
-		function runDeny(opts: {
+		function spawnMs(args: string[]): Promise<number> {
+			return new Promise((resolve, reject) => {
+				const started = performance.now();
+				const child = spawn(process.execPath, args, { stdio: "ignore" });
+				child.on("exit", () => resolve(performance.now() - started));
+				child.on("error", reject);
+			});
+		}
+
+		// Median wall time of a bare strip-types node, sampled right before the
+		// shim run so both see the same machine load.
+		async function baselineMs(): Promise<number> {
+			const samples: number[] = [];
+			for (let i = 0; i < 3; i++) {
+				samples.push(await spawnMs(["--experimental-strip-types", "-e", ""]));
+			}
+			return samples.sort((a, b) => a - b)[1]!;
+		}
+
+		async function runDeny(opts: {
+			socketsDir: string;
+			logsDir: string;
+			payload: string;
+			endStdin?: boolean;
+			stdout?: number;
+		}): Promise<{ code: number | null; stdout: string; netMs: number }> {
+			const baseline = await baselineMs();
+			const result = await spawnDeny(opts);
+			return { code: result.code, stdout: result.stdout, netMs: result.ms - baseline };
+		}
+
+		function spawnDeny(opts: {
 			socketsDir: string;
 			logsDir: string;
 			payload: string;
@@ -337,7 +370,7 @@ describe("turn-event-shim", () => {
 			await new Promise((r) => setTimeout(r, 100));
 
 			expect(result.code).toBe(0);
-			expect(result.ms).toBeLessThan(DENY_BUDGET_MS);
+			expect(result.netMs).toBeLessThan(NORMAL_BUDGET_MS);
 			expect(JSON.parse(result.stdout)).toEqual(expectedDeny);
 			expect(received).toHaveLength(1);
 			const envelope = JSON.parse(received[0]!) as { provider: string; event: string; raw: string };
@@ -350,8 +383,18 @@ describe("turn-event-shim", () => {
 			const dirs = denyDirs();
 			const result = await runDeny({ ...dirs, payload: permissionPayload(dirs.cwd) });
 			expect(result.code).toBe(0);
-			expect(result.ms).toBeLessThan(DENY_BUDGET_MS);
+			expect(result.netMs).toBeLessThan(NORMAL_BUDGET_MS);
 			expect(JSON.parse(result.stdout)).toEqual(expectedDeny);
+			const logFile = readdirSync(dirs.logsDir).find((f) => f.startsWith("turn-events-"));
+			expect(logFile).toBeDefined();
+			const logLine = JSON.parse(
+				readFileSync(join(dirs.logsDir, logFile!), "utf8").trim(),
+			) as { provider: string; event: string; connect: string };
+			expect(logLine).toMatchObject({
+				provider: "claude",
+				event: "PermissionRequest",
+				connect: "refused",
+			});
 		});
 
 		it("denies within budget when the socket accepts but never reads", async () => {
@@ -364,7 +407,7 @@ describe("turn-event-shim", () => {
 			try {
 				const result = await runDeny({ ...dirs, payload: permissionPayload(dirs.cwd) });
 				expect(result.code).toBe(0);
-				expect(result.ms).toBeLessThan(DENY_BUDGET_MS);
+				expect(result.netMs).toBeLessThan(NORMAL_BUDGET_MS);
 				expect(JSON.parse(result.stdout)).toEqual(expectedDeny);
 			} finally {
 				for (const conn of held) conn.destroy();
@@ -379,7 +422,7 @@ describe("turn-event-shim", () => {
 				endStdin: false,
 			});
 			expect(result.code).toBe(0);
-			expect(result.ms).toBeLessThan(DENY_BUDGET_MS);
+			expect(result.netMs).toBeLessThan(WATCHDOG_BUDGET_MS);
 			expect(JSON.parse(result.stdout)).toEqual(expectedDeny);
 		});
 
@@ -420,7 +463,7 @@ describe("turn-event-shim", () => {
 						stdout: writeFd,
 					});
 					expect(result.code).toBe(1);
-					expect(result.ms).toBeLessThan(DENY_BUDGET_MS);
+					expect(result.netMs).toBeLessThan(WATCHDOG_BUDGET_MS);
 				} finally {
 					closeSync(writeFd);
 					closeSync(readFd);
