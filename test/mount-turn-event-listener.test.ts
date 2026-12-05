@@ -7,6 +7,7 @@ import {
 	createTurnEventListener,
 	sweepOrphanSockets,
 } from "../packages/cli/src/runtime/mount-turn-event-listener.ts";
+import type { PermissionObservation } from "../packages/cli/src/runtime/permission-observation.ts";
 import type { TurnEvent } from "../packages/cli/src/runtime/turn-event.ts";
 
 function sendEnvelope(socketPath: string, envelope: unknown): Promise<void> {
@@ -72,6 +73,69 @@ describe("mount-turn-event-listener", () => {
 		await listener.close();
 		close = undefined;
 		expect(existsSync(listener.socketPath)).toBe(false);
+	});
+
+	it("routeStop:false drops Stop but still reports permission observations", async () => {
+		const socketsDir = mkdtempSync(join(tmpdir(), "aiw-listen-perm-"));
+		const events: TurnEvent[] = [];
+		const perms: PermissionObservation[] = [];
+		const listener = await createTurnEventListener({
+			socketsDir,
+			workspaceId: "wsp1",
+			provider: "claude",
+			routeStop: false,
+			permissionsMode: "deny",
+			onEvent: (e) => events.push(e),
+			onPermission: (o) => perms.push(o),
+		});
+		close = listener.close;
+		await sendEnvelope(listener.socketPath, {
+			provider: "claude",
+			event: "Stop",
+			raw: JSON.stringify({ cwd: "/r", last_assistant_message: "x" }),
+			receivedAt: "2026-06-11T00:00:00.000Z",
+		});
+		await sendEnvelope(listener.socketPath, {
+			provider: "claude",
+			event: "PermissionRequest",
+			raw: JSON.stringify({ tool_name: "Bash", tool_input: { command: "rm x" } }),
+			receivedAt: "2026-06-11T00:00:01.000Z",
+		});
+		await new Promise((r) => setTimeout(r, 50));
+		expect(events).toHaveLength(0);
+		expect(perms).toHaveLength(1);
+		expect(perms[0]).toMatchObject({ kind: "denied", tool: "Bash", subject: "rm x" });
+	});
+
+	it("routeStop default still routes Stop and legacy envelopes, never permission envelopes", async () => {
+		const socketsDir = mkdtempSync(join(tmpdir(), "aiw-listen-stop-"));
+		const events: TurnEvent[] = [];
+		const listener = await createTurnEventListener({
+			socketsDir,
+			workspaceId: "wsp2",
+			provider: "claude",
+			onEvent: (e) => events.push(e),
+		});
+		close = listener.close;
+		await sendEnvelope(listener.socketPath, {
+			provider: "claude",
+			event: "Stop",
+			raw: JSON.stringify({ cwd: "/r", last_assistant_message: "one" }),
+			receivedAt: "2026-06-11T00:00:00.000Z",
+		});
+		await sendEnvelope(listener.socketPath, {
+			provider: "claude",
+			raw: JSON.stringify({ cwd: "/r", last_assistant_message: "legacy" }),
+			receivedAt: "2026-06-11T00:00:01.000Z",
+		});
+		await sendEnvelope(listener.socketPath, {
+			provider: "claude",
+			event: "PermissionRequest",
+			raw: JSON.stringify({ tool_name: "Bash", tool_input: { command: "ls" } }),
+			receivedAt: "2026-06-11T00:00:02.000Z",
+		});
+		await new Promise((r) => setTimeout(r, 50));
+		expect(events.map((e) => e.message)).toEqual(["one", "legacy"]);
 	});
 
 	it("dispatches agy envelopes through AgyEventReceiver (turn-end → onEvent, heartbeat → onActivity)", async () => {
