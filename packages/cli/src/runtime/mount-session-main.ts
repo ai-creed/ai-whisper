@@ -30,7 +30,8 @@ import {
 	resolveClaudePermissionsMode,
 	type ClaudePermissionsMode,
 } from "./turn-events-config.js";
-import type { PermissionObservation } from "./permission-observation.js";
+import { createPermissionSink } from "./permission-sink.js";
+import { appendRunEvent } from "../auto-run/run-store.js";
 import {
 	createTurnEventListener,
 	type TurnEventListener,
@@ -402,12 +403,15 @@ export function createMountSessionRuntime(input: {
 				(input.target === "claude" && (input.turnEventsEnablement?.claude ?? false)) ||
 				(input.target === "codex" && (input.turnEventsEnablement?.codex ?? false)) ||
 				(input.target === "agy" && (input.turnEventsEnablement?.agy ?? false));
+			const mountEnv = input.env ?? process.env;
 			const permissionsMode: ClaudePermissionsMode =
-				input.target === "claude"
-					? resolveClaudePermissionsMode(input.env ?? process.env)
-					: "off";
-			// Placeholder sink; replaced by the real permission handling in a later task.
-			const permissionSink = (_obs: PermissionObservation): void => {};
+				input.target === "claude" ? resolveClaudePermissionsMode(mountEnv) : "off";
+			const permissionSink = createPermissionSink({
+				autoRunId: mountEnv.AI_WHISPER_AUTO_RUN_ID || null,
+				appendRunEvent,
+				onForegroundWaiting: () => {},
+			});
+			const denyCommandOverride = mountEnv.AI_WHISPER_TEST_CLAUDE_DENY_COMMAND || undefined;
 			let _turnEventsInjection:
 				| { claudeSettingsFile?: string; codexNotify?: string[] }
 				| undefined;
@@ -426,6 +430,7 @@ export function createMountSessionRuntime(input: {
 						logsDir,
 						turnEvents: _eventEnabled,
 						permissions: permissionsMode,
+						...(denyCommandOverride !== undefined ? { denyCommandOverride } : {}),
 					});
 					_turnEventsInjection = { claudeSettingsFile: settingsFile };
 				} else if (input.target === "codex") {

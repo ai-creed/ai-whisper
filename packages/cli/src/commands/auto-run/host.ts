@@ -4,6 +4,7 @@ import { join } from "node:path";
 import * as pty from "node-pty";
 import { runAutoRunHost, type HostPty } from "../../auto-run/host.js";
 import { createLimitController } from "../../auto-run/limit-controller.js";
+import { createPermissionController } from "../../auto-run/permission-controller.js";
 import {
 	isRunId,
 	readRunEvents,
@@ -148,6 +149,13 @@ export async function runAutoRunHostCommand(
 		...(nudgeAfterMs !== undefined ? { nudgeAfterMs } : {}),
 		...(resetAfterMs !== undefined ? { resetAfterMs } : {}),
 	});
+	const permissions = createPermissionController({
+		runId,
+		now: () => Date.now(),
+		haltForRecovery,
+		lastTurnChangeAt: (workflowId) => reader.readLastTurnChangeAt(workflowId),
+		log,
+	});
 	try {
 		const exit = await runAutoRunHost({
 			runId,
@@ -167,7 +175,10 @@ export async function runAutoRunHostCommand(
 			stopKeepsCollab: () => stopKeepsCollabFor(runId),
 			mode: opts.restart ? "restart" : "start",
 			onOutput: (agent, chunk) => limits.feed(agent, chunk),
-			onTick: (ctx) => limits.tick(ctx),
+			onTick: async (ctx) => {
+				await limits.tick(ctx);
+				await permissions.tick(ctx);
+			},
 			haltForRecovery,
 			resumeWorkflow,
 		});

@@ -65,6 +65,39 @@ describe("turn-events config injection", () => {
     expect(hooks["Stop"]).toBeDefined();
   });
 
+  it("a test deny-command override replaces only the deny hook's command", () => {
+    const stateRoot = mkdtempSync(join(tmpdir(), "aiw-cfg-"));
+    const write = (permissions: ClaudePermissionsMode) =>
+      (
+        JSON.parse(
+          readFileSync(
+            writeClaudeSettingsFile({
+              stateRoot,
+              workspaceId: "ws1",
+              shimPath: "/bin/shim",
+              socketsDir: "/s",
+              logsDir: "/l",
+              turnEvents: true,
+              permissions,
+              denyCommandOverride: "sh -c 'sleep 5'",
+            }),
+            "utf8",
+          ),
+        ) as { hooks: Hooks }
+      ).hooks;
+    const hooks = write("deny");
+    expect(hooks["PermissionRequest"]![0]).toEqual({
+      matcher: "*",
+      hooks: [{ type: "command", command: "sh -c 'sleep 5'", timeout: 2, onFailure: "block" }],
+    });
+    expect(hooks["Notification"]![0]!.hooks[0]!.command).toContain("--event Notification");
+    expect(hooks["Stop"]![0]!.hooks[0]!.command).toContain("--event Stop");
+    // Signal mode has no deny hook, so the override changes nothing there.
+    expect(write("signal")["PermissionRequest"]![0]!.hooks[0]!.command).toContain(
+      "--event PermissionRequest",
+    );
+  });
+
   it("signal mode forwards PermissionRequest without deciding it", () => {
     const hooks = writeSettings(true, "signal");
     const request = hooks["PermissionRequest"]![0]!.hooks[0]!;

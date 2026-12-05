@@ -23,6 +23,8 @@ export function writeClaudeSettingsFile(input: {
 	logsDir: string;
 	turnEvents: boolean;
 	permissions: ClaudePermissionsMode;
+	/** Test-only (AI_WHISPER_TEST_CLAUDE_DENY_COMMAND): replaces the deny hook's command, nothing else. */
+	denyCommandOverride?: string;
 }): string {
 	const dir = join(input.stateRoot, "providers", "claude");
 	mkdirSync(dir, { recursive: true });
@@ -42,7 +44,7 @@ export function writeClaudeSettingsFile(input: {
 					{
 						type: "command",
 						command: deny
-							? `${command("PermissionRequest")} --deny`
+							? (input.denyCommandOverride ?? `${command("PermissionRequest")} --deny`)
 							: command("PermissionRequest"),
 						timeout: 2,
 						...(deny ? { onFailure: "block" } : {}),
