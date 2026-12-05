@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { getInteractiveSessionExecArgsForTarget } from "../packages/cli/src/runtime/providers.ts";
 import { createMountSessionRuntime } from "../packages/cli/src/runtime/mount-session-main.ts";
 import { createMountedTurnOwnedRelay } from "../packages/cli/src/runtime/mounted-turn-owned-relay.ts";
 import { createCli } from "../packages/cli/src/create-cli.ts";
@@ -526,7 +527,12 @@ describe("mount session runtime — claude permission wiring", () => {
 			const settings = file
 				? (JSON.parse(readFileSync(file, "utf8")) as { hooks: Record<string, unknown> })
 				: undefined;
-			return { listenerInput, settingsFile: file, settings };
+			return {
+				listenerInput,
+				settingsFile: file,
+				settings,
+				sessionTurnEvents: sessionInput?.turnEvents,
+			};
 		} finally {
 			vi.useRealTimers();
 			if (prevRoot === undefined) delete process.env["AI_WHISPER_STATE_ROOT"];
@@ -543,6 +549,10 @@ describe("mount session runtime — claude permission wiring", () => {
 		expect(r.listenerInput?.["routeStop"]).toBe(false);
 		expect(r.listenerInput?.["permissionsMode"]).toBe("deny");
 		expect(r.settingsFile).toBeTruthy();
+		// The mount hands turnEvents to the session factory, which builds argv from it.
+		expect(getInteractiveSessionExecArgsForTarget("claude", r.sessionTurnEvents)).toEqual(
+			expect.arrayContaining(["--settings", r.settingsFile!]),
+		);
 		expect(Object.keys(r.settings!.hooks).sort()).toEqual(
 			["Notification", "PermissionRequest"],
 		);

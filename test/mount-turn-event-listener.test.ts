@@ -131,7 +131,14 @@ describe("mount-turn-event-listener", () => {
 		await sendEnvelope(listener.socketPath, {
 			provider: "claude",
 			event: "PermissionRequest",
-			raw: JSON.stringify({ tool_name: "Bash", tool_input: { command: "ls" } }),
+			// cwd + last_assistant_message make this parseable as a turn event, so
+			// only the classifier keeps it out of onEvent.
+			raw: JSON.stringify({
+				cwd: mkdtempSync(join(tmpdir(), "aiw-perm-cwd-")),
+				last_assistant_message: "perm",
+				tool_name: "Bash",
+				tool_input: { command: "ls" },
+			}),
 			receivedAt: "2026-06-11T00:00:02.000Z",
 		});
 		await new Promise((r) => setTimeout(r, 50));

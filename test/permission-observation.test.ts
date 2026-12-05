@@ -79,6 +79,13 @@ describe("createLatestRequestTracker", () => {
 			subject: "/f",
 		});
 	});
+	it("waiting does not mix its own agent id into a prior request", () => {
+		const t = createLatestRequestTracker("deny");
+		t.observe(req("Bash", "rm x"), "t1");
+		expect(
+			t.observe({ kind: "permission-waiting", agentId: "ag9" }, "t2"),
+		).toMatchObject({ agentId: null, tool: "Bash" });
+	});
 	it("deny mode: waiting without a prior request has no details", () => {
 		const t = createLatestRequestTracker("deny");
 		expect(t.observe(waiting, "t")).toMatchObject({

@@ -101,7 +101,7 @@ export function createLatestRequestTracker(mode: "deny" | "signal"): {
 				return {
 					kind: "waiting",
 					tool: latest?.tool ?? null,
-					agentId: latest?.agentId ?? cls.agentId,
+					agentId: latest ? latest.agentId : cls.agentId,
 					subject: latest?.subject ?? null,
 					receivedAt,
 				};
