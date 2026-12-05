@@ -409,7 +409,10 @@ export function createMountSessionRuntime(input: {
 			const permissionSink = createPermissionSink({
 				autoRunId: mountEnv.AI_WHISPER_AUTO_RUN_ID || null,
 				appendRunEvent,
-				onForegroundWaiting: () => {},
+				// The relay is created after the sink; resolved lazily at call time.
+				onForegroundWaiting: (reason) => {
+					void turnRelay?.escalateForPermissionPrompt(reason).catch(() => {});
+				},
 			});
 			const denyCommandOverride = mountEnv.AI_WHISPER_TEST_CLAUDE_DENY_COMMAND || undefined;
 			let _turnEventsInjection:

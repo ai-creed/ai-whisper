@@ -249,4 +249,56 @@ describe("notice-path relay", () => {
 		expect(manualRow.status).toBe("accepted");
 		expect(manualRow.delivery_path).toBeNull();
 	});
+
+	describe("escalateForPermissionPrompt", () => {
+		const REASON = "blocked on a Claude Code permission prompt (main: Bash: rm x)";
+
+		async function acceptedNotice(fetched: boolean) {
+			const broker = bootBroker();
+			const { handoff, workflowId } = await startPendingWorkflow(broker);
+			const id = handoff.handoffId;
+			broker.control.claimWorkflowNotice({ handoffId: id, now: isoAgo(5 * 60_000) });
+			if (fetched) {
+				broker.control.fetchWorkflowHandoff({
+					handoffId: id,
+					collabId: COLLAB,
+					callerAgent: handoff.targetAgent,
+					now: isoAgo(4 * 60_000),
+				});
+			}
+			const spy = vi.spyOn(broker.control, "escalateNoticeHandoff");
+			const made = makeRelay(broker, {
+				currentAgent: handoff.targetAgent,
+				deliveryMode: "notice",
+			});
+			return { broker, id, workflowId, spy, ...made };
+		}
+
+		it("escalates a fetched notice handoff and types nothing", async () => {
+			const { broker, id, workflowId, spy, relay, submitted } = await acceptedNotice(true);
+			await expect(relay.escalateForPermissionPrompt(REASON)).resolves.toBe("escalated");
+			expect(spy).toHaveBeenCalledWith(expect.objectContaining({ handoffId: id, reason: REASON }));
+			expect(broker.control.getWorkflow(workflowId)?.haltReason).toBe(REASON);
+			expect(submitted).toEqual([]);
+		});
+
+		it("reports no-handoff when the notice was never fetched", async () => {
+			const { spy, relay, submitted } = await acceptedNotice(false);
+			await expect(relay.escalateForPermissionPrompt(REASON)).resolves.toBe("no-handoff");
+			expect(spy).not.toHaveBeenCalled();
+			expect(submitted).toEqual([]);
+		});
+
+		it("reports no-handoff when nothing is accepted", async () => {
+			const broker = bootBroker();
+			const spy = vi.spyOn(broker.control, "escalateNoticeHandoff");
+			const { relay, submitted } = makeRelay(broker, {
+				currentAgent: "claude",
+				deliveryMode: "notice",
+			});
+			await expect(relay.escalateForPermissionPrompt(REASON)).resolves.toBe("no-handoff");
+			expect(spy).not.toHaveBeenCalled();
+			expect(submitted).toEqual([]);
+		});
+	});
 });

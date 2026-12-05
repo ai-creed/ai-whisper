@@ -72,6 +72,12 @@ describe("createPermissionSink", () => {
 		});
 	});
 
+	it("never reports a waiting prompt to the foreground inside an auto-run", () => {
+		const { sink, waiting } = sinkFor("ar_1");
+		sink(obs({ kind: "waiting" }));
+		expect(waiting).toEqual([]);
+	});
+
 	describe("outside an auto-run", () => {
 		it("reports a waiting prompt to the foreground with its details", () => {
 			const { sink, appended, waiting } = sinkFor(null);

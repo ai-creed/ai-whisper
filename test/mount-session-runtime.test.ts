@@ -252,6 +252,7 @@ describe("mount session runtime — idle timer", () => {
 			declinePendingHandoff: vi.fn(),
 			deferPendingHandoff: vi.fn(),
 			handBackTo: vi.fn(),
+			escalateForPermissionPrompt: vi.fn(async () => "no-handoff" as const),
 			handleOwnerDisconnect: vi.fn(),
 			handleOwnerInput: vi.fn(async () => false),
 		});

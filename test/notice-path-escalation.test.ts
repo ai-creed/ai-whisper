@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hasInFlightAcceptedHandoffForWorkflow } from "../packages/broker/src/storage/repositories/relay-handoff-repository.ts";
+import { createNoticePathDriver } from "../packages/cli/src/runtime/notice-path-driver.ts";
 import {
 	type Broker,
 	COLLAB,
@@ -141,5 +142,70 @@ describe("an escalated notice handoff ends the handoff", () => {
 		expect(broker.control.getWorkflow(workflowId)?.haltReason ?? null).not.toBe(
 			"late escalation",
 		);
+	});
+});
+
+describe("escalateNow (foreground permission prompt)", () => {
+	const REASON = "blocked on a Claude Code permission prompt (main: Bash: rm x)";
+
+	function fakeDriver(escalate: () => { action: string }) {
+		const escalateNoticeHandoff = vi.fn(escalate);
+		const local: string[] = [];
+		const submitUserInput = vi.fn(() => Promise.resolve());
+		const pasteFallback = vi.fn(() => Promise.resolve());
+		const copyFallback = vi.fn(() => Promise.resolve());
+		let nowMs = Date.parse("2026-12-06T10:00:00.000Z");
+		const driver = createNoticePathDriver({
+			broker: {
+				control: { getRelayHandoff: () => null, escalateNoticeHandoff },
+			},
+			currentAgent: "claude",
+			strict: false,
+			capMs: 900_000,
+			writeLocalMessage: (text) => local.push(text),
+			submitUserInput,
+			pasteFallback,
+			copyFallback,
+			now: () => new Date(nowMs),
+		});
+		return {
+			driver,
+			escalateNoticeHandoff,
+			local,
+			submitUserInput,
+			pasteFallback,
+			copyFallback,
+			advance: (ms: number) => {
+				nowMs += ms;
+			},
+		};
+	}
+
+	it("escalates with the reason and writes the pane line, typing nothing", async () => {
+		const f = fakeDriver(() => ({ action: "escalated" }));
+		await expect(f.driver.escalateNow("ho_1", REASON)).resolves.toBe(true);
+		expect(f.escalateNoticeHandoff).toHaveBeenCalledWith(
+			expect.objectContaining({ handoffId: "ho_1", reason: REASON }),
+		);
+		expect(f.local).toEqual([
+			`[ai-whisper] ⚠ ho_1 ${REASON} — escalating for operator review\r\n`,
+		]);
+		expect(f.submitUserInput).not.toHaveBeenCalled();
+		expect(f.pasteFallback).not.toHaveBeenCalled();
+		expect(f.copyFallback).not.toHaveBeenCalled();
+	});
+
+	it("returns false on a throwing broker and backs off for 30 s", async () => {
+		const f = fakeDriver(() => {
+			throw new Error("db locked");
+		});
+		await expect(f.driver.escalateNow("ho_1", REASON)).resolves.toBe(false);
+		expect(f.escalateNoticeHandoff).toHaveBeenCalledTimes(1);
+		f.advance(10_000);
+		await expect(f.driver.escalateNow("ho_1", REASON)).resolves.toBe(false);
+		expect(f.escalateNoticeHandoff).toHaveBeenCalledTimes(1);
+		f.advance(21_000);
+		await f.driver.escalateNow("ho_1", REASON);
+		expect(f.escalateNoticeHandoff).toHaveBeenCalledTimes(2);
 	});
 });
