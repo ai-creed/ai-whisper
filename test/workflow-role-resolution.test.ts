@@ -68,34 +68,34 @@ describe("resolveRoleBindings", () => {
 });
 
 describe("parseCallerAgent", () => {
-	it("accepts claude/codex/ezio", () => {
+	it("accepts claude/codex/agy", () => {
 		expect(parseCallerAgent("claude")).toBe("claude");
 		expect(parseCallerAgent("codex")).toBe("codex");
-		expect(parseCallerAgent("ezio")).toBe("ezio");
+		expect(parseCallerAgent("agy")).toBe("agy");
 	});
 
 	it("rejects anything else as null", () => {
-		for (const v of [undefined, "", "gpt", "Claude ", "both", "ezio "]) {
+		for (const v of [undefined, "", "gpt", "Claude ", "both", "agy "]) {
 			expect(parseCallerAgent(v)).toBeNull();
 		}
 	});
 });
 
 describe("resolveRoleBindings — bound-agent aware (M6)", () => {
-	it("ezio caller in an ezio+claude collab → implementer ezio, reviewer claude", () => {
+	it("agy caller in an agy+claude collab → implementer agy, reviewer claude", () => {
 		const r = resolveRoleBindings({
-			callerAgent: "ezio",
-			boundAgents: ["ezio", "claude"],
+			callerAgent: "agy",
+			boundAgents: ["agy", "claude"],
 		});
-		expect(r).toMatchObject({ implementer: "ezio", reviewer: "claude", source: "caller" });
+		expect(r).toMatchObject({ implementer: "agy", reviewer: "claude", source: "caller" });
 	});
 
-	it("explicit --implementer ezio fills reviewer from the other bound agent", () => {
+	it("explicit --implementer agy fills reviewer from the other bound agent", () => {
 		const r = resolveRoleBindings({
-			explicitImplementer: "ezio",
-			boundAgents: ["claude", "ezio"],
+			explicitImplementer: "agy",
+			boundAgents: ["claude", "agy"],
 		});
-		expect(r).toMatchObject({ implementer: "ezio", reviewer: "claude", source: "explicit" });
+		expect(r).toMatchObject({ implementer: "agy", reviewer: "claude", source: "explicit" });
 	});
 
 	it("codex/claude with no bindings still flips (fallback preserved)", () => {
@@ -105,13 +105,13 @@ describe("resolveRoleBindings — bound-agent aware (M6)", () => {
 		});
 	});
 
-	it("ezio with no bindings and no explicit partner throws (ambiguous)", () => {
-		expect(() => resolveRoleBindings({ callerAgent: "ezio" })).toThrow(/partner/i);
+	it("agy with no bindings and no explicit partner throws (ambiguous)", () => {
+		expect(() => resolveRoleBindings({ callerAgent: "agy" })).toThrow(/partner/i);
 	});
 
 	it("same agent for both roles is still rejected", () => {
 		expect(() =>
-			resolveRoleBindings({ explicitImplementer: "ezio", explicitReviewer: "ezio" }),
+			resolveRoleBindings({ explicitImplementer: "agy", explicitReviewer: "agy" }),
 		).toThrow(/cannot be the same/i);
 	});
 });

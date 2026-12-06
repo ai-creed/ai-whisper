@@ -26,7 +26,6 @@ export function runCompanionAgentLoop(input: {
 	const fallbackAgent: AgentType = (() => {
 		const family = input.provider.getIdentity().toolFamily;
 		if (family === "codex") return "codex";
-		if (family === "hax") return "ezio";
 		if (family === "antigravity") return "agy";
 		return "claude";
 	})();

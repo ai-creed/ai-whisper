@@ -218,8 +218,8 @@ describe("notice-path relay", () => {
 		expect(broker.control.getWorkflow(workflowId)?.status).toBe("halted");
 	});
 
-	it("ezio and manual handoffs keep today's path", async () => {
-		// native mode (ezio): the workflow request is pasted exactly as today.
+	it("native and manual handoffs keep today's path", async () => {
+		// native mode: the workflow request is pasted exactly as today.
 		const nativeBroker = bootBroker();
 		const { handoff } = await startPendingWorkflow(nativeBroker);
 		const native = makeRelay(nativeBroker, {

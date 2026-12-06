@@ -329,7 +329,7 @@ describe("notice-path fallbacks", () => {
 			expect(broker.control.countWorkflowFallbacks(workflowId)).toBe(1);
 		});
 
-		it("native for ezio", async () => {
+		it("native delivery mode", async () => {
 			const broker = bootBroker();
 			const { handoff } = await startPendingWorkflow(broker);
 			const id = handoff.handoffId;
@@ -342,9 +342,9 @@ describe("notice-path fallbacks", () => {
 			expect(submitted).toEqual([handoff.requestText]);
 			expect(rawRow(broker, id).delivery_path).toBe("native");
 
-			await relay.handbackResolvedContent("ezio handback content");
+			await relay.handbackResolvedContent("native handback content");
 			expect(rawRow(broker, id).capture_path).toBe("native");
-			expect(rawRow(broker, id).handback_text).toBe("ezio handback content");
+			expect(rawRow(broker, id).handback_text).toBe("native handback content");
 		});
 
 		it("a failing delivery-path record still completes the accept", async () => {

@@ -14,7 +14,7 @@ import { runDenyPath } from "./turn-event-shim-deny.ts";
 
 // Type-only import (erased at build/strip time) keeps the shim dependency-free
 // while using the canonical agent-type union (AgentType drift guard).
-type Provider = Exclude<AgentType, "ezio">;
+type Provider = AgentType;
 
 function arg(name: string): string | undefined {
 	const i = process.argv.indexOf(name);

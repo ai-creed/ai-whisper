@@ -1,7 +1,7 @@
 ---
 name: ai-whisper-plan-execution
 description: Use when executing an approved implementation plan as the implementer inside an active ai-whisper autonomous workflow (e.g. the SDD or quick-task plan-execution phase), never as the reviewer or for ad-hoc edits outside a workflow — subagent fan-out with model allocation where the harness supports it, disciplined inline execution otherwise; the workflow handoff prompt stays authoritative for WHAT to deliver and the handback contract.
-version: 0.2.0
+version: 0.2.1
 ---
 
 # ai-whisper-plan-execution
@@ -22,7 +22,7 @@ model allocation across dispatched subagents, and the two execution paths
 - The workflow's handoff prompt — authoritative for WHAT to deliver and the
   handback contract this skill's Output section must satisfy.
 - Whether the current harness supports subagent dispatch (e.g. Claude Code
-  does; Codex, ezio, agy do not) — determines Path A vs Path B.
+  does; Codex, agy do not) — determines Path A vs Path B.
 - Whether `superpowers:subagent-driven-development` is available in the
   session (checked only on Path A).
 
@@ -91,7 +91,7 @@ Invariants: **reviewer tier ≥ implementer tier, always.** On the **2nd
 failed review of the same task**, bump the task implementer one tier and
 pass the failure history into the new dispatch.
 
-### Path B — no subagent dispatch (e.g. Codex, ezio, agy)
+### Path B — no subagent dispatch (e.g. Codex, agy)
 
 Execute the plan inline: task-by-task in plan order, run per-task
 verification, commit as the plan specifies, and hand back per the workflow

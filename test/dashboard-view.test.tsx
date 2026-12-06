@@ -162,8 +162,8 @@ describe("cwd line + card height budget", () => {
 			cwd: "~/Dev/ai-14all/.worktrees/devel",
 			artifact: "docs/specs/2026-06-23-x-design.md",
 			events: [
-				{ step: "review", route: "ezio→claude", verdict: "pass" },
-				{ step: "draft", route: "claude→ezio", verdict: "-" },
+				{ step: "review", route: "agy→claude", verdict: "pass" },
+				{ step: "draft", route: "claude→agy", verdict: "-" },
 			],
 			...over,
 		});
@@ -186,7 +186,7 @@ describe("cwd line + card height budget", () => {
 	it("full card with no artifact and fewer than two events renders fewer lines, never more", () => {
 		const out = renderFull({
 			artifact: null,
-			events: [{ step: "review", route: "ezio→claude", verdict: "pass" }], // only 1
+			events: [{ step: "review", route: "agy→claude", verdict: "pass" }], // only 1
 		});
 		expect(cardContentLines(out)).toBeLessThan(CARD_HEIGHT.full - 2); // 4 — not padded
 	});
@@ -996,12 +996,12 @@ describe("Wall — artifact subline + started-at (Fix 2/3)", () => {
 							startIso: "2026-06-10T09:15:00.000Z",
 							elapsed: "1m23s",
 							agentHealth: [
-								{ agent: "ezio", health: "healthy" },
+								{ agent: "agy", health: "healthy" },
 								{ agent: "claude", health: "healthy" },
 							],
 							events: [
-								{ step: "review", route: "ezio→claude", verdict: "pass" },
-								{ step: "draft", route: "claude→ezio", verdict: "-" },
+								{ step: "review", route: "agy→claude", verdict: "pass" },
+								{ step: "draft", route: "claude→agy", verdict: "-" },
 							],
 						}),
 					],
@@ -1014,13 +1014,13 @@ describe("Wall — artifact subline + started-at (Fix 2/3)", () => {
 		expect(out).toContain("→ foo.md"); // basename only, no directory
 		expect(out).toContain("09:15"); // UTC HH:MM from startIso
 		expect(out).toContain("1m23s");
-		expect(out).toContain("ezio");
+		expect(out).toContain("agy");
 		expect(out).not.toContain("codex"); // no phantom agent anywhere on the card
 		// event tail reduced 2 → 1: only the most recent event row renders
 		expect(out).toContain("review");
-		expect(out).toContain("ezio→claude");
+		expect(out).toContain("agy→claude");
 		expect(out).not.toContain("draft");
-		expect(out).not.toContain("claude→ezio");
+		expect(out).not.toContain("claude→agy");
 	});
 
 	it("full card stays the same height with the artifact subline (event tail 2→1, no 5th line)", () => {
@@ -1037,8 +1037,8 @@ describe("Wall — artifact subline + started-at (Fix 2/3)", () => {
 								artifact,
 								startIso: "2026-06-10T09:15:00.000Z",
 								events: [
-									{ step: "review", route: "ezio→claude", verdict: "pass" },
-									{ step: "draft", route: "claude→ezio", verdict: "-" },
+									{ step: "review", route: "agy→claude", verdict: "pass" },
+									{ step: "draft", route: "claude→agy", verdict: "-" },
 								],
 							}),
 						],
@@ -1090,8 +1090,8 @@ describe("Wall — artifact subline + started-at (Fix 2/3)", () => {
 							label: "mylabel",
 							artifact: null,
 							events: [
-								{ step: "review", route: "ezio→claude", verdict: "pass" },
-								{ step: "draft", route: "claude→ezio", verdict: "-" },
+								{ step: "review", route: "agy→claude", verdict: "pass" },
+								{ step: "draft", route: "claude→agy", verdict: "-" },
 							],
 						}),
 					],
@@ -1180,8 +1180,8 @@ describe("Wall — artifact subline + started-at (Fix 2/3)", () => {
 							label: "mylabel",
 							artifact: "   ",
 							events: [
-								{ step: "review", route: "ezio→claude", verdict: "pass" },
-								{ step: "draft", route: "claude→ezio", verdict: "-" },
+								{ step: "review", route: "agy→claude", verdict: "pass" },
+								{ step: "draft", route: "claude→agy", verdict: "-" },
 							],
 						}),
 					],

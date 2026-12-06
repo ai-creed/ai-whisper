@@ -52,7 +52,7 @@ export function createLiveSessionRuntime(input: {
 	};
 	onActivity?: () => void;
 	/**
-	 * Protocol-native targets (ai-ezio) have no PTY to buffer/echo operator
+	 * Protocol-native targets have no PTY to buffer/echo operator
 	 * keystrokes, so without this each character is submitted as its own turn.
 	 * When true, plain passthrough input is accumulated with local echo and
 	 * submitted as a complete line on Enter (codex/claude PTY paths leave this
@@ -78,7 +78,7 @@ export function createLiveSessionRuntime(input: {
 		getError: getRelayDirectiveError,
 		isRelayDirective: (line) => parseRelayDirective(line) !== null,
 		isRelayPrefix: (line) =>
-			["@@codex", "@@claude", "@@ezio", "@@agy", "@@pull"].some(
+			["@@codex", "@@claude", "@@agy", "@@pull"].some(
 				(target) => target.startsWith(line) || line.startsWith(target),
 			),
 	});

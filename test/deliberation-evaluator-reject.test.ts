@@ -55,7 +55,7 @@ function mkCall(handbackText: string): EvaluatorCall {
 			rootRequestText: ROOT,
 			requestText: REQUEST,
 			handbackText,
-			senderAgent: "ezio",
+			senderAgent: "codex",
 			targetAgent: "claude",
 			roundNumber: 1,
 			maxRounds: 6,

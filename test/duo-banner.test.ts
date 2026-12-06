@@ -61,7 +61,6 @@ describe("renderVendorBanner", () => {
 	const cases: Array<[AgentType, string]> = [
 		["claude", "Claude"],
 		["codex", "Codex"],
-		["ezio", "Ezio"],
 		["agy", "Agy"],
 	];
 

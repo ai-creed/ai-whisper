@@ -146,7 +146,7 @@ describe("captureHandbackText — multi-write /copy signature (Claude Code)", ()
 	// /copy signature and uses it as the clean threshold; a foreign write (delta >
 	// signature) is still detected.
 	const claudeResponse =
-		"The implementation plan at /Users/x/ezio-smoke/docs/spec.plan.md is finalized with two TDD tasks covering the slugify pipeline and its edge cases.";
+		"The implementation plan at /Users/x/demo-smoke/docs/spec.plan.md is finalized with two TDD tasks covering the slugify pipeline and its edge cases.";
 
 	it("calibrates the signature from the first /copy and accepts it (delta 3, empty turnText)", async () => {
 		const db = freshDb();

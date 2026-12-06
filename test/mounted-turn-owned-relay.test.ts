@@ -1843,7 +1843,7 @@ describe("auto-handback retry on empty capture (Mode C)", () => {
 // reason today's classifier accepts the clip is the length fast-path.
 const BUG_20260606_INJECTED_REVIEW_REQUEST =
 	"Review the implementer's changes for this phase — the commits in 918ec23..HEAD " +
-	"on branch feat/ezio-surface-extraction. Inspect each diff hunk, check the new " +
+	"on branch feat/demo-surface-extraction. Inspect each diff hunk, check the new " +
 	"code against the spec acceptance criteria, run the project's verification and " +
 	"tests, and report whether the executed code is approved with any blocking findings.";
 const BUG_20260606_STALE_PLAN_REVIEW =

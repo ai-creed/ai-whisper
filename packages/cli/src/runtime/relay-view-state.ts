@@ -240,12 +240,11 @@ export type RelayViewState = {
 
 // `fmtDur` is already defined in this file (Task 4) — do NOT redefine it here.
 
-// Display order for the per-agent health dots: the driver agent (codex|ezio)
+// Display order for the per-agent health dots: the driver agent (codex)
 // first, then the implementer/reviewer agents (claude|agy|cursor). Stable
 // tiebreak by agentType keeps output deterministic.
 const AGENT_DISPLAY_RANK: Record<AgentType, number> = {
 	codex: 0,
-	ezio: 0,
 	claude: 1,
 	agy: 1,
 	cursor: 1,
@@ -411,7 +410,7 @@ export function buildRelayViewState(snap: RelayViewSnapshot): RelayViewState {
 	const turn = `${turnOwnerLabel} · waiting ${waitingLabel} · handoff ${snap.turn.handoffState}`;
 
 	// Bug A / agent identity: derive the health dots from the REAL session rows
-	// (so ezio shows and a never-present codex does not), filtering unknown
+	// (so a present agy shows and a never-present codex does not), filtering unknown
 	// agent types and sorting into canonical driver-first order. healthy → "●";
 	// degraded (alive but impaired) → "◐(degraded)"; offline → "●(dead)".
 	const agentHealth = snap.sessions

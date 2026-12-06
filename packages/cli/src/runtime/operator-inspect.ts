@@ -39,7 +39,7 @@ export function buildInspectSnapshot(input: {
 		: null;
 
 	// Always show the codex/claude baseline pair; additionally surface any other
-	// agent (ezio, agy) that has a binding in this collab.
+	// agent (agy, cursor) that has a binding in this collab.
 	const defaultPair: AgentType[] = ["codex", "claude"];
 	const boundExtras = (agentTypes as readonly AgentType[]).filter(
 		(at) => !defaultPair.includes(at) && bindings.some((b) => b.agentType === at),

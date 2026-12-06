@@ -407,7 +407,7 @@ export function createMountedTurnOwnedRelay(input: {
 	 *  tests drive the deadline with controlled time instead of a real timer.
 	 *  Default: setTimeout-based. */
 	scheduleWatchdog?: ((ms: number, onTimeout: () => void) => () => void) | undefined;
-	/** Protocol-native providers (ai-ezio) hand back via an explicit idle event
+	/** Protocol-native providers hand back via an explicit idle event
 	 *  (handbackResolvedContent), so the quiescence /copy auto-handback must be
 	 *  skipped. Auto-ACCEPT still runs — it is the delivery path. */
 	suppressQuiescenceHandback?: boolean;
@@ -416,7 +416,7 @@ export function createMountedTurnOwnedRelay(input: {
 	workspaceId?: string;
 	/** Whether the push-based turn-event path is enabled for this provider
 	 *  (claude/codex). Gates the /copy fallback in the suppressed idle branch so
-	 *  protocol-native ezio (suppress + no event path) keeps today's hard-return. */
+	 *  a protocol-native session (suppress + no event path) keeps the hard-return. */
 	eventPathEnabled?: boolean;
 	/** How a workflow request reaches the agent. "notice" types a one-line
 	 *  notice and the agent fetches the request itself; "paste" (default) and
@@ -770,7 +770,7 @@ export function createMountedTurnOwnedRelay(input: {
 
 		// Mid-composition shape guard (both providers): reject empty / drafting
 		// fragments → retry/defer to a later turn-complete, never deliver the
-		// scratchpad (the 2026-06-10 ezio halt class). On budget exhaustion, hand
+		// scratchpad (the 2026-06-10 mid-composition halt class). On budget exhaustion, hand
 		// control back to the proven /copy path (armCopyFallbackOnce).
 		if (isMidCompositionShape(event.message)) {
 			const verdict = event.message.trim().length === 0 ? "empty" : "mid_composition";
@@ -1620,56 +1620,6 @@ export function createMountedTurnOwnedRelay(input: {
 			return idleElapsedMs >= TURN_EVENT_NO_EVENT_GRACE_MS;
 		},
 
-		/** Persist an ezio turn-fidelity decision (spec §4.3 / §7) as a
-		 *  relay_turn_event_diagnostics row, so ezio's rejections/deferrals/
-		 *  deliveries are queryable in the SAME table as claude/codex. The ezio
-		 *  handler is protocol-native and has no TurnEvent, so this writes a minimal
-		 *  row keyed to the in-flight accepted handoff for workflow context. The
-		 *  mount registers this via interactiveSession.onFidelityDecision. */
-		recordEzioFidelityDecision(decision: {
-			action: "rejected_mid_composition" | "deferred_rearmed" | "delivered";
-			verdict: "clean" | "mid_composition" | "empty" | "superseded";
-			content: string;
-		}): void {
-			const accepted = getAcceptedHandoff();
-			const handoffId = accepted?.handoffId ?? null;
-			// Retain the candidate content as a (gated) sample so a rejected
-			// mid-composition fragment is queryable after the fact (spec §4.3/§7).
-			const samplesAllowed =
-				process.env["AI_WHISPER_NO_CAPTURE_SAMPLES"] !== "1";
-			const meta = handoffId
-				? (input.broker.control.getHandoffWithWorkflowMeta?.(handoffId) ?? null)
-				: null;
-			try {
-				input.broker.control.recordTurnEventDiagnostic?.({
-					receivedAt: new Date().toISOString(),
-					provider: "ezio",
-					workspaceId: input.workspaceId ?? "",
-					cwd: "",
-					sessionOrThreadId: null,
-					turnId: null,
-					workflowActive: meta?.workflowId != null,
-					collabId: input.collabId,
-					workflowId: meta?.workflowId ?? null,
-					chainId: meta?.chainId ?? null,
-					handoffId,
-					inputCorrelated: null,
-					containmentScore: null,
-					fidelityVerdict: decision.verdict,
-					deferCount: 0,
-					action: decision.action,
-					messageLen: decision.content.length,
-					messageSample: samplesAllowed
-						? decision.content.slice(0, 200)
-						: null,
-				});
-			} catch (err) {
-				console.warn(
-					`[ai-whisper] ezio fidelity diagnostic write failed: ${err instanceof Error ? err.message : String(err)}`,
-				);
-			}
-		},
-
 		async checkIdleActions(idleElapsedMs = 0) {
 			// Notice path: a pending workflow handoff gets a claimed one-line notice
 			// and an accepted notice handoff runs the ladder. The mount only calls
@@ -1713,7 +1663,7 @@ export function createMountedTurnOwnedRelay(input: {
 				return;
 			}
 			// Never capture a notice-path handoff through the legacy /copy ladder.
-			// Outside notice mode (kill switch, or ezio by misconfiguration) a notice
+			// Outside notice mode (kill switch) a notice
 			// handoff left by an earlier notice-mode mount is still driven by the
 			// ladder here, so it is never stranded.
 			if (noticeDriver.isNoticeHandoff(accepted.handoffId)) {
@@ -1729,10 +1679,10 @@ export function createMountedTurnOwnedRelay(input: {
 			}
 
 			if (input.suppressQuiescenceHandback) {
-				// Protocol-native sessions (ezio) suppress AND have no clipboard fallback —
+				// Protocol-native sessions suppress AND have no clipboard fallback —
 				// they deliver via their own handler (handbackResolvedContent). Only the
 				// turn-event providers (claude/codex, eventPathEnabled) may fall back to
-				// /copy. This preserves today's ezio behavior unchanged (hard return).
+				// /copy (hard return otherwise).
 				if (!input.eventPathEnabled) return;
 
 				// Turn-event path: the /copy quiescence handback is deferred — but NOT

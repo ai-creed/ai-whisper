@@ -1,5 +1,5 @@
 import { createBrokerRuntime, openDatabase } from "@ai-whisper/broker";
-import { createSessionId } from "@ai-whisper/shared";
+import { createSessionId, type AgentType } from "@ai-whisper/shared";
 import { createCliSessionId } from "../../packages/cli/src/runtime/id-factory.ts";
 import { resolveCollab } from "../../packages/cli/src/runtime/collab-resolver.ts";
 import { getSharedSqlitePath } from "../../packages/cli/src/runtime/state-root.ts";
@@ -14,7 +14,7 @@ export async function registerLaunchedBindings(input: {
 	workspaceRoot: string;
 	now: string;
 	/** Agents to bind; defaults to the codex/claude pair. */
-	agents?: readonly ("codex" | "claude" | "ezio")[];
+	agents?: readonly AgentType[];
 }) {
 	const db = openDatabase(getSharedSqlitePath());
 	let resolved;

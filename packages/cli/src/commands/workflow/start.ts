@@ -108,7 +108,7 @@ export async function runWorkflowStart(
 
 	const def = getWorkflowDefinition(deps.workflowType);
 	// The two agents actually bound in this collab; "the other role" is resolved
-	// from this set (replacement model), so ezio-replaces-codex pairs correctly.
+	// from this set (replacement model), so agy-replaces-codex pairs correctly.
 	const boundAgents = deps.broker.control
 		.listSessionBindings(deps.collabId)
 		.filter((b) => b.bindingState === "bound")
@@ -148,9 +148,10 @@ type Agent = AgentType;
 
 // Resolve "the other role's agent" from the agents actually bound in the collab.
 // Falls back to the literal codex<->claude flip ONLY when bindings don't yield a
-// distinct partner — preserving existing two-agent behavior and tests. ezio has
-// no literal partner, so an ezio role with no second bound agent is surfaced as
-// an explicit error rather than guessed (the replacement model needs both bound).
+// distinct partner — preserving existing two-agent behavior and tests. agy and
+// cursor have no literal partner, so such a role with no second bound agent is
+// surfaced as an explicit error rather than guessed (the replacement model needs
+// both bound).
 function otherAgent(a: Agent, boundAgents?: readonly Agent[]): Agent {
 	if (boundAgents) {
 		const partner = boundAgents.find((b) => b !== a);

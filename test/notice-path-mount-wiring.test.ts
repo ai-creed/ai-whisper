@@ -6,19 +6,17 @@ import {
 } from "../packages/cli/src/runtime/providers.ts";
 
 describe("getDeliveryModeForTarget", () => {
-	it("maps ezio to native and every other target to notice", () => {
-		expect(getDeliveryModeForTarget("ezio", {})).toBe("native");
+	it("maps every target to notice", () => {
 		for (const target of ["claude", "codex", "agy"] as const) {
 			expect(getDeliveryModeForTarget(target, {})).toBe("notice");
 		}
 	});
 
-	it("AI_WHISPER_NOTICE_PATH=off sends non-ezio targets to paste; ezio stays native", () => {
+	it("AI_WHISPER_NOTICE_PATH=off sends targets to paste", () => {
 		const env = { AI_WHISPER_NOTICE_PATH: "off" };
 		for (const target of ["claude", "codex", "agy"] as const) {
 			expect(getDeliveryModeForTarget(target, env)).toBe("paste");
 		}
-		expect(getDeliveryModeForTarget("ezio", env)).toBe("native");
 	});
 
 	it("other values of the kill switch do not disable the notice path", () => {
