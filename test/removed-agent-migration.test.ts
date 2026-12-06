@@ -234,11 +234,27 @@ describe("reads after migration", () => {
 		const listed = runWorkflowList({ broker }).map((w) => w.workflowId);
 		for (const l of ["a", "b", "c", "d", "e"] as const) expect(listed).toContain(s.ids[l]);
 
-		const inspected = await runWorkflowInspect({ broker, workflowId: s.ids.a });
-		expect(inspected.workflow.roleBindings.implementer).toBe("ezio");
-		expect(inspected.phaseRuns.some((r) => r.outcome === "escalated" && r.endedAt !== null)).toBe(
-			true,
-		);
+		const expected = {
+			a: { role: "implementer", status: "halted", haltReason: REMOVED_AGENT_HALT_REASON },
+			b: { role: "reviewer", status: "halted", haltReason: REMOVED_AGENT_HALT_REASON },
+			c: { role: "implementer", status: "halted", haltReason: REMOVED_AGENT_HALT_REASON },
+			d: { role: "implementer", status: "halted", haltReason: "old reason" },
+			e: { role: "implementer", status: "done", haltReason: undefined },
+		} as const;
+		for (const l of ["a", "b", "c", "d", "e"] as const) {
+			const want = expected[l];
+			const inspected = await runWorkflowInspect({ broker, workflowId: s.ids[l] });
+			expect(inspected.workflow.workflowId, l).toBe(s.ids[l]);
+			expect(inspected.workflow.status, l).toBe(want.status);
+			expect(inspected.workflow.roleBindings[want.role], l).toBe("ezio");
+			if (want.haltReason !== undefined) expect(inspected.workflow.haltReason, l).toBe(want.haltReason);
+			expect(inspected.phaseRuns.length, l).toBeGreaterThan(0);
+		}
+
+		const inspectedA = await runWorkflowInspect({ broker, workflowId: s.ids.a });
+		expect(
+			inspectedA.phaseRuns.some((r) => r.outcome === "escalated" && r.endedAt !== null),
+		).toBe(true);
 	});
 });
 

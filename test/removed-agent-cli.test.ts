@@ -148,6 +148,8 @@ describe("CLI rejects the removed agent at parse time", () => {
 			],
 		],
 		[["skill", "install", "--target", "ezio"]],
+		[["auto-run", "start", "--spec", "s.md", "--name", "n", "--implementer", "ezio"]],
+		[["auto-run", "start", "--spec", "s.md", "--name", "n", "--reviewer", "EZIO"]],
 	])("whisper %j", async (argv) => {
 		const cli = createCli();
 		const err = prepareCli(cli);
@@ -162,6 +164,18 @@ describe("CLI rejects the removed agent at parse time", () => {
 			expect(() => parseAgentArgument(value)).toThrow(REMOVED_AGENT_MESSAGE);
 		},
 	);
+
+	it("auto-run start keeps the choices error for other unknown agents", async () => {
+		const cli = createCli();
+		const err = prepareCli(cli);
+		await expect(
+			cli.parseAsync([
+				"node", "whisper", "auto-run", "start", "--spec", "s.md", "--name", "n", "--implementer", "gpt",
+			]),
+		).rejects.toBeTruthy();
+		expect(err.join("")).toContain("Allowed choices are claude, codex.");
+		expect(err.join("")).not.toContain(REMOVED_AGENT_MESSAGE);
+	});
 
 	it("parseAgentArgument returns other names unchanged", () => {
 		expect(parseAgentArgument("gpt")).toBe("gpt");

@@ -4,6 +4,7 @@ import type { AgentType } from "@ai-whisper/shared";
 import { createBrokerRuntime } from "@ai-whisper/broker";
 import { Argument, Command, InvalidArgumentError, Option } from "commander";
 import {
+	agentChoiceParser,
 	parseAgentArgument,
 	parseSkillTargetArgument,
 	SKILL_TARGET_CHOICES,
@@ -858,7 +859,9 @@ export function createCli(): Command {
 		.description("Run an ai-whisper workflow unattended in its own worktree");
 
 	const agentOption = (flags: string, description: string) =>
-		new Option(flags, description).choices([...AUTO_RUN_AGENTS]);
+		new Option(flags, description)
+			.choices([...AUTO_RUN_AGENTS])
+			.argParser(agentChoiceParser(AUTO_RUN_AGENTS));
 
 	autoRun
 		.command("start")

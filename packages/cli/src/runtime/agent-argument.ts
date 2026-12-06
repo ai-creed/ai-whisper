@@ -33,19 +33,22 @@ export const SKILL_TARGET_CHOICES: readonly string[] = [
 ];
 
 /**
- * `skill install --target` parser. Commander's argParser replaces the
- * `.choices()` parser, so the choices check is repeated here with
- * commander's own wording.
+ * argParser for an option limited to `choices`: rejects the removed agent
+ * first, then repeats the choices check with commander's own wording, because
+ * an argParser replaces the `.choices()` parser (help still lists the choices).
  */
-export function parseSkillTargetArgument(value: string): string {
-	parseAgentArgument(value);
-	if (!SKILL_TARGET_CHOICES.includes(value)) {
-		throw new InvalidArgumentError(
-			`Allowed choices are ${SKILL_TARGET_CHOICES.join(", ")}.`,
-		);
-	}
-	return value;
+export function agentChoiceParser(choices: readonly string[]): (value: string) => string {
+	return (value) => {
+		parseAgentArgument(value);
+		if (!choices.includes(value)) {
+			throw new InvalidArgumentError(`Allowed choices are ${choices.join(", ")}.`);
+		}
+		return value;
+	};
 }
+
+/** `skill install --target` parser. */
+export const parseSkillTargetArgument = agentChoiceParser(SKILL_TARGET_CHOICES);
 
 export function parseCompanionAgentArg(arg: string | undefined): AgentType {
 	if (arg !== undefined) rejectRemovedAgent(arg);
