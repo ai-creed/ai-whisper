@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type Database from "better-sqlite3";
-import { applyMigrations } from "../packages/broker/src/storage/apply-migrations.ts";
+import { applyMigrations, CURRENT_SCHEMA_VERSION } from "../packages/broker/src/storage/apply-migrations.ts";
 import { openDatabase } from "../packages/broker/src/storage/open-database.ts";
 import { handoffBackRelayTxn } from "../packages/broker/src/storage/repositories/relay-handoff-repository.ts";
 import {
@@ -130,7 +130,7 @@ describe("notice-path schema", () => {
 		expect(columnNames(db, "broker_daemon")).toContain("cli_version");
 		expect(columnNames(db, "session_binding")).toContain("turn_done_at");
 		expect(tableExists(db, "seat_turn_done")).toBe(false);
-		expect(db.pragma("user_version", { simple: true })).toBe(8);
+		expect(db.pragma("user_version", { simple: true })).toBe(CURRENT_SCHEMA_VERSION);
 	});
 
 	it("adds no collab_id table that installed 0.16.0 would not classify", () => {
@@ -142,12 +142,12 @@ describe("notice-path schema", () => {
 		expect(() => assertCollabTablesClassified(db)).not.toThrow();
 	});
 
-	it("adds columns to a DB already at user_version 8", () => {
+	it("adds columns to a DB already at the current user_version", () => {
 		const db = freshDb();
 		for (const c of NEW_HANDOFF_COLUMNS) db.exec(`ALTER TABLE relay_handoff DROP COLUMN ${c}`);
 		db.exec("ALTER TABLE broker_daemon DROP COLUMN cli_version");
 		db.exec("ALTER TABLE session_binding DROP COLUMN turn_done_at");
-		expect(db.pragma("user_version", { simple: true })).toBe(8);
+		expect(db.pragma("user_version", { simple: true })).toBe(CURRENT_SCHEMA_VERSION);
 
 		applyMigrations(db);
 
@@ -155,7 +155,7 @@ describe("notice-path schema", () => {
 		for (const c of NEW_HANDOFF_COLUMNS) expect(cols).toContain(c);
 		expect(columnNames(db, "broker_daemon")).toContain("cli_version");
 		expect(columnNames(db, "session_binding")).toContain("turn_done_at");
-		expect(db.pragma("user_version", { simple: true })).toBe(8);
+		expect(db.pragma("user_version", { simple: true })).toBe(CURRENT_SCHEMA_VERSION);
 	});
 });
 

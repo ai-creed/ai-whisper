@@ -47,6 +47,9 @@ export function createBrokerRuntime(input: BrokerConfig): BrokerRuntime {
 
 	const events = createBrokerEventBus();
 	const control = createControlService(db, events);
+	// Before the driver starts, so no workflow bound to a removed agent is still
+	// running when its first kickoff or sweep runs. Every runtime runs it.
+	control.haltWorkflowsWithRemovedRoles(new Date().toISOString());
 	const headReader = createWorkspaceHeadReader();
 	const workflowDriver = config.runWorkflowDriver
 		? createWorkflowDriver({

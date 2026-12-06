@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type { AgentType } from "@ai-whisper/shared";
+import {
+	type AgentType,
+	REMOVED_AGENT_HALT_REASON,
+	REMOVED_AGENT_MESSAGE,
+	findRemovedRoleBinding,
+	isRemovedAgentName,
+} from "@ai-whisper/shared";
 import type Database from "better-sqlite3";
 import { withHandbackFragment } from "./handback-fragment.js";
 import { getCollab } from "../storage/repositories/collab-repository.js";
@@ -1557,6 +1563,26 @@ export function createWorkflowControl(deps: WorkflowControlDeps) {
 		);
 	}
 
+	/**
+	 * Startup sweep: halts every running or paused workflow that binds a role to
+	 * an agent type that no longer exists, closing its open attempt, so the
+	 * driver never kicks one off. Idempotent. Returns the halted workflow ids.
+	 */
+	function haltWorkflowsWithRemovedRoles(now: string): string[] {
+		const halted: string[] = [];
+		for (const workflow of listWorkflowsRepo(db, {})) {
+			if (workflow.status !== "running" && workflow.status !== "paused") continue;
+			if (findRemovedRoleBinding(workflow.roleBindings) === null) continue;
+			haltWorkflowForRecovery({
+				workflowId: workflow.workflowId,
+				reason: REMOVED_AGENT_HALT_REASON,
+				now,
+			});
+			halted.push(workflow.workflowId);
+		}
+		return halted;
+	}
+
 	function resumeWorkflow(input: {
 		workflowId: string;
 		now: string;
@@ -1565,6 +1591,17 @@ export function createWorkflowControl(deps: WorkflowControlDeps) {
 		const workflow = getWorkflowById(db, input.workflowId);
 		if (!workflow) {
 			throw new Error(`resumeWorkflow: unknown workflowId ${input.workflowId}`);
+		}
+		// Before every other check: a workflow bound to an unsupported agent can
+		// never run again, whatever its status or collab state.
+		const removed = findRemovedRoleBinding(workflow.roleBindings);
+		if (removed) {
+			const suffix = isRemovedAgentName(removed.value)
+				? REMOVED_AGENT_MESSAGE
+				: "Start a new workflow.";
+			throw new Error(
+				`resumeWorkflow: workflow ${input.workflowId} binds role ${removed.role} to "${removed.value}", which is no longer a supported agent. ${suffix}`,
+			);
 		}
 		// Run-ledger: an archived collab is read-only history. Reject BEFORE the
 		// halted/paused branching so neither resume path (resumeHaltedWorkflow or the
@@ -1869,6 +1906,7 @@ export function createWorkflowControl(deps: WorkflowControlDeps) {
 		escalateNoticeHandoff,
 		haltWorkflow,
 		haltWorkflowForRecovery,
+		haltWorkflowsWithRemovedRoles,
 		pauseWorkflow,
 		maybeCaptureQuiesceSnapshot,
 		consumeResumeNotice,

@@ -14,11 +14,10 @@ function collabColumns(db: ReturnType<typeof openDatabase>): string[] {
 }
 
 describe("collab.archived_at migration", () => {
-	it("fresh DB has archived_at and user_version 8", () => {
+	it("fresh DB has archived_at and user_version CURRENT_SCHEMA_VERSION", () => {
 		const db = openDatabase(tmpDbPath());
 		applyMigrations(db);
-		expect(CURRENT_SCHEMA_VERSION).toBe(8);
-		expect(db.pragma("user_version", { simple: true })).toBe(8);
+		expect(db.pragma("user_version", { simple: true })).toBe(CURRENT_SCHEMA_VERSION);
 		expect(collabColumns(db)).toContain("archived_at");
 	});
 
@@ -54,7 +53,7 @@ describe("collab.archived_at migration", () => {
 		).run();
 		db.pragma("user_version = 7");
 		applyMigrations(db);
-		expect(db.pragma("user_version", { simple: true })).toBe(8);
+		expect(db.pragma("user_version", { simple: true })).toBe(CURRENT_SCHEMA_VERSION);
 		expect(collabColumns(db)).toContain("archived_at");
 		const row = db.prepare("SELECT collab_id, archived_at FROM collab WHERE collab_id = 'collab_v7'").get() as { collab_id: string; archived_at: string | null };
 		expect(row.collab_id).toBe("collab_v7"); // pre-existing row survived

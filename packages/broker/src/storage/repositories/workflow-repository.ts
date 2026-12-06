@@ -43,6 +43,7 @@ function rowToRecord(row: {
 		workflowType: row.workflow_type,
 		name: row.name,
 		specPath: row.spec_path,
+		// Stored values may include a removed agent name (kept as history; see removed-agent.ts).
 		roleBindings: JSON.parse(row.role_bindings) as Record<string, AgentType>,
 		status: row.status as WorkflowStatus,
 		currentPhaseIndex: row.current_phase_index,
