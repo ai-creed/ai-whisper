@@ -407,16 +407,15 @@ export function createMountedTurnOwnedRelay(input: {
 	 *  tests drive the deadline with controlled time instead of a real timer.
 	 *  Default: setTimeout-based. */
 	scheduleWatchdog?: ((ms: number, onTimeout: () => void) => () => void) | undefined;
-	/** Protocol-native providers hand back via an explicit idle event
-	 *  (handbackResolvedContent), so the quiescence /copy auto-handback must be
-	 *  skipped. Auto-ACCEPT still runs — it is the delivery path. */
+	/** Skip the quiescence /copy auto-handback (handback arrives via an explicit
+	 *  event instead). Auto-ACCEPT still runs — it is the delivery path. */
 	suppressQuiescenceHandback?: boolean;
 	/** Workspace id (sha256 of the canonical worktree root) for turn-event
 	 *  diagnostics. Threaded from the mount; only used by handleTurnEvent. */
 	workspaceId?: string;
 	/** Whether the push-based turn-event path is enabled for this provider
 	 *  (claude/codex). Gates the /copy fallback in the suppressed idle branch so
-	 *  a protocol-native session (suppress + no event path) keeps the hard-return. */
+	 *  a suppressed session without an event path keeps the hard-return. */
 	eventPathEnabled?: boolean;
 	/** How a workflow request reaches the agent. "notice" types a one-line
 	 *  notice and the agent fetches the request itself; "paste" (default) and
@@ -1534,7 +1533,7 @@ export function createMountedTurnOwnedRelay(input: {
 			input.turnCapture?.reset();
 		},
 
-		/** Protocol-native handback: deliver the authoritative content from the
+		/** Resolved-content handback: deliver the authoritative content from the
 		 *  explicit idle event directly to the original sender. Uses
 		 *  getAcceptedHandoff() (clean state — no age/visible-output heuristics).
 		 *  async to mirror the other relay methods / await call sites; body is sync. */
@@ -1679,10 +1678,10 @@ export function createMountedTurnOwnedRelay(input: {
 			}
 
 			if (input.suppressQuiescenceHandback) {
-				// Protocol-native sessions suppress AND have no clipboard fallback —
-				// they deliver via their own handler (handbackResolvedContent). Only the
-				// turn-event providers (claude/codex, eventPathEnabled) may fall back to
-				// /copy (hard return otherwise).
+				// A suppressed session without an event path has no clipboard
+				// fallback (handbackResolvedContent delivers it). Only the turn-event
+				// providers (claude/codex, eventPathEnabled) may fall back to /copy
+				// (hard return otherwise).
 				if (!input.eventPathEnabled) return;
 
 				// Turn-event path: the /copy quiescence handback is deferred — but NOT

@@ -757,11 +757,6 @@ export function createMountSessionRuntime(input: {
 					onActivity: () => {
 						lastActivityAt = Date.now();
 					},
-					// Protocol-native targets expose onTurnFinished and have no
-					// PTY to buffer/echo keystrokes — line-buffer operator input so a typed
-					// line submits as one turn on Enter instead of one turn per character.
-					lineBufferedInput:
-						typeof interactiveSession.onTurnFinished === "function",
 				});
 
 				// Start the live session — this launches the provider in the current terminal.
@@ -991,16 +986,12 @@ export function createMountSessionRuntime(input: {
 						"AI_WHISPER_AUTO_HANDBACK_RETRY_MS",
 					),
 					captureWatchdogMs,
-					// Protocol-native providers expose onTurnFinished; for them
-					// the quiescence /copy auto-handback is skipped (handback comes from
-					// the explicit idle event). Event-enabled claude/codex ALSO suppress it
-					// by default — the turn-event path drives /copy via checkIdleActions's
+					// Event-enabled claude/codex suppress the quiescence /copy
+					// auto-handback by default — the turn-event path drives /copy via checkIdleActions's
 					// settle → consume-armed → no-event-grace consult, falling back to /copy
 					// only for indeterminate / fidelity-exhaustion / no-event cases, never a
 					// positive mismatch (the no-false-handback contract). Auto-ACCEPT still runs.
-					suppressQuiescenceHandback:
-						typeof interactiveSession.onTurnFinished === "function" ||
-						eventPathEnabled,
+					suppressQuiescenceHandback: eventPathEnabled,
 				});
 				const mountedTurnRelay = turnRelay;
 
@@ -1049,12 +1040,6 @@ export function createMountSessionRuntime(input: {
 						},
 					});
 				}
-
-				// Protocol-native handback: on the explicit turn-complete event, deliver
-				// the authoritative content straight to the original sender.
-				interactiveSession.onTurnFinished?.((content) => {
-					void mountedTurnRelay.handbackResolvedContent(content);
-				});
 
 				// Degrade if the provider exits unexpectedly (e.g. user Ctrl+C inside the provider,
 				// or provider crashes). stop() is idempotent via the `stopping` guard.

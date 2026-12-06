@@ -368,8 +368,8 @@ describe("mount session runtime — turn-event production wiring", () => {
 					},
 					stop: () => Promise.resolve(),
 				} as never,
-				// claude-like session: NO onTurnFinished (so suppression can only come
-				// from the event-path enablement, exactly the bug under test).
+				// Suppression can only come from the event-path enablement, exactly
+				// the bug under test.
 				createInteractiveSession: () => ({
 					start: () => Promise.resolve(),
 					stop: () => Promise.resolve(),

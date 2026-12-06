@@ -92,12 +92,7 @@ export {
 	relayTargets,
 	type RelayDirective,
 } from "./relay-host.js";
-export type {
-	InteractiveSessionController,
-	OverlayIO,
-	OverlayRunner,
-	TurnFidelityDecision,
-} from "./interactive-session.js";
+export type { InteractiveSessionController } from "./interactive-session.js";
 export {
 	appendInteractiveBrokerChunk,
 	beginBrokerReply,
