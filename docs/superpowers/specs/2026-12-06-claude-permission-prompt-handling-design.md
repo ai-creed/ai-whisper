@@ -157,6 +157,20 @@ This touches more than 3 files, so it ships as these tasks, in order. Each is te
 - The live check must confirm that a signal-mode `PermissionRequest` hook that prints nothing leaves the dialog showing (the docs say a silent hook renders no decision but don't state it for this event). If it doesn't, stop and revise §1 before Task 3.
 - `pnpm test`, `pnpm typecheck`, `pnpm lint`, `pnpm build` clean.
 
+### Deferred verification
+
+The hook-level live checks ran against Claude Code 2.1.336, with a bundled shim and a stand-in mount socket:
+- deny for the main agent, a subagent, and with turn events off;
+- both backstops (timeout and exit 1);
+- the silent signal hook.
+
+The trigger was an explicit `ask` rule, because the original dangerous-rm check could not be reproduced. Three mount-level checks were deferred, by operator decision:
+- a real auto-run writes the denial to `events.jsonl`;
+- a foreground mount escalates a fetched handoff on a waiting prompt;
+- after `whisper auto-run restart` following a denial halt, a resume does not halt again on the old denials.
+
+Reason: they need a built `whisper` (`pnpm build`). The build stamps ezio provenance and bundles `@ai-ezio/*`, and the sibling `ai-ezio` checkout is gone because the project is being sunset. Run these checks once the ai-ezio sunset removes that build dependency.
+
 ## Left to the builder
 
 - Exact names and shapes of the observation type and the controller's internals.
