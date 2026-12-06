@@ -19,7 +19,7 @@ This change removes the ezio provider from ai-whisper completely. Afterwards the
 - No `@ai-ezio/*` dependency, `file:../ai-ezio` path, ai-ezio checkout or ezio provenance remains in the build, test, CI or publish path. `pnpm install`, `pnpm build`, `pnpm test`, `pnpm typecheck` and `pnpm lint` pass on a machine with no `../ai-ezio`.
 - `ezio` is removed from `agentTypes` and `relayTargets`, and so from every type, schema and CLI choice derived from them.
 - CLI input that names `ezio` fails with one consistent message: `ezio was removed in ai-whisper v0.20.0 (ai-ezio is sunset). Use claude, codex, cursor or agy.` This applies to the target or agent argument of `whisper mount`, `collab reconnect`, `collab tell`, `workflow start` role and agent options, `skill install --target`, and `companion-agent`.
-- An existing broker database with ezio rows (sessions, session bindings, attach claims, or any other table whose agent-type column is validated by `z.enum(agentTypes)`) never crashes the broker or the CLI after upgrade. A migration retires those rows (§3).
+- An existing broker database with ezio rows never crashes the broker or the CLI after upgrade. A migration deletes the rows that a zod schema would reject (sessions, session bindings, attach claims) and halts any active workflow that has an ezio role (§3).
 - The ezio-only hooks in the shared `InteractiveSession` interface, and the code that calls them, are removed (§4).
 - The bundled skills and user-facing docs no longer mention ezio as a provider (§6).
 
@@ -51,14 +51,25 @@ This change removes the ezio provider from ai-whisper completely. Afterwards the
 
 - `packages/shared/src/literals.ts`: `agentTypes = ["codex", "claude", "agy", "cursor"]`. `relay-host.ts`: `relayTargets` without `ezio`.
 - Remove every `ezio` branch that becomes unreachable in the CLI and runtime: providers, submit strategy, live session, mounted relay, workflow role resolution (the "ezio replaces codex" pairing), `collab tell` partner fallback, operator inspect, relay view state, turn-event `Exclude<…, "ezio">` types, help and usage strings, and the `skill install` ezio target directory.
-- Add one shared constant, `REMOVED_EZIO_MESSAGE`, and a helper, `rejectRemovedAgent(value)`. Every CLI entry point that validates an agent or target name calls the helper before its generic "invalid value" check, so `ezio` always gets the specific message and other unknown names keep today's error. `skill install --target all` simply no longer includes ezio.
+- Add one module, `packages/shared/src/removed-agent.ts`, exporting `REMOVED_AGENT_NAME = "ezio"`, `REMOVED_AGENT_MESSAGE` (the Goals text) and a helper, `rejectRemovedAgent(value)`. This is the only source file that contains the removed name; the identifiers are deliberately provider-neutral so that importers stay free of it. Every CLI entry point that validates an agent or target name calls the helper before its generic "invalid value" check, so `ezio` always gets the specific message and other unknown names keep today's error. `skill install --target all` simply no longer includes ezio.
 
 ### 3. Broker migration
 
-- A new migration, `CURRENT_SCHEMA_VERSION + 1`, retires every row whose agent-type column is `'ezio'`. The builder lists the tables by searching for `z.enum(agentTypes)` / `z.enum(relayTargets)` schemas and their columns. At least `sessions`, `session_bindings` and `attach_claims` are covered, plus any workflow-role column that stores an agent type.
-- "Retire" means deleting the row, or the table's existing ended/unbound state if referential integrity or history requires it. Afterwards no stored value outside the new enums can reach a zod parse.
-- A collab or workflow left with an ezio role is not repaired. Its ezio binding disappears, and any later attempt to use that role gets the standard unbound-agent error.
-- The migration runs on broker start like the existing ones, is idempotent, and is tested against a fixture database containing ezio rows.
+Only three persisted agent-type values reach a zod parse: `sessions.agent_type`, `session_bindings.agent_type` and `attach_claims.agent_type` (`session.ts`, `session-binding.ts`, `attach-claim.ts` use `z.enum(agentTypes)`). Workflow role bindings (`workflows.role_bindings`, JSON of role → agent) and handoff agent columns are read with a type cast, never parsed. The builder confirms this inventory before writing the migration; any other zod-parsed agent column found joins the deleted set.
+
+A new migration in `apply-migrations.ts`, `CURRENT_SCHEMA_VERSION + 1`, does the following in one transaction. It takes the removed name from `REMOVED_AGENT_NAME` and the halt reason below from `REMOVED_AGENT_HALT_REASON` (also exported by `removed-agent.ts`), so the file contains no `ezio` literal.
+
+- **Zod-parsed tables:** delete every `sessions`, `session_bindings` and `attach_claims` row whose agent type is the removed name, children before parents. Afterwards no stored value outside the new enums can reach a zod parse.
+- **Workflows:** keep every row and leave `role_bindings` byte-for-byte unchanged, so workflow history, phase runs and handoffs stay readable. A workflow whose `role_bindings` names the removed agent for any role, and whose status is `running` or `paused`, is set to `halted` with `halt_reason` = `ezio was removed in ai-whisper v0.20.0; start a new workflow with claude, codex, cursor or agy`. Workflows in `halted`, `done` or `canceled` keep their status and reason.
+- **Handoffs and other history:** untouched.
+
+Runtime behaviour for a retained workflow with an ezio role:
+
+- `workflow list` and `workflow inspect` show it, with `ezio` printed as the stored role value. These paths do no zod parse of role bindings and must not gain one.
+- `workflow resume` follows the existing halted → running path. The driver's binding check then finds no bound `ezio` session (its bindings were deleted) and halts the workflow again with the standard reason `implementer agent "ezio" is not bound on collab <id>` (or the reviewer form). No new code path is added for this.
+- `WorkflowRecord.roleBindings` keeps its `Record<string, AgentType>` type. The retained `ezio` values are the one known exception, documented by a comment at the repository row mapper.
+
+The migration runs on broker start like the existing ones and is idempotent: a second run deletes nothing and halts nothing.
 
 ### 4. Shared InteractiveSession hooks
 
@@ -76,17 +87,17 @@ This change removes the ezio provider from ai-whisper completely. Afterwards the
 
 - Skills: remove the ezio provider mentions from `ai-whisper-plan-execution`, `ai-whisper-quick-task` and `ai-whisper-workflow`, and bump each skill's `version` (CI-checked). Update the skill tests that assert agent-type lists (`skills-agent-types`, `plan-execution-skill`).
 - Docs: `README.md`, `packages/cli/README.md`, `AGENTS.md` (repo layout: drop the `adapter-ai-ezio` line), `docs/concepts.md`, `docs/faq.md`, `docs/relay-handoff-flows.md` and `docs/cursor-e2e-testing.md` no longer present ezio as a provider. `README.md` gets a one-line note that ezio support was removed in v0.20.0.
-- `CHANGELOG.md`: a v0.20.0 entry under **Removed** (the ezio provider, `--target ezio`, the ezio e2e scripts, and the co-release workflow) and **Changed** (the broker migration retires ezio rows).
+- `CHANGELOG.md`: a v0.20.0 entry under **Removed** (the ezio provider, `--target ezio`, the ezio e2e scripts, and the co-release workflow) and **Changed** (the broker migration deletes ezio sessions, bindings and attach claims, and halts active workflows with an ezio role).
 - Bump the version to 0.20.0 the way the repo's release script expects. Publishing is not part of this change.
 
 ### Tests
 
 - Delete the 17 ezio-only test files: `adapter-ai-ezio-*`, `ai-ezio-*`, `agent-type-ai-ezio-mount`, `ezio-*`, `stamp-ezio-provenance`, `id-factory-ai-ezio`, `provider-submit-strategy-ai-ezio`.
 - In the mixed test files (workflow role resolution, relay directive, relay view state, skill install, `collab tell`, mount session runtime, notice path, drift guard and others, about 26 files), remove the ezio cases and keep every other case. Don't weaken assertions for the remaining providers.
-- New tests:
-  - each CLI entry point named in Goals returns `REMOVED_EZIO_MESSAGE` for `ezio`, while another unknown name keeps the generic error;
-  - the broker migration on a fixture database with ezio rows (idempotent, no zod failure on later reads);
-  - a guard test that fails if `ezio` (case-insensitive) appears in `packages/*/src`, `packages/*/package.json`, `package.json`, `.github/workflows` or `vitest.config.ts`, apart from the removed-agent constant and the migration.
+- New tests (file names fixed so the allowlist below can name them):
+  - `test/removed-agent-cli.test.ts`: each CLI entry point named in Goals returns `REMOVED_AGENT_MESSAGE` for `ezio`, while another unknown name keeps the generic error.
+  - `test/removed-agent-migration.test.ts`, with fixtures under `test/fixtures/removed-agent/`: a fixture database with ezio sessions, bindings, attach claims, and workflows in `running`, `paused`, `halted` and `done` that name ezio in a role. Assert the deletions; that `running`/`paused` became `halted` with the stated reason, and `halted`/`done` are unchanged; that `role_bindings` is unchanged; that a second run is a no-op; that later reads of sessions, bindings, claims and workflows raise no zod error; that `workflow list` and `workflow inspect` return the workflow; and that `workflow resume` on it ends `halted` with the standard `is not bound` reason.
+  - `test/removed-agent-guard.test.ts`: lists tracked files with `git ls-files`, finds those containing `ezio` (case-insensitive), ignores everything under `docs/`, and requires the result to equal exactly this allowlist: `CHANGELOG.md`, `README.md`, `packages/shared/src/removed-agent.ts`, `test/removed-agent-cli.test.ts`, `test/removed-agent-migration.test.ts`, `test/removed-agent-guard.test.ts` and the files under `test/fixtures/removed-agent/`. Any other file, including a test, script, skill, workflow, config, lockfile or a source file that spells the name instead of importing it, fails the test. Whether the allowlisted text is right is checked by review, not by the guard.
 
 ## Delivery tasks
 
@@ -95,21 +106,20 @@ The change touches far more than 3 files, so it ships as ordered tasks, each tes
 1. **Removed-agent message + types** (§2 constant and helper, the `agentTypes`/`relayTargets` change, unreachable branches). Includes the CLI rejection tests.
 2. **Broker migration** (§3), with fixture tests.
 3. **Interactive-session hooks** (§4).
-4. **Packages, dependencies, provenance, scripts, tests** (§1 and Tests). Includes the lockfile regeneration and the guard test. After this task the four checks pass with no `../ai-ezio`.
+4. **Packages, dependencies, provenance, scripts, tests** (§1 and Tests). Includes the lockfile regeneration. After this task the four checks pass with no `../ai-ezio`.
 5. **CI and release workflows** (§5).
-6. **Skills, docs, changelog, version** (§6).
+6. **Skills, docs, changelog, version** (§6), then the guard test, which can only pass once every other ezio mention is gone.
 
 The checks may not pass until task 4 lands, because `../ai-ezio` is missing. Tasks 1–3 verify with the targeted vitest files they touch, and report the full-suite baseline failures as pre-existing.
 
 ## Verification
 
 - With no `../ai-ezio` directory present: `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm test`, `pnpm typecheck` and `pnpm lint` all pass.
-- `git grep -i ezio` outside `docs/`, `CHANGELOG.md` history, the removed-agent constant, the migration and its fixture returns nothing.
+- `git grep -il ezio -- . ':!docs/'` lists exactly the allowlist in §Tests (the guard test checks the same thing).
 - Manual: `whisper mount ezio` and `whisper skill install --target ezio` print the removed message. A broker started on a copy of a database that has ezio rows comes up with no errors, and `whisper collab status` works.
 - Follow-up unblocked by this change: run the real-mount checks deferred from `2026-12-06-claude-permission-prompt-handling-design.md` ("Deferred verification": auto-run `events.jsonl`, foreground escalation, no second halt after `auto-run restart`). These are not acceptance criteria for this spec. They are recorded so they are run once the build works.
 
 ## Left to the builder
 
-- Whether each retired broker row is deleted or marked ended, following each table's existing conventions.
-- The exact home of `REMOVED_EZIO_MESSAGE` and `rejectRemovedAgent` (`packages/shared` is the natural place).
+- The deletion order and SQL for the migration, within the rules of §3.
 - Splitting or merging mixed test files when removing ezio cases leaves one almost empty.
