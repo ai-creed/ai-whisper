@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { realpathSync } from "node:fs";
 import { createHash } from "node:crypto";
 import type { AgentType } from "@ai-whisper/shared";
+import { runDenyPath } from "./turn-event-shim-deny.ts";
 
 // Type-only import (erased at build/strip time) keeps the shim dependency-free
 // while using the canonical agent-type union (AgentType drift guard).
@@ -63,7 +64,7 @@ function logArrival(
 		const line = JSON.stringify({
 			ts: receivedAt,
 			provider,
-			// agy tags its lifecycle event (Stop vs heartbeat); claude/codex have none.
+			// agy/claude tag the hook event (Stop vs heartbeat/permission); codex has none.
 			// Recording it makes the arrival log debuggable (which event hit the socket).
 			...(event ? { event } : {}),
 			cwd,
@@ -82,7 +83,13 @@ function main(): void {
 	const socketDir = arg("--socket-dir") ?? "";
 	const logDir = arg("--log-dir") ?? socketDir.replace(/sockets$/, "logs");
 	const explicitWorkspaceId = arg("--workspace-id");
-	const event = arg("--event"); // agy tags the lifecycle event; undefined for claude/codex
+	const event = arg("--event"); // agy/claude tag the hook event; undefined for codex
+	// Claude PermissionRequest in an unattended run: answer deny before anything
+	// else (readPayload below blocks on stdin, which would stall the watchdog).
+	if (provider === "claude" && process.argv.includes("--deny")) {
+		runDenyPath({ socketDir, logDir, event });
+		return;
+	}
 	const receivedAt = new Date().toISOString();
 	const raw = readPayload(provider);
 	// agy's PreToolUse is a DECISION hook: it must receive {"decision":"allow"} on
@@ -107,7 +114,7 @@ function main(): void {
 		process.exit(0); // allow decision (for agy) already printed above
 	}
 	const socketPath = join(socketDir, `${wid}-${provider}.sock`);
-	// Thin envelope: provider tag + raw payload + arrival timestamp (+ event for agy).
+	// Thin envelope: provider tag + raw payload + arrival timestamp (+ event when tagged).
 	const out = JSON.stringify({ provider, raw, receivedAt, ...(event ? { event } : {}) });
 	const sock = connect(socketPath);
 	let settled = false;

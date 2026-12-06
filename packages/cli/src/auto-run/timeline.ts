@@ -12,6 +12,7 @@ import {
 	runWorkflowType,
 	workflowTypeLabel,
 } from "./run-store.js";
+import { permissionEventDetail } from "./permission-controller.js";
 import type { WorkflowHistory, WorkflowHistoryReader } from "./state-reader.js";
 import { copyTranscripts, readCopiedTranscripts, type TimelineEntry } from "./transcripts.js";
 
@@ -181,6 +182,15 @@ function runEventEntry(event: RunEvent): TimelineEntry | null {
 			return plain(`restart failed: ${text(event.detail)}`);
 		case "agent_exited":
 			return plain(`${text(event.agent)} exited`);
+		case "permission_denied":
+			return plain(`permission denied: ${permissionEventDetail(event)}`);
+		case "permission_prompt_waiting":
+			return plain(`permission prompt waiting: ${permissionEventDetail(event)}`);
+		case "permission_halt":
+			// Each halt writes `pending` first; only its outcome is shown.
+			if (event.status === "done") return plain(`halted: ${text(event.reason)}`);
+			if (event.status === "failed") return plain(`halt failed: ${text(event.reason)}`);
+			return null;
 		default:
 			return PLAIN_EVENTS.includes(event.type) ? plain(event.type.replace(/_/g, " ")) : null;
 	}

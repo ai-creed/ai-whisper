@@ -84,7 +84,10 @@ export type RunEventType =
 	| "limit_wait_abandoned"
 	| "limit_wait_expired"
 	| "limit_nudge"
-	| "limit_agent_continued";
+	| "limit_agent_continued"
+	| "permission_denied"
+	| "permission_prompt_waiting"
+	| "permission_halt";
 
 export interface RunEvent {
 	at: string;

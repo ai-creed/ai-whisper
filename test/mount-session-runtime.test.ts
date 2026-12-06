@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { getInteractiveSessionExecArgsForTarget } from "../packages/cli/src/runtime/providers.ts";
 import { createMountSessionRuntime } from "../packages/cli/src/runtime/mount-session-main.ts";
 import { createMountedTurnOwnedRelay } from "../packages/cli/src/runtime/mounted-turn-owned-relay.ts";
 import { createCli } from "../packages/cli/src/create-cli.ts";
@@ -251,6 +252,7 @@ describe("mount session runtime — idle timer", () => {
 			declinePendingHandoff: vi.fn(),
 			deferPendingHandoff: vi.fn(),
 			handBackTo: vi.fn(),
+			escalateForPermissionPrompt: vi.fn(async () => "no-handoff" as const),
 			handleOwnerDisconnect: vi.fn(),
 			handleOwnerInput: vi.fn(async () => false),
 		});
@@ -429,6 +431,150 @@ describe("mount session runtime — turn-event production wiring", () => {
 			if (prevRoot === undefined) delete process.env["AI_WHISPER_STATE_ROOT"];
 			else process.env["AI_WHISPER_STATE_ROOT"] = prevRoot;
 		}
+	});
+});
+
+describe("mount session runtime — claude permission wiring", () => {
+	async function runMount(opts: {
+		target: "claude" | "codex";
+		turnEvents: boolean;
+		env: NodeJS.ProcessEnv;
+	}) {
+		const prevRoot = process.env["AI_WHISPER_STATE_ROOT"];
+		process.env["AI_WHISPER_STATE_ROOT"] = mkdtempSync(join(tmpdir(), "aiw-mount-perm-"));
+		const workspaceRoot = mkdtempSync(join(tmpdir(), "aiw-ws-perm-"));
+		vi.useFakeTimers();
+		try {
+			let listenerInput: Record<string, unknown> | undefined;
+			let sessionInput: { turnEvents?: { claudeSettingsFile?: string } } | undefined;
+			const runtime = createMountSessionRuntime({
+				target: opts.target,
+				ttyPath: "/dev/ttys033",
+				workspaceRoot,
+				claimId: "claim_perm",
+				secret: "secret_perm",
+				env: opts.env,
+				turnEventsEnablement: {
+					claude: opts.turnEvents && opts.target === "claude",
+					codex: opts.turnEvents && opts.target === "codex",
+					agy: false,
+				},
+				broker: {
+					control: {
+						completeAttachClaim: vi.fn(() => ({
+							collabId: "collab_perm",
+							sessionId: "session_perm",
+							agentType: opts.target,
+						})),
+						listSessionBindings: () => [],
+						listSessions: () => [],
+						markSessionDegraded: vi.fn(),
+						getRelayTurnState: () => ({
+							collabId: "collab_perm",
+							turnOwner: "none" as const,
+							waitingAgent: null,
+							unresolvedHandoffId: null,
+							handoffState: "idle" as const,
+							handoffAgeMs: null,
+						}),
+						getRelayHandoff: () => null,
+					},
+					stop: () => Promise.resolve(),
+				} as never,
+				createInteractiveSession: ((i: unknown) => {
+					sessionInput = i as typeof sessionInput;
+					return {
+						start: () => Promise.resolve(),
+						stop: () => Promise.resolve(),
+						writeUserInput: vi.fn(),
+						sendLocalMessage: vi.fn(),
+						onProviderOutput: vi.fn(),
+						onExit: vi.fn(),
+					};
+				}) as never,
+				createProvider: () =>
+					({
+						getIdentity: () => ({
+							providerId: opts.target,
+							toolFamily: opts.target,
+							providerVersion: "1",
+						}),
+						getCapabilities: () => ({
+							supportsDirectPackets: false,
+							supportsNormalization: false,
+							supportsRelayInterception: false,
+							supportsLocalBuffering: false,
+							supportsLaunchHooks: false,
+							extensions: {},
+						}),
+					}) as never,
+				createLiveSession: () =>
+					({
+						start: () => Promise.resolve(),
+						stop: () => Promise.resolve(),
+						withPausedInput: async <T>(fn: () => Promise<T>) => fn(),
+						isPaused: () => false,
+					}) as never,
+				runLoop: () => Promise.resolve(() => Promise.resolve()),
+				createTurnRelay: () => fakeRelayApi(),
+				createTurnEventListener: (async (i: unknown) => {
+					listenerInput = i as Record<string, unknown>;
+					return { socketPath: "/tmp/fake.sock", close: async () => {} };
+				}) as never,
+			});
+			void runtime.start();
+			await vi.advanceTimersByTimeAsync(1_000);
+			const file = sessionInput?.turnEvents?.claudeSettingsFile;
+			const settings = file
+				? (JSON.parse(readFileSync(file, "utf8")) as { hooks: Record<string, unknown> })
+				: undefined;
+			return {
+				listenerInput,
+				settingsFile: file,
+				settings,
+				sessionTurnEvents: sessionInput?.turnEvents,
+			};
+		} finally {
+			vi.useRealTimers();
+			if (prevRoot === undefined) delete process.env["AI_WHISPER_STATE_ROOT"];
+			else process.env["AI_WHISPER_STATE_ROOT"] = prevRoot;
+		}
+	}
+
+	it("claude, turn events off, auto-run: deny listener without Stop routing and a permission-only settings file", async () => {
+		const r = await runMount({
+			target: "claude",
+			turnEvents: false,
+			env: { AI_WHISPER_AUTO_RUN_ID: "run1" },
+		});
+		expect(r.listenerInput?.["routeStop"]).toBe(false);
+		expect(r.listenerInput?.["permissionsMode"]).toBe("deny");
+		expect(r.settingsFile).toBeTruthy();
+		// The mount hands turnEvents to the session factory, which builds argv from it.
+		expect(getInteractiveSessionExecArgsForTarget("claude", r.sessionTurnEvents)).toEqual(
+			expect.arrayContaining(["--settings", r.settingsFile!]),
+		);
+		expect(Object.keys(r.settings!.hooks).sort()).toEqual(
+			["Notification", "PermissionRequest"],
+		);
+	});
+
+	it("claude, turn events on, no run id: signal listener that routes Stop", async () => {
+		const r = await runMount({ target: "claude", turnEvents: true, env: {} });
+		expect(r.listenerInput?.["routeStop"]).toBe(true);
+		expect(r.listenerInput?.["permissionsMode"]).toBe("signal");
+		expect(r.settings!.hooks["Stop"]).toBeDefined();
+		expect(r.settings!.hooks["PermissionRequest"]).toBeDefined();
+	});
+
+	it("codex: listener options carry no permissionsMode", async () => {
+		const r = await runMount({
+			target: "codex",
+			turnEvents: true,
+			env: { AI_WHISPER_AUTO_RUN_ID: "run1" },
+		});
+		expect(r.listenerInput).toBeDefined();
+		expect(r.listenerInput).not.toHaveProperty("permissionsMode");
 	});
 });
 

@@ -326,6 +326,27 @@ describe("timeline rendering", () => {
 		]);
 	});
 
+	it("words permission denials, waiting prompts and the halts they cause", () => {
+		const reason = "agent was denied 3 permission prompts in one turn (last: main: Bash: rm x)";
+		const halt = { type: "permission_halt" as const, reason, kind: "denials", eventIndex: 0 };
+		const events: RunEvent[] = [
+			{ at: at("10:00:00"), type: "permission_denied", tool: "Bash", agentId: null, subject: "rm x" },
+			{ at: at("10:00:01"), type: "permission_prompt_waiting", tool: null, agentId: null, subject: null },
+			{ at: at("10:00:02"), ...halt, status: "pending" },
+			{ at: at("10:00:03"), ...halt, status: "failed" },
+			{ at: at("10:00:04"), ...halt, status: "pending" },
+			{ at: at("10:00:05"), ...halt, status: "done" },
+		];
+		const entries = runEventEntries(events);
+		expect(entries.every((entry) => entry.actor === "ai-whisper")).toBe(true);
+		expect(renderTimeline(entries, []).trimEnd().split("\n")).toEqual([
+			"10:00:00 [ai-whisper] permission denied: main: Bash: rm x",
+			"10:00:01 [ai-whisper] permission prompt waiting: details unavailable",
+			`10:00:03 [ai-whisper] halt failed: ${reason}`,
+			`10:00:05 [ai-whisper] halted: ${reason}`,
+		]);
+	});
+
 	it("words the host's limit nudge and a wait it abandoned itself", () => {
 		const events: RunEvent[] = [
 			{ at: at("10:00:00"), type: "limit_nudge", agent: "claude" },

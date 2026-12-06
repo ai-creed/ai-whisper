@@ -13,6 +13,7 @@ import { rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { generate as stampEzioProvenance } from "./stamp-ezio-provenance.mjs";
+import { shimBuildOptions } from "./shim-build-options.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pkgRoot = path.resolve(here, "..");
@@ -66,10 +67,7 @@ await build({
 	entryPoints,
 	outdir: path.join(pkgRoot, "dist"),
 	outbase: path.join(pkgRoot, "src"),
-	bundle: true,
-	platform: "node",
-	format: "esm",
-	target: "node20",
+	...shimBuildOptions,
 	jsx: "automatic",
 	jsxImportSource: "react",
 	plugins: [externalizeNpmDeps],

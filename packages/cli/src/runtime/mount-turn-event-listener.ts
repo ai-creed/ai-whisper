@@ -4,6 +4,11 @@ import { join } from "node:path";
 import { turnEventSocketPath } from "./turn-event-socket-path.js";
 import { ClaudeEventReceiver, CodexEventReceiver } from "./event-receiver.js";
 import { AgyEventReceiver, type AgyAdoptionMode } from "./agy-event-receiver.js";
+import {
+	classifyClaudeEnvelope,
+	createLatestRequestTracker,
+	type PermissionObservation,
+} from "./permission-observation.js";
 import type { TurnEvent, TurnEventProvider } from "./turn-event.js";
 
 export type TurnEventListener = {
@@ -20,6 +25,12 @@ export async function createTurnEventListener(input: {
 	onActivity?: (info: { toolInFlight: boolean }) => void;
 	/** agy adoption config; required when provider === "agy". */
 	agy?: { mode: AgyAdoptionMode; mountCwd: string; pinnedConversationId?: string };
+	/** claude only: route Stop envelopes to onEvent (default true). */
+	routeStop?: boolean;
+	/** claude only: selects the permission tracker; absent means permission envelopes are ignored. */
+	permissionsMode?: "deny" | "signal";
+	/** claude only: receives permission observations. */
+	onPermission?: (obs: PermissionObservation) => void;
 }): Promise<TurnEventListener> {
 	mkdirSync(input.socketsDir, { recursive: true });
 	const socketPath = turnEventSocketPath(
@@ -35,6 +46,10 @@ export async function createTurnEventListener(input: {
 			: input.provider === "claude"
 				? new ClaudeEventReceiver()
 				: null;
+	const permissionTracker =
+		input.provider === "claude" && input.permissionsMode
+			? createLatestRequestTracker(input.permissionsMode)
+			: null;
 	const agyReceiver =
 		input.provider === "agy"
 			? new AgyEventReceiver({
@@ -78,6 +93,16 @@ export async function createTurnEventListener(input: {
 					else if (obs.kind === "heartbeat")
 						input.onActivity?.({ toolInFlight: obs.toolInFlight });
 					return;
+				}
+				if (input.provider === "claude") {
+					const cls = classifyClaudeEnvelope(envelope.event, envelope.raw);
+					if (cls.kind === "ignore") return;
+					if (cls.kind !== "stop") {
+						const obs = permissionTracker?.observe(cls, envelope.receivedAt);
+						if (obs) input.onPermission?.(obs);
+						return;
+					}
+					if (input.routeStop === false) return;
 				}
 				const event = stdReceiver?.parse(envelope.raw, envelope.receivedAt) ?? null;
 				if (event) input.onEvent(event);

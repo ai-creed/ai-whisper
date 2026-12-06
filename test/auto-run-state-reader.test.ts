@@ -137,6 +137,33 @@ describe("createStateReader", () => {
 		expect(reader.readLastHandbackAt("wf_missing")).toBeNull();
 	});
 
+	it("reads the workflow's latest turn change: the later of the newest handoff and the newest handback", async () => {
+		const { broker, sqlitePath, workflowId, beginPhase } = build();
+		expect(createStateReader(sqlitePath).readLastTurnChangeAt(workflowId)).toBeNull();
+		const { handoffId: a } = beginPhase(); // handoff A, created at t1 = 00:01
+		await broker.stop();
+		const db = new Database(sqlitePath);
+		try {
+			// Handoff B, created at t2, with no handback.
+			db.prepare(
+				`INSERT INTO relay_handoff
+				   (handoff_id, collab_id, sender_agent, target_agent, request_text, status, created_at,
+				    last_activity_at, workflow_id)
+				 VALUES ('handoff_b', ?, 'codex', 'claude', 'Fix it.', 'pending', ?, ?, ?)`,
+			).run(COLLAB_ID, "2026-04-21T00:02:00Z", "2026-04-21T00:02:00Z", workflowId);
+			expect(createStateReader(sqlitePath).readLastTurnChangeAt(workflowId)).toBe("2026-04-21T00:02:00Z");
+			// A is handed back at t3.
+			db.prepare(
+				"UPDATE relay_handoff SET handback_text = 'Done.', resolved_at = ? WHERE handoff_id = ?",
+			).run("2026-04-21T00:03:00Z", a);
+		} finally {
+			db.close();
+		}
+		const reader = createStateReader(sqlitePath);
+		expect(reader.readLastTurnChangeAt(workflowId)).toBe("2026-04-21T00:03:00Z");
+		expect(reader.readLastTurnChangeAt("wf_missing")).toBeNull();
+	});
+
 	it("throws, rather than reporting no handback, when the database stays busy", async () => {
 		const { broker, sqlitePath, workflowId } = build();
 		await broker.stop();
@@ -151,6 +178,13 @@ describe("createStateReader", () => {
 				thrown = error;
 			}
 			expect(isBusy(thrown)).toBe(true);
+			let turnThrown: unknown;
+			try {
+				createStateReader(sqlitePath).readLastTurnChangeAt(workflowId);
+			} catch (error) {
+				turnThrown = error;
+			}
+			expect(isBusy(turnThrown)).toBe(true);
 			// The tolerant status reads keep their fallback for wait and list.
 			expect(createStateReader(sqlitePath).readWorkflow(workflowId)).toBeNull();
 		} finally {
@@ -164,5 +198,6 @@ describe("createStateReader", () => {
 		expect(reader.readBoundAgents(COLLAB_ID)).toEqual([]);
 		expect(reader.readWorkflow("wf_x")).toBeNull();
 		expect(reader.readLastHandbackAt("wf_x")).toBeNull();
+		expect(reader.readLastTurnChangeAt("wf_x")).toBeNull();
 	});
 });

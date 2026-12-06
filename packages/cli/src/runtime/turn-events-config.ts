@@ -2,21 +2,64 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 
+export type ClaudePermissionsMode = "deny" | "signal" | "off";
+
+/** Auto-run mounts (their env carries AI_WHISPER_AUTO_RUN_ID) deny; every other mounted Claude signals. */
+export function resolveClaudePermissionsMode(env: NodeJS.ProcessEnv): ClaudePermissionsMode {
+	return env["AI_WHISPER_AUTO_RUN_ID"] ? "deny" : "signal";
+}
+
+/**
+ * `turnEvents` gates the Stop hook; `permissions` adds the PermissionRequest and
+ * permission_prompt Notification hooks. In deny mode, `timeout` + `onFailure:
+ * "block"` are the backstop: a shim that hangs, crashes or exits non-zero still
+ * ends in a deny rather than a prompt left waiting in an unattended run.
+ */
 export function writeClaudeSettingsFile(input: {
 	stateRoot: string;
 	workspaceId: string;
 	shimPath: string;
 	socketsDir: string;
 	logsDir: string;
+	turnEvents: boolean;
+	permissions: ClaudePermissionsMode;
+	/** Test-only (AI_WHISPER_TEST_CLAUDE_DENY_COMMAND): replaces the deny hook's command, nothing else. */
+	denyCommandOverride?: string;
 }): string {
 	const dir = join(input.stateRoot, "providers", "claude");
 	mkdirSync(dir, { recursive: true });
 	const file = join(dir, `${input.workspaceId}.json`);
-	const command = `${input.shimPath} --provider claude --socket-dir ${input.socketsDir} --log-dir ${input.logsDir}`;
-	const settings = {
-		hooks: { Stop: [{ hooks: [{ type: "command", command }] }] },
-	};
-	writeFileSync(file, JSON.stringify(settings, null, 2));
+	const base = `${input.shimPath} --provider claude --socket-dir ${input.socketsDir} --log-dir ${input.logsDir}`;
+	const command = (event: string) => `${base} --event ${event}`;
+	const hooks: Record<string, unknown[]> = {};
+	if (input.turnEvents) {
+		hooks["Stop"] = [{ hooks: [{ type: "command", command: command("Stop") }] }];
+	}
+	if (input.permissions !== "off") {
+		const deny = input.permissions === "deny";
+		hooks["PermissionRequest"] = [
+			{
+				matcher: "*",
+				hooks: [
+					{
+						type: "command",
+						command: deny
+							? (input.denyCommandOverride ?? `${command("PermissionRequest")} --deny`)
+							: command("PermissionRequest"),
+						timeout: 2,
+						...(deny ? { onFailure: "block" } : {}),
+					},
+				],
+			},
+		];
+		hooks["Notification"] = [
+			{
+				matcher: "permission_prompt",
+				hooks: [{ type: "command", command: command("Notification"), timeout: 2 }],
+			},
+		];
+	}
+	writeFileSync(file, JSON.stringify({ hooks }, null, 2));
 	return file;
 }
 

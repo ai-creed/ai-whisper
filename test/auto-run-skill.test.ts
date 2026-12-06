@@ -51,8 +51,21 @@ describe("ai-whisper-auto-run skill", () => {
 
 	it("SKILL.md has name, version and description frontmatter", () => {
 		expect(text).toMatch(/^name:\s*ai-whisper-auto-run\s*$/m);
-		expect(parseSkillVersion(text)).toBe("0.6.0");
+		expect(parseSkillVersion(text)).toBe("0.7.0");
 		expect(text).toMatch(/^description:\s*\S.+$/m);
+	});
+
+	it("it judges the two permission halts and never resumes a waiting prompt early", () => {
+		expect(text).toContain("denied 3 permission prompts");
+		expect(text).toContain("blocked on a Claude Code permission prompt");
+		expect(text).toContain("answer the prompt in the mount terminal");
+	});
+
+	it("the plan-execution skill carries the unattended-commands rule", () => {
+		const planText = readFileSync(join(sourceSkillsDir, "ai-whisper-plan-execution", "SKILL.md"), "utf8");
+		expect(planText).toContain("Edit/Write");
+		expect(planText).toContain("Bash `description`");
+		expect(parseSkillVersion(planText)).toBe("0.2.0");
 	});
 
 	it("it names every auto-run command it relies on", () => {
@@ -67,8 +80,8 @@ describe("ai-whisper-auto-run skill", () => {
 		expect(text).toMatch(/Do not poll `list` in a loop/);
 	});
 
-	it("the skill tells the supervisor to restart a lost or stalled run at most twice and its version is 0.6.0", () => {
-		expect(parseSkillVersion(text)).toBe("0.6.0");
+	it("the skill tells the supervisor to restart a lost or stalled run at most twice and its version is 0.7.0", () => {
+		expect(parseSkillVersion(text)).toBe("0.7.0");
 		for (const outcome of ["pair_lost", "stalled"]) {
 			expect(text).toMatch(
 				new RegExp(`\\|\\s*\`${outcome}\`\\s*\\|\\s*Restart it \\(below\\), at most twice per run; after that, park it\\.`),

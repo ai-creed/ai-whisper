@@ -220,37 +220,9 @@ export function createNoticePathDriver(deps: NoticePathDriverDeps) {
 				await deps.copyFallback(handoffId, typedLine(lastTypedKind(state), handoffId));
 				return;
 			case "escalate": {
-				const retryAt = escalationRetryAt.get(handoffId);
-				if (retryAt !== undefined && now.getTime() < retryAt) return;
-				let result: { action: string } | undefined;
-				try {
-					// Ends the handoff (terminal status) and halts the workflow in one
-					// broker transaction.
-					result = control.escalateNoticeHandoff?.({
-						handoffId,
-						reason: action.reason,
-						now: now.toISOString(),
-					});
-				} catch (err) {
-					escalationRetryAt.set(handoffId, now.getTime() + ESCALATION_RETRY_MS);
-					const message = err instanceof Error ? err.message : String(err);
-					const logged = escalationErrorsLogged.get(handoffId) ?? new Set<string>();
-					escalationErrorsLogged.set(handoffId, logged);
-					if (!logged.has(message)) {
-						logged.add(message);
-						console.warn(
-							`[ai-whisper] notice-path escalation failed: target=${deps.currentAgent} handoff=${handoffId}: ${message} (retrying every ${ESCALATION_RETRY_MS / 1000} s)`,
-						);
-					}
-					return;
-				}
-				// Recorded only once the call returns: a throw leaves the handoff
-				// retryable on a later tick.
-				escalated.add(handoffId);
-				escalationRetryAt.delete(handoffId);
-				escalationErrorsLogged.delete(handoffId);
-				if (result === undefined || result.action.startsWith("noop-")) return;
-				writeLine(
+				escalate(
+					handoffId,
+					action.reason,
 					action.reason.startsWith("strict mode:")
 						? `⚠ ${handoffId} ${action.reason}`
 						: `⚠ ${handoffId} no reply and no turn done — escalating for operator review`,
@@ -260,9 +232,57 @@ export function createNoticePathDriver(deps: NoticePathDriverDeps) {
 		}
 	}
 
+	/** Shared by the ladder and escalateNow. Returns true when the broker
+	 *  escalated; false on a back-off, a throw, or a no-op result. */
+	function escalate(handoffId: string, reason: string, paneLine: string): boolean {
+		const now = deps.now();
+		const retryAt = escalationRetryAt.get(handoffId);
+		if (retryAt !== undefined && now.getTime() < retryAt) return false;
+		let result: { action: string } | undefined;
+		try {
+			// Ends the handoff (terminal status) and halts the workflow in one
+			// broker transaction.
+			result = control.escalateNoticeHandoff?.({
+				handoffId,
+				reason,
+				now: now.toISOString(),
+			});
+		} catch (err) {
+			escalationRetryAt.set(handoffId, now.getTime() + ESCALATION_RETRY_MS);
+			const message = err instanceof Error ? err.message : String(err);
+			const logged = escalationErrorsLogged.get(handoffId) ?? new Set<string>();
+			escalationErrorsLogged.set(handoffId, logged);
+			if (!logged.has(message)) {
+				logged.add(message);
+				console.warn(
+					`[ai-whisper] notice-path escalation failed: target=${deps.currentAgent} handoff=${handoffId}: ${message} (retrying every ${ESCALATION_RETRY_MS / 1000} s)`,
+				);
+			}
+			return false;
+		}
+		// Recorded only once the call returns: a throw leaves the handoff
+		// retryable on a later tick.
+		escalated.add(handoffId);
+		escalationRetryAt.delete(handoffId);
+		escalationErrorsLogged.delete(handoffId);
+		if (result === undefined || result.action.startsWith("noop-")) return false;
+		writeLine(paneLine);
+		return true;
+	}
+
 	return {
 		isNoticeHandoff,
 		usesNoticePath,
+
+		/** Escalates an accepted notice handoff outside the ladder (a foreground
+		 *  permission prompt). Same broker call, back-off and logging as the
+		 *  ladder's escalate step; types nothing. */
+		escalateNow(handoffId: string, reason: string): Promise<boolean> {
+			if (escalated.has(handoffId)) return Promise.resolve(false);
+			return Promise.resolve(
+				escalate(handoffId, reason, `⚠ ${handoffId} ${reason} — escalating for operator review`),
+			);
+		},
 
 		/** Drives one idle tick. Returns true when the notice path owned the tick,
 		 *  so the relay must not run its legacy accept/capture for it. */

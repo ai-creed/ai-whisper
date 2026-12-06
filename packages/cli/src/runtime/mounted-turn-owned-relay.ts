@@ -1754,6 +1754,18 @@ export function createMountedTurnOwnedRelay(input: {
 			await runCopyCaptureLadder(accepted);
 		},
 
+		/** A foreground Claude permission prompt is blocking the turn: escalate the
+		 *  accepted notice handoff once the agent has fetched it. Types nothing. */
+		async escalateForPermissionPrompt(reason: string): Promise<"escalated" | "no-handoff"> {
+			const accepted = getAcceptedHandoff();
+			if (!accepted || !noticeDriver.isNoticeHandoff(accepted.handoffId)) return "no-handoff";
+			const state = input.broker.control.getNoticePathState?.(accepted.handoffId) ?? null;
+			if (state === null || state.fetchedAt === null) return "no-handoff";
+			return (await noticeDriver.escalateNow(accepted.handoffId, reason))
+				? "escalated"
+				: "no-handoff";
+		},
+
 		handleOwnerDisconnect() {
 			if (disconnectHandled) return;
 			disconnectHandled = true;

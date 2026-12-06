@@ -588,7 +588,7 @@ function baseRuntimeInput(overrides: {
 	return {
 		target: overrides.target ?? ("codex" as const),
 		ttyPath: "/dev/ttys031",
-		workspaceRoot: "/tmp/workspace-duo-release",
+		workspaceRoot: mkdtempSync(join(tmpdir(), "workspace-duo-release-")),
 		claimId: "claim_duo_release",
 		secret: "secret_duo_release",
 		duoDisabled: overrides.duoDisabled,

@@ -27,7 +27,11 @@ import {
 	agyHooksFilePath,
 	type AgyHooksScope,
 	type TurnEventsEnablement,
+	resolveClaudePermissionsMode,
+	type ClaudePermissionsMode,
 } from "./turn-events-config.js";
+import { createPermissionSink } from "./permission-sink.js";
+import { appendRunEvent } from "../auto-run/run-store.js";
 import {
 	createTurnEventListener,
 	type TurnEventListener,
@@ -385,6 +389,8 @@ export function createMountSessionRuntime(input: {
 	runLoop?: typeof runCompanionAgentLoop;
 	createTurnRelay?: typeof createMountedTurnOwnedRelay;
 	createTurnEventListener?: typeof createTurnEventListener;
+	/** Environment used for permission-mode resolution (default process.env). */
+	env?: NodeJS.ProcessEnv;
 }) {
 	return {
 		async start() {
@@ -397,12 +403,24 @@ export function createMountSessionRuntime(input: {
 				(input.target === "claude" && (input.turnEventsEnablement?.claude ?? false)) ||
 				(input.target === "codex" && (input.turnEventsEnablement?.codex ?? false)) ||
 				(input.target === "agy" && (input.turnEventsEnablement?.agy ?? false));
+			const mountEnv = input.env ?? process.env;
+			const permissionsMode: ClaudePermissionsMode =
+				input.target === "claude" ? resolveClaudePermissionsMode(mountEnv) : "off";
+			const permissionSink = createPermissionSink({
+				autoRunId: mountEnv.AI_WHISPER_AUTO_RUN_ID || null,
+				appendRunEvent,
+				// The relay is created after the sink; resolved lazily at call time.
+				onForegroundWaiting: (reason) => {
+					void turnRelay?.escalateForPermissionPrompt(reason).catch(() => {});
+				},
+			});
+			const denyCommandOverride = mountEnv.AI_WHISPER_TEST_CLAUDE_DENY_COMMAND || undefined;
 			let _turnEventsInjection:
 				| { claudeSettingsFile?: string; codexNotify?: string[] }
 				| undefined;
 			let _agyHooksFilePath: string | null = null;
 			let _agyAdoptionMode: AgyHooksScope = "workspace";
-			if (_eventEnabled) {
+			if (_eventEnabled || (input.target === "claude" && permissionsMode !== "off")) {
 				const shimPath = fileURLToPath(new URL("../bin/turn-event-shim.js", import.meta.url));
 				const socketsDir = getStateSocketsDir();
 				const logsDir = getStateLogsDir();
@@ -413,6 +431,9 @@ export function createMountSessionRuntime(input: {
 						shimPath,
 						socketsDir,
 						logsDir,
+						turnEvents: _eventEnabled,
+						permissions: permissionsMode,
+						...(denyCommandOverride !== undefined ? { denyCommandOverride } : {}),
 					});
 					_turnEventsInjection = { claudeSettingsFile: settingsFile };
 				} else if (input.target === "codex") {
@@ -1004,9 +1025,21 @@ export function createMountSessionRuntime(input: {
 				// Starts the unix-socket server that receives shim-forwarded payloads and
 				// routes them to the relay's handleTurnEvent. No-op when eventEnabled is false.
 				if (
-					eventPathEnabled &&
-					(input.target === "claude" || input.target === "codex")
+					input.target === "claude" &&
+					(eventPathEnabled || permissionsMode !== "off")
 				) {
+					const capturedRelay = mountedTurnRelay;
+					turnEventListener = await (input.createTurnEventListener ??
+						createTurnEventListener)({
+						socketsDir: getStateSocketsDir(),
+						workspaceId: workspaceIdFromPath(input.workspaceRoot),
+						provider: "claude",
+						onEvent: (e) => void capturedRelay.handleTurnEvent(e),
+						routeStop: eventPathEnabled,
+						permissionsMode: permissionsMode === "off" ? "signal" : permissionsMode,
+						onPermission: (obs) => permissionSink(obs),
+					});
+				} else if (eventPathEnabled && input.target === "codex") {
 					const capturedRelay = mountedTurnRelay;
 					turnEventListener = await (input.createTurnEventListener ??
 						createTurnEventListener)({

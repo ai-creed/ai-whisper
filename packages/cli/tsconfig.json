@@ -6,7 +6,8 @@
 		"outDir": "dist",
 		"tsBuildInfoFile": "dist/.tsbuildinfo",
 		"jsx": "react-jsx",
-		"jsxImportSource": "react"
+		"jsxImportSource": "react",
+		"rewriteRelativeImportExtensions": true
 	},
 	"include": ["src/**/*.ts", "src/**/*.tsx"],
 	"references": [

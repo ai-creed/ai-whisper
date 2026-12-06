@@ -53,6 +53,7 @@ The name **auto-run** separates these delegated runs from workflows the operator
 - **A mounted agent needs a terminal.** `whisper collab mount` runs the provider CLI through a pseudo-terminal. A background run still needs a process that owns two of them.
 - **A new folder triggers the providers' "trust this folder?" dialog.** A mounted session that receives a handoff while that dialog is up exits (claude) or stalls (codex). The eval kit already handles this in `eval/runner/arms/agent-trust.ts`.
 - **Halt reasons are free text** (`workflows.halt_reason`). There are no halt categories to switch on.
+  - The host adds two Claude permission-prompt halts (see the permission prompt design, 2026-12-06): `agent was denied 3 permission prompts in one turn (last: <who>: <tool>: <subject>)`, and `blocked on a Claude Code permission prompt (<who>: <tool>: <subject>); the deny hook did not answer it. Answer it in the claude mount terminal, then resume.` (or `(details unavailable)` in place of the details). `<who>` is `main` or `subagent <agent_id>`.
 - **The supervisor exists only while its session is open and is not rate-limited.** It shares a subscription with the pairs it supervises.
 - **Provider transcript files are owned by the providers.** Their format can change and the providers may delete them.
 - **Schema changes are costly.** An installed 0.16.0 `whisper collab purge` refuses when it meets a `collab_id` table it does not know (see the notice-path spec, §6).

@@ -90,6 +90,11 @@ export interface HandbackReader {
 	readLastHandbackAt(workflowId: string): string | null;
 }
 
+export interface TurnChangeReader {
+	/** When the workflow's turn last changed: its newest handoff was created, or its newest handback arrived. */
+	readLastTurnChangeAt(workflowId: string): string | null;
+}
+
 /** Kept apart from StateReader so callers that only poll status need not provide it. */
 export interface WorkflowHistoryReader {
 	readWorkflowHistory(workflowId: string, runEvents: RunEvent[]): WorkflowHistory | null;
@@ -206,7 +211,7 @@ export function isBusy(error: unknown): boolean {
 
 export function createStateReader(
 	sqlitePath: string = getSharedSqlitePath(),
-): StateReader & WorkflowHistoryReader & HandbackReader {
+): StateReader & WorkflowHistoryReader & HandbackReader & TurnChangeReader {
 	function attempt<T>(fn: (db: Database.Database) => T): T {
 		const db = new Database(sqlitePath, { readonly: true, fileMustExist: true });
 		try {
@@ -328,6 +333,22 @@ export function createStateReader(
 						 FROM relay_handoff WHERE workflow_id = ? AND handback_text IS NOT NULL`,
 					)
 					.get(workflowId) as { at: string | null } | undefined;
+				return row?.at ?? null;
+			});
+		},
+
+		readLastTurnChangeAt(workflowId) {
+			// A busy database throws: the permission controller must not read "unavailable" as "no turn".
+			return readStrict<string | null>(null, (db) => {
+				const row = db
+					.prepare(
+						`SELECT MAX(at) AS at FROM (
+						   SELECT created_at AS at FROM relay_handoff WHERE workflow_id = ?
+						   UNION ALL
+						   SELECT COALESCE(resolved_at, last_activity_at) FROM relay_handoff
+						   WHERE workflow_id = ? AND handback_text IS NOT NULL)`,
+					)
+					.get(workflowId, workflowId) as { at: string | null } | undefined;
 				return row?.at ?? null;
 			});
 		},

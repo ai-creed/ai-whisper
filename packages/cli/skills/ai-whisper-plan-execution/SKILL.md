@@ -1,7 +1,7 @@
 ---
 name: ai-whisper-plan-execution
 description: Use when executing an approved implementation plan as the implementer inside an active ai-whisper autonomous workflow (e.g. the SDD or quick-task plan-execution phase), never as the reviewer or for ad-hoc edits outside a workflow — subagent fan-out with model allocation where the harness supports it, disciplined inline execution otherwise; the workflow handoff prompt stays authoritative for WHAT to deliver and the handback contract.
-version: 0.1.0
+version: 0.2.0
 ---
 
 # ai-whisper-plan-execution
@@ -98,6 +98,20 @@ verification, commit as the plan specifies, and hand back per the workflow
 prompt with the mode line `Execution mode: inline (no subagent dispatch)`.
 Path A does not apply to you — nothing in this skill blocks or changes your
 handback.
+
+### Commands an unattended run can run
+
+An auto-run denies every permission prompt, and nobody is there to approve
+one. Follow these rules yourself and repeat them in the brief you give each
+subagent:
+
+- Make file edits with the Edit/Write tools. Never edit through python, sed or
+  perl, or a heredoc.
+- Put any script longer than one line in a file and run that file.
+- Keep each Bash command short and single-purpose.
+- Always set the Bash `description`.
+
+If a command is denied, do not retry it as written. Redo it within these rules.
 
 ### Failure handling
 

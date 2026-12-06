@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import os from "node:os";
 import path from "node:path";
 import {
+	isolatedTicks,
 	runAutoRunHost,
 	type HostDeps,
 	type HostExit,
@@ -1058,6 +1059,44 @@ describe("auto-run host", () => {
 			["claude", "one"],
 			["codex", "two"],
 			["claude", "three"],
+		]);
+	});
+});
+
+describe("isolatedTicks", () => {
+	it("runs every tick in order even when one throws or rejects, logging each failure", async () => {
+		const calls: string[] = [];
+		const lines: string[] = [];
+		const onTick = isolatedTicks(
+			[
+				{
+					name: "limits",
+					tick: async () => {
+						calls.push("limits");
+						throw new Error("limits broke");
+					},
+				},
+				{
+					name: "permissions",
+					tick: () => {
+						calls.push("permissions");
+						throw new Error("permissions broke");
+					},
+				},
+				{
+					name: "last",
+					tick: async () => {
+						calls.push("last");
+					},
+				},
+			],
+			(line) => lines.push(line),
+		);
+		await expect(onTick({} as HostTickContext)).resolves.toBeUndefined();
+		expect(calls).toEqual(["limits", "permissions", "last"]);
+		expect(lines).toEqual([
+			expect.stringMatching(/limits.*limits broke/),
+			expect.stringMatching(/permissions.*permissions broke/),
 		]);
 	});
 });

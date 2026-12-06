@@ -2,8 +2,9 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import * as pty from "node-pty";
-import { runAutoRunHost, type HostPty } from "../../auto-run/host.js";
+import { isolatedTicks, runAutoRunHost, type HostPty } from "../../auto-run/host.js";
 import { createLimitController } from "../../auto-run/limit-controller.js";
+import { createPermissionController } from "../../auto-run/permission-controller.js";
 import {
 	isRunId,
 	readRunEvents,
@@ -148,6 +149,13 @@ export async function runAutoRunHostCommand(
 		...(nudgeAfterMs !== undefined ? { nudgeAfterMs } : {}),
 		...(resetAfterMs !== undefined ? { resetAfterMs } : {}),
 	});
+	const permissions = createPermissionController({
+		runId,
+		now: () => Date.now(),
+		haltForRecovery,
+		lastTurnChangeAt: (workflowId) => reader.readLastTurnChangeAt(workflowId),
+		log,
+	});
 	try {
 		const exit = await runAutoRunHost({
 			runId,
@@ -167,7 +175,13 @@ export async function runAutoRunHostCommand(
 			stopKeepsCollab: () => stopKeepsCollabFor(runId),
 			mode: opts.restart ? "restart" : "start",
 			onOutput: (agent, chunk) => limits.feed(agent, chunk),
-			onTick: (ctx) => limits.tick(ctx),
+			onTick: isolatedTicks(
+				[
+					{ name: "limit controller", tick: (ctx) => limits.tick(ctx) },
+					{ name: "permission controller", tick: (ctx) => permissions.tick(ctx) },
+				],
+				log,
+			),
 			haltForRecovery,
 			resumeWorkflow,
 		});
