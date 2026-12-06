@@ -1,7 +1,7 @@
 ---
 name: ai-whisper-auto-run
 description: Use when the user asks to build approved specs, tickets, bug reports or goals in the background while they keep working, or to supervise or check on such runs — "run this spec in the background", "start auto-runs for these specs", "supervise the runs", "what are the auto-runs doing", "park that run". Starts whisper auto-run runs, backgrounds a wait per run, judges halts against the run's input, and reports. Not for a foreground workflow kickoff (see ai-whisper-workflow).
-version: 0.6.0
+version: 0.7.0
 ---
 
 # ai-whisper-auto-run
@@ -183,6 +183,21 @@ Per workflow type:
 - quick-task: judged against the brief. If the halt is a scope-guard halt (the work is bigger than the brief), park the run; never resume it.
 - complex-bug-fixing: if the halt is because the approved cause proved wrong, park the run; never resume it. If the halt is because the bug cannot be reproduced, park the run; never resume it. Other halts are judged against the bug report and the approved diagnosis.
 - ralph-loop: judged against the goal's completion criteria.
+
+Two halts come from Claude permission prompts. An auto-run denies every
+prompt with guidance, so judge these differently:
+
+- `agent was denied 3 permission prompts in one turn (last: <who>: <tool>: <subject>)`:
+  the agent kept running commands the run cannot approve. Read the denied
+  command heads in the timeline, then resume with guidance: make file edits
+  with the Edit/Write tools, put scripts in a file and run the file, keep each
+  Bash command short and single-purpose. Judge it against the run's input like
+  any other halt.
+- `blocked on a Claude Code permission prompt (...)`: a prompt is still on the
+  mount's screen and the deny hook did not answer it. Do not resume: resume
+  text would land in the prompt. Tell the operator to
+  answer the prompt in the mount terminal first, then resume. If the
+  operator is not there, leave the run halted and report it.
 
 To resume:
 
