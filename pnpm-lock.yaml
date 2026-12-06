@@ -5,11 +5,6 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@ai-ezio/protocol': file:../ai-ezio/packages/protocol
-  '@ai-ezio/harness': file:../ai-ezio/packages/harness
-  '@ai-ezio/mcp-host': file:../ai-ezio/packages/mcp-host
-  '@ai-ezio/subagent': file:../ai-ezio/packages/subagent
-  '@ai-ezio/session-hosts': file:../ai-ezio/packages/session-hosts
   fast-uri: ^3.1.9
   vite: ^7.3.7
   esbuild: ^0.28.1
@@ -31,12 +26,6 @@ importers:
 
   .:
     devDependencies:
-      '@ai-ezio/harness':
-        specifier: file:../ai-ezio/packages/harness
-        version: file:../ai-ezio/packages/harness
-      '@ai-ezio/protocol':
-        specifier: file:../ai-ezio/packages/protocol
-        version: file:../ai-ezio/packages/protocol
       '@ai-whisper/broker':
         specifier: workspace:*
         version: link:packages/broker
@@ -100,27 +89,6 @@ importers:
       zod:
         specifier: ^3.25.76
         version: 3.25.76
-
-  packages/adapter-ai-ezio:
-    dependencies:
-      '@ai-ezio/harness':
-        specifier: file:../../../ai-ezio/packages/harness
-        version: file:../ai-ezio/packages/harness
-      '@ai-ezio/mcp-host':
-        specifier: file:../../../ai-ezio/packages/mcp-host
-        version: file:../ai-ezio/packages/mcp-host(zod@3.25.76)
-      '@ai-ezio/protocol':
-        specifier: file:../../../ai-ezio/packages/protocol
-        version: file:../ai-ezio/packages/protocol
-      '@ai-ezio/session-hosts':
-        specifier: file:../../../ai-ezio/packages/session-hosts
-        version: file:../ai-ezio/packages/session-hosts(zod@3.25.76)
-      '@ai-ezio/surface':
-        specifier: file:../../../ai-ezio/packages/surface
-        version: file:../ai-ezio/packages/surface
-      '@ai-whisper/shared':
-        specifier: workspace:*
-        version: link:../shared
 
   packages/adapter-antigravity:
     dependencies:
@@ -231,9 +199,6 @@ importers:
         specifier: ^3.24.2
         version: 3.25.76
     devDependencies:
-      '@ai-whisper/adapter-ai-ezio':
-        specifier: workspace:*
-        version: link:../adapter-ai-ezio
       '@ai-whisper/adapter-antigravity':
         specifier: workspace:*
         version: link:../adapter-antigravity
@@ -281,24 +246,6 @@ importers:
         version: 3.25.76
 
 packages:
-
-  '@ai-ezio/harness@file:../ai-ezio/packages/harness':
-    resolution: {directory: ../ai-ezio/packages/harness, type: directory}
-
-  '@ai-ezio/mcp-host@file:../ai-ezio/packages/mcp-host':
-    resolution: {directory: ../ai-ezio/packages/mcp-host, type: directory}
-
-  '@ai-ezio/protocol@file:../ai-ezio/packages/protocol':
-    resolution: {directory: ../ai-ezio/packages/protocol, type: directory}
-
-  '@ai-ezio/session-hosts@file:../ai-ezio/packages/session-hosts':
-    resolution: {directory: ../ai-ezio/packages/session-hosts, type: directory}
-
-  '@ai-ezio/subagent@file:../ai-ezio/packages/subagent':
-    resolution: {directory: ../ai-ezio/packages/subagent, type: directory}
-
-  '@ai-ezio/surface@file:../ai-ezio/packages/surface':
-    resolution: {directory: ../ai-ezio/packages/surface, type: directory}
 
   '@alcalzone/ansi-tokenize@0.3.0':
     resolution: {integrity: sha512-p+CMKJ93HFmLkjXKlXiVGlMQEuRb6H0MokBSwUsX+S6BRX8eV5naFZpQJFfJHjRZY0Hmnqy1/r6UWl3x+19zYA==}
@@ -2394,51 +2341,6 @@ packages:
     resolution: {integrity: sha512-gzUt/qt81nXsFGKIFcC3YnfEAx5NkunCfnDlvuBSSFS02bcXu4Lmea0AFIUwbLWxWPx3d9p8S5QoaujKcNQxcQ==}
 
 snapshots:
-
-  '@ai-ezio/harness@file:../ai-ezio/packages/harness':
-    dependencies:
-      '@ai-ezio/protocol': file:../ai-ezio/packages/protocol
-
-  '@ai-ezio/mcp-host@file:../ai-ezio/packages/mcp-host(zod@3.25.76)':
-    dependencies:
-      '@ai-ezio/harness': file:../ai-ezio/packages/harness
-      '@ai-ezio/protocol': file:../ai-ezio/packages/protocol
-      '@modelcontextprotocol/sdk': 1.32.2(zod@3.25.76)
-    transitivePeerDependencies:
-      - '@cfworker/json-schema'
-      - supports-color
-      - zod
-
-  '@ai-ezio/protocol@file:../ai-ezio/packages/protocol': {}
-
-  '@ai-ezio/session-hosts@file:../ai-ezio/packages/session-hosts(zod@3.25.76)':
-    dependencies:
-      '@ai-ezio/harness': file:../ai-ezio/packages/harness
-      '@ai-ezio/mcp-host': file:../ai-ezio/packages/mcp-host(zod@3.25.76)
-      '@ai-ezio/protocol': file:../ai-ezio/packages/protocol
-      '@ai-ezio/subagent': file:../ai-ezio/packages/subagent(zod@3.25.76)
-    transitivePeerDependencies:
-      - '@cfworker/json-schema'
-      - supports-color
-      - zod
-
-  '@ai-ezio/subagent@file:../ai-ezio/packages/subagent(zod@3.25.76)':
-    dependencies:
-      '@ai-ezio/harness': file:../ai-ezio/packages/harness
-      '@ai-ezio/mcp-host': file:../ai-ezio/packages/mcp-host(zod@3.25.76)
-      '@ai-ezio/protocol': file:../ai-ezio/packages/protocol
-    transitivePeerDependencies:
-      - '@cfworker/json-schema'
-      - supports-color
-      - zod
-
-  '@ai-ezio/surface@file:../ai-ezio/packages/surface':
-    dependencies:
-      '@ai-ezio/protocol': file:../ai-ezio/packages/protocol
-      cli-table3: 0.6.5
-      marked: 15.0.12
-      marked-terminal: 7.3.0(marked@15.0.12)
-      string-width: 8.2.1
 
   '@alcalzone/ansi-tokenize@0.3.0':
     dependencies:
