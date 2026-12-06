@@ -426,11 +426,10 @@ describe("turn-event-shim", () => {
 			expect(JSON.parse(result.stdout)).toEqual(expectedDeny);
 		});
 
-		// macOS only: there, Node writes to a pipe stdout asynchronously, so a full
-		// pipe leaves the write callback pending and the watchdog must exit 1. On
-		// Linux pipe stdout is written synchronously and a full pipe blocks the
-		// event loop; Claude's hook timeout + onFailure "block" covers that case.
-		it.runIf(process.platform === "darwin")(
+		// Every platform: the deny path makes stdout non-blocking, so a full pipe
+		// leaves the write callback pending (even where Node would otherwise write
+		// a pipe synchronously, as on Linux) and the watchdog must exit 1.
+		it(
 			"exits 1 within budget when the decision cannot be flushed",
 			async () => {
 				const dirs = denyDirs();

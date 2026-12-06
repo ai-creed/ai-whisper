@@ -40,6 +40,14 @@ function logArrival(logDir: string, entry: Record<string, unknown>): Promise<voi
 		});
 }
 
+// libuv's uv_stream_set_blocking, reached through the stream handle; a stdout
+// that is a file or has no such handle is left as is.
+function setStdoutNonBlocking(): void {
+	const handle = (process.stdout as unknown as { _handle?: { setBlocking?: (b: boolean) => number } })
+		._handle;
+	if (typeof handle?.setBlocking === "function") handle.setBlocking(false);
+}
+
 export function runDenyPath(opts: {
 	socketDir: string;
 	logDir: string;
@@ -63,7 +71,10 @@ export function runDenyPath(opts: {
 		},
 	});
 	try {
-		// On macOS pipe writes are asynchronous: flushed only once the callback runs.
+		// Node may write a pipe stdout synchronously (Linux), so a full pipe would
+		// block the event loop and the watchdog with it. A non-blocking fd makes a
+		// full pipe leave the write queued, so the watchdog exits 1.
+		setStdoutNonBlocking();
 		process.stdout.write(decision, (err) => {
 			if (err) return;
 			flushed = true;
