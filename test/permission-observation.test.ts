@@ -51,6 +51,8 @@ describe("classifyClaudeEnvelope", () => {
 describe("permissionSubject", () => {
 	it("uses file_path for file tools and a JSON head otherwise", () => {
 		expect(permissionSubject("Edit", { file_path: "/a/b.ts" })).toBe("/a/b.ts");
+		const longPath = `/${"d/".repeat(150)}file.ts`;
+		expect(permissionSubject("Write", { file_path: longPath })).toBe(longPath);
 		expect(permissionSubject("Bash", { command: 5 })).toBe('{"command":5}');
 		expect(permissionSubject("WebFetch", { url: "u" })).toBe('{"url":"u"}');
 		expect(permissionSubject("Bash", undefined)).toBe("");

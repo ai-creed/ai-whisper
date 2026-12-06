@@ -31,7 +31,7 @@ export function permissionSubject(toolName: string, toolInput: unknown): string 
 	if (toolInput === undefined || toolInput === null) return "";
 	if (isRecord(toolInput)) {
 		if (FILE_TOOLS.has(toolName) && typeof toolInput["file_path"] === "string") {
-			return toolInput["file_path"].slice(0, SUBJECT_MAX);
+			return toolInput["file_path"];
 		}
 		if (toolName === "Bash" && typeof toolInput["command"] === "string") {
 			return toolInput["command"].slice(0, SUBJECT_MAX);
