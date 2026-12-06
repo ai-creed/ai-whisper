@@ -18,7 +18,7 @@ This change removes the ezio provider from ai-whisper completely. Afterwards the
 
 - No `@ai-ezio/*` dependency, `file:../ai-ezio` path, ai-ezio checkout or ezio provenance remains in the build, test, CI or publish path. `pnpm install`, `pnpm build`, `pnpm test`, `pnpm typecheck` and `pnpm lint` pass on a machine with no `../ai-ezio`.
 - `ezio` is removed from `agentTypes` and `relayTargets`, and so from every type, schema and CLI choice derived from them.
-- CLI input that names `ezio` fails with one consistent message: `ezio was removed in ai-whisper v0.20.0 (ai-ezio is sunset). Use claude, codex, cursor or agy.` This applies to the target or agent argument of `whisper mount`, `collab reconnect`, `collab tell`, `workflow start` role and agent options, `skill install --target`, and `companion-agent`.
+- CLI input that names `ezio` fails with one consistent message: `ezio was removed in ai-whisper v0.20.0 (ai-ezio is sunset). Use claude, codex, cursor or agy.` This applies to the target or agent argument of `whisper collab mount`, `collab reconnect`, `collab tell`, `workflow start` and `auto-run start` role and agent options, `skill install --target`, and `companion-agent`.
 - An existing broker database with ezio rows never crashes the broker or the CLI after upgrade. A migration deletes the rows that a zod schema would reject (sessions, session bindings, attach claims). A startup sweep halts any active workflow that has an ezio role and closes its open attempt, and resume refuses such workflows (§3).
 - The ezio-only hooks in the shared `InteractiveSession` interface, and the code that calls them, are removed (§4).
 - The bundled skills and user-facing docs no longer mention ezio as a provider (§6).
@@ -152,7 +152,7 @@ The checks may not pass until task 4 lands, because `../ai-ezio` is missing. Tas
 
 - With no `../ai-ezio` directory present: `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm test`, `pnpm typecheck` and `pnpm lint` all pass.
 - After `pnpm build`, `git status --porcelain` is empty (the build's README copy matches the committed `packages/cli/README.md`), and `git grep -il ezio -- . ':!docs/'` lists exactly the allowlist in §Tests. The guard test checks the same list and passes both before and after a build.
-- Manual: `whisper mount ezio` and `whisper skill install --target ezio` print the removed message. A broker started on a copy of a database that has ezio rows comes up with no errors, and `whisper collab status` works.
+- Manual: `whisper collab mount ezio` and `whisper skill install --target ezio` print the removed message. A broker started on a copy of a database that has ezio rows comes up with no errors, and `whisper collab status` works.
 - Follow-up unblocked by this change: run the real-mount checks deferred from `2026-12-06-claude-permission-prompt-handling-design.md` ("Deferred verification": auto-run `events.jsonl`, foreground escalation, no second halt after `auto-run restart`). These are not acceptance criteria for this spec. They are recorded so they are run once the build works.
 
 ## Left to the builder
