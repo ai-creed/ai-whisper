@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Bundle self-containment smoke test. Proves the published artifact resolves
 // every inlined/externalized dependency from the tarball alone — no workspace
-// symlinks, no `@ai-ezio/*` file: deps in scope. Catches the ERR_MODULE_NOT_FOUND
+// symlinks in scope. Catches the ERR_MODULE_NOT_FOUND
 // class of bug (e.g. an externalized `marked` not declared in CLI dependencies).
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
@@ -20,7 +20,7 @@ try {
 	const tarball = readdirSync(tmp).find((f) => f.endsWith(".tgz"));
 	if (!tarball) throw new Error("npm pack produced no tarball");
 
-	// 2) Install the tarball into a clean project (no workspace, no @ai-ezio symlinks).
+	// 2) Install the tarball into a clean project (no workspace, no symlinks).
 	run("npm", ["init", "-y"], tmp);
 	run("npm", ["install", join(tmp, tarball)], tmp);
 

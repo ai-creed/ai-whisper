@@ -10,10 +10,6 @@ jobs:
     name: lint · build · typecheck · test
     runs-on: ubuntu-latest
     steps:
-      # ai-whisper depends on @ai-ezio/harness + @ai-ezio/protocol + @ai-ezio/surface
-      # via file:../ai-ezio/packages/* (see package.json). Both repos are checked out
-      # side-by-side inside the workspace so those relative paths resolve, mirroring
-      # the local dev layout. ai-ezio is public, so the default token is sufficient.
       - name: Checkout ai-whisper
         uses: actions/checkout@v5
         with:
@@ -21,14 +17,6 @@ jobs:
           # Full history so the skills version-bump assertion can diff against
           # the PR base / push-before SHA without relying on a runtime fetch.
           fetch-depth: 0
-
-      - name: Checkout ai-ezio (provides @ai-ezio/harness + @ai-ezio/protocol + @ai-ezio/surface)
-        uses: actions/checkout@v5
-        with:
-          repository: ai-creed/ai-ezio
-          path: ai-ezio
-          # No submodules: the harness/protocol build is tsc-only and does not
-          # need the vendored hax engine (that is a runtime dependency).
 
       - name: Enable corepack (pnpm)
         run: |
@@ -42,20 +30,13 @@ jobs:
           cache: pnpm
           cache-dependency-path: |
             ai-whisper/pnpm-lock.yaml
-            ai-ezio/pnpm-lock.yaml
-
-      - name: Build ai-ezio session-hosts + surface (pulls subagent + mcp-host + harness + protocol)
-        working-directory: ai-ezio
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm --filter "@ai-ezio/session-hosts..." --filter "@ai-ezio/surface..." build
 
       - name: Install dependencies
         working-directory: ai-whisper
         run: pnpm install --frozen-lockfile
 
       # Build before Lint: typescript-eslint's type-aware rules resolve
-      # cross-package types from built dist/.d.ts (incl. the @ai-ezio packages),
+      # cross-package types from built dist/.d.ts,
       # so the workspace must be built first or lint reports unsafe-any errors.
       - name: Build
         working-directory: ai-whisper

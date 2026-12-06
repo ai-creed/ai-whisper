@@ -12,19 +12,10 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      # ai-whisper depends on @ai-ezio/harness + @ai-ezio/protocol + @ai-ezio/surface
-      # via file:../ai-ezio/packages/* — check out both repos side-by-side so the
-      # relative paths resolve (mirrors ci.yml and the local dev layout).
       - name: Checkout ai-whisper
         uses: actions/checkout@v5
         with:
           path: ai-whisper
-
-      - name: Checkout ai-ezio (provides @ai-ezio/harness + @ai-ezio/protocol + @ai-ezio/surface)
-        uses: actions/checkout@v5
-        with:
-          repository: ai-creed/ai-ezio
-          path: ai-ezio
 
       - name: Enable corepack (pnpm)
         run: |
@@ -38,14 +29,7 @@ jobs:
           cache: pnpm
           cache-dependency-path: |
             ai-whisper/pnpm-lock.yaml
-            ai-ezio/pnpm-lock.yaml
           registry-url: "https://registry.npmjs.org"
-
-      - name: Build ai-ezio session-hosts + surface (pulls subagent + mcp-host + harness + protocol)
-        working-directory: ai-ezio
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm --filter "@ai-ezio/session-hosts..." --filter "@ai-ezio/surface..." build
 
       - name: Install dependencies
         working-directory: ai-whisper
@@ -65,8 +49,7 @@ jobs:
 
       # Packs the tarball, installs it in a clean dir (no workspace symlinks),
       # and runs `whisper --version` — catches the ERR_MODULE_NOT_FOUND class
-      # where a bundle-externalized dep (e.g. @modelcontextprotocol/sdk, pulled
-      # in by the inlined @ai-ezio/mcp-host) is not declared in CLI dependencies.
+      # where a bundle-externalized dep is not declared in CLI dependencies.
       - name: Bundle self-containment smoke
         working-directory: ai-whisper
         run: node scripts/bundle-selfcontained-smoke.mjs
