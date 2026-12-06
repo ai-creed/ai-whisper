@@ -22,7 +22,6 @@
 - `packages/adapter-claude`: Claude provider integration.
 - `packages/adapter-cursor`: Cursor provider integration.
 - `packages/adapter-antigravity`: Antigravity provider integration.
-- `packages/adapter-ai-ezio`: ai-ezio provider integration.
 
 ## Workflow Rules
 

@@ -25,11 +25,7 @@ git fetch origin
 git checkout feat/adapter-cursor
 git pull
 
-# 2. The ai-ezio sibling repo must exist next to ai-whisper and be built
-#    (workspace deps resolve to ../ai-ezio/...). Skip if already present.
-#    git clone <ai-ezio-remote> ../ai-ezio && (cd ../ai-ezio && pnpm install && pnpm build)
-
-# 3. Install + build ai-whisper
+# 2. Install + build ai-whisper
 pnpm install
 pnpm build
 ```

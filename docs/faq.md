@@ -3,13 +3,13 @@
 ## 🟢 The What
 
 **What is ai-whisper, in one breath?**
-It pairs two coding agents — any two of Claude, Codex, and ezio — into a terminal-native duo that passes work back and forth. One agent *implements*, the other *reviews*, and a structured workflow drives the loop all the way to a finished, reviewed result — without you babysitting every round.
+It pairs two coding agents — any two of Claude, Codex, Cursor, and agy — into a terminal-native duo that passes work back and forth. One agent *implements*, the other *reviews*, and a structured workflow drives the loop all the way to a finished, reviewed result — without you babysitting every round.
 
 **So… it's a swarm of AI agents?**
 Nope, and that's on purpose. It's exactly **two** agents taking turns — never a crowd racing or voting. The bet is simple: one agent producing and one agent checking, with a clear contract between them, beats N agents improvising. "Not a swarm" is a deliberate design line, not a missing feature.
 
 **Which agents can I pair?**
-Any two of **Claude**, **Codex**, and **ezio**. Claude and Codex run their *real* CLIs (you sign in once); ezio ships with ai-whisper, so it needs no separate install. The design is provider-agnostic, so more agents can slot in later.
+Any two of **Claude**, **Codex**, **Cursor**, and **agy**. Each runs its *real* CLI (you sign in once). The design is provider-agnostic, so more agents can slot in later.
 
 **What do I actually get at the end?**
 Committed code **plus a review trail** — per-step verdicts, round counts, the whole handoff history — all inspectable any time on the dashboard.
@@ -81,7 +81,7 @@ Yes — that's **auto-run**. `whisper auto-run start --spec <path> --name <topic
 Four, roughly:
 - **The broker** — a background daemon, one per workspace, started automatically by your first `mount`. It *is* the orchestrator: it owns the handoff state machine, calls the evaluator, and drives the chain forward. Important nuance: no *agent* is "the orchestrator" — a real process is. Coordination isn't left to a model improvising.
 - **Mounted panes** — each `mount` claims a terminal and launches the *real* provider CLI inside a PTY (pseudo-terminal). That pane process babysits the session: it injects requests, watches for the reply, and captures the handback.
-- **Adapters** — per-provider glue (`claude`, `codex`, `ezio`) so the same relay logic can drive each CLI's quirks.
+- **Adapters** — per-provider glue (`claude`, `codex`, `cursor`, `agy`) so the same relay logic can drive each CLI's quirks.
 - **A shared SQLite store** at `~/.ai-whisper/state.db` — the durable brain. Every workflow, chain, and handoff lives here, *outside* your repo.
 
 **Walk me through a single handoff, end to end.**
@@ -168,5 +168,5 @@ Because the real CLI session *is* the source of truth — you can watch and inte
 Yes — supervised. State is durable and resumable, and it escalates the moment it's genuinely stuck rather than burning rounds. You come back to a dashboard trail, not a mystery. With auto-run, a provider usage limit pauses the run until the reset instead of failing it, and `whisper auto-run log <run>` gives you one merged timeline of the night.
 
 **"Am I locked into Claude + Codex?"**
-No — it's provider-agnostic by design. Any two of Claude / Codex / ezio today; more CLIs can slot in behind the same relay later.
+No — it's provider-agnostic by design. Any two of Claude / Codex / Cursor / agy today; more CLIs can slot in behind the same relay later.
 
