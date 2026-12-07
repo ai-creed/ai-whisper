@@ -1,7 +1,7 @@
 ---
 name: ai-whisper-auto-run
 description: Use when the user asks to build approved specs, tickets, bug reports or goals in the background while they keep working, or to supervise or check on such runs — "run this spec in the background", "start auto-runs for these specs", "supervise the runs", "what are the auto-runs doing", "park that run". Starts whisper auto-run runs, backgrounds a wait per run, judges halts against the run's input, and reports. Not for a foreground workflow kickoff (see ai-whisper-workflow).
-version: 0.7.0
+version: 0.8.0
 ---
 
 # ai-whisper-auto-run
@@ -25,8 +25,10 @@ outcome. You do not merge anything and you do not make product decisions.
   input is an approved spec, or an input you write from a ticket when the
   operator has delegated that (section 1a).
 - Optionally a setup command, agent overrides, or a resume cap per run.
-- For supervision asks with no specs: the existing runs, from
-  `whisper auto-run list`.
+- For supervision asks with no specs: the existing runs of the repo you are
+  working in, from `whisper auto-run list` (section 6 says how to scope it).
+  Other repos' runs are in scope only when the operator explicitly asks, for
+  example "all runs" or by naming the run or repo.
 
 ## Preconditions
 
@@ -252,7 +254,15 @@ for any reason, run once:
 whisper auto-run list
 ```
 
-For each unfinished run that is not `parked`, make sure a `wait` is in the
+`list` shows the runs of every repo on the machine. Scope it to the repo you
+are working in: the git top-level of the folder the session started in. A run
+is yours when its worktree path is inside that repo. Act only on yours, unless
+the operator has explicitly asked for more ("all runs", or a run or repo by
+name). For any other repo's run, start no `wait` and do not restart, resume
+or park it; another session may be supervising it. At most, mention it in one
+line.
+
+For each unfinished run of yours that is not `parked`, make sure a `wait` is in the
 background; start one if not. For parked runs start nothing. Mention parked
 runs you inherited (ones you did not park) once, one line each, the first time
 you report. This holds for a run parked on a halt and for a run parked after
@@ -330,5 +340,7 @@ Output: Auto-run cache halted on a scope question; I resumed it (1 of 2).
 - Restarting a run a third time; after two restarts it is parked.
 - Resuming, restarting or parking a run during a limit wait; the host resumes
   it after the reset.
+- Acting on another repo's runs (wait, restart, resume, park) without an
+  explicit ask from the operator.
 - Opening a run's agent terminals or editing inside its worktree.
 - Merging, rebasing, pushing or deleting a run's worktree or branch.
