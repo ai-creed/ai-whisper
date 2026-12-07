@@ -51,7 +51,7 @@ describe("ai-whisper-auto-run skill", () => {
 
 	it("SKILL.md has name, version and description frontmatter", () => {
 		expect(text).toMatch(/^name:\s*ai-whisper-auto-run\s*$/m);
-		expect(parseSkillVersion(text)).toBe("0.7.0");
+		expect(parseSkillVersion(text)).toBe("0.8.0");
 		expect(text).toMatch(/^description:\s*\S.+$/m);
 	});
 
@@ -80,8 +80,8 @@ describe("ai-whisper-auto-run skill", () => {
 		expect(text).toMatch(/Do not poll `list` in a loop/);
 	});
 
-	it("the skill tells the supervisor to restart a lost or stalled run at most twice and its version is 0.7.0", () => {
-		expect(parseSkillVersion(text)).toBe("0.7.0");
+	it("the skill tells the supervisor to restart a lost or stalled run at most twice and its version is 0.8.0", () => {
+		expect(parseSkillVersion(text)).toBe("0.8.0");
 		for (const outcome of ["pair_lost", "stalled"]) {
 			expect(text).toMatch(
 				new RegExp(`\\|\\s*\`${outcome}\`\\s*\\|\\s*Restart it \\(below\\), at most twice per run; after that, park it\\.`),
@@ -187,6 +187,18 @@ describe("ai-whisper-auto-run skill", () => {
 		const acted = evals.evals.find((e) => /operator just told you/.test(e.prompt));
 		expect(acted && /--by operator/.test(text(acted))).toBe(true);
 		expect(acted && /Starts a new backgrounded whisper auto-run wait/.test(text(acted))).toBe(true);
+	});
+
+	it("scopes supervision to the session's repo unless the operator asks wider", () => {
+		expect(text).toMatch(/`list` shows the runs of every repo on the machine\. Scope it to the repo you\s+are working in/);
+		expect(text).toMatch(/A run\s+is yours when its worktree path is inside that repo\./);
+		expect(text).toMatch(/For any other repo's run, start no `wait` and do not restart, resume\s+or park it/);
+		expect(text).toMatch(/Acting on another repo's runs \(wait, restart, resume, park\) without an\s+explicit ask from the operator\./);
+		const evals = JSON.parse(
+			readFileSync(join(sourceSkillsDir, "ai-whisper-auto-run", "evals", "evals.json"), "utf8"),
+		) as { evals: Array<{ prompt: string; expectations: string[] }> };
+		const scoped = evals.evals.find((e) => /Does not restart, resume, park or start a wait for e2e-flow/.test(e.expectations.join("\n")));
+		expect(scoped).toBeDefined();
 	});
 
 	it("maps each workflow type and documents --type", () => {
