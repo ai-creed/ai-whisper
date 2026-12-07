@@ -7,7 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.20.0] - 2026-12-06
+## [0.20.0] - 2026-12-07
+
+### Added
+
+- **Claude permission prompts no longer stall an auto-run.** Claude Code still prompts in bypass mode for commands it cannot parse (for example "Dangerous rm operation not ruled out" on `$`-heavy heredocs), and an unattended run used to sit on that prompt until the 15-minute idle escalation. An auto-run's claude mount now denies every permission prompt through a `PermissionRequest` hook, with a message telling the agent how to carry on (use the Edit/Write tools, put scripts in a file, keep commands short); the agent continues instead of waiting. The run halts with a specific reason after 3 denials in one workflow turn, or within seconds when Claude still shows a waiting prompt. In a foreground workflow, a waiting prompt during a fetched handoff escalates that handoff with the tool and command in the reason; nothing is typed into the terminal. Bundled skill `ai-whisper-plan-execution` 0.2.1 tells implementers to edit files with Edit/Write rather than python or sed heredocs and to give every Bash command a description.
+
+### Changed
+
+- **Auto-run supervision is scoped to the session's repo.** Bundled skill `ai-whisper-auto-run` 0.8.0: `whisper auto-run list` shows runs from every repo on the machine, and the supervisor now acts only on runs whose worktree is inside the repo it was started in. Other repos' runs get at most a one-line mention unless the operator explicitly asks for them.
 
 ### Removed
 
