@@ -11,14 +11,10 @@ import {
 	createCursorProvider,
 } from "@ai-whisper/adapter-cursor";
 import {
-	createAiEzioLiveSession,
-	createAiEzioProvider,
-} from "@ai-whisper/adapter-ai-ezio";
-import {
 	createAntigravityLiveSession,
 	createAntigravityProvider,
 } from "@ai-whisper/adapter-antigravity";
-import type { AgentType, InteractiveSessionController, OverlayRunner } from "@ai-whisper/shared";
+import type { AgentType, InteractiveSessionController } from "@ai-whisper/shared";
 import { getLiveSessionBrokerTempRoot } from "./paths.js";
 
 export type MountTarget = AgentType;
@@ -28,12 +24,11 @@ export type DeliveryMode = "notice" | "native" | "paste";
 const NOTICE_CAP_DEFAULT_MS = 900_000;
 const NOTICE_CAP_FLOOR_MS = 60_000;
 
-/** ezio keeps its native path; AI_WHISPER_NOTICE_PATH=off is the paste kill switch. */
+/** AI_WHISPER_NOTICE_PATH=off is the paste kill switch. */
 export function getDeliveryModeForTarget(
 	target: MountTarget,
 	env: NodeJS.ProcessEnv = process.env,
 ): DeliveryMode {
-	if (target === "ezio") return "native";
 	if (env.AI_WHISPER_NOTICE_PATH === "off") return "paste";
 	return "notice";
 }
@@ -56,12 +51,6 @@ export function getInteractiveSessionExecArgsForTarget(
 	turnEvents?: { claudeSettingsFile?: string; codexNotify?: string[] },
 ): string[] {
 	const tempRoot = getLiveSessionBrokerTempRoot();
-
-	// ai-ezio is protocol-native: the harness owns the engine spawn, so there are
-	// no provider CLI exec args.
-	if (target === "ezio") {
-		return [];
-	}
 
 	if (target === "codex") {
 		// Full autonomy: the relay drives codex unattended, so it must run
@@ -96,10 +85,6 @@ export function getInteractiveSessionExecArgsForTarget(
 export function getProviderExecArgsForTarget(target: MountTarget): string[] {
 	const tempRoot = getLiveSessionBrokerTempRoot();
 
-	if (target === "ezio") {
-		return [];
-	}
-
 	if (target === "codex") {
 		return [
 			"exec",
@@ -124,9 +109,6 @@ export function getProviderExecArgsForTarget(target: MountTarget): string[] {
 }
 
 export function createProviderForTarget(target: MountTarget) {
-	if (target === "ezio") {
-		return createAiEzioProvider();
-	}
 	if (target === "codex") {
 		return createCodexProvider({
 			executable: process.env.AI_WHISPER_CODEX_CMD ?? "codex",
@@ -168,22 +150,7 @@ export function createInteractiveSessionForTarget(input: {
 	 * the provider fires the shim on each turn completion.
 	 */
 	turnEvents?: { claudeSettingsFile?: string; codexNotify?: string[] };
-	/**
-	 * Per-mode interactive overlay runner (ezio only). Wired lazily from the
-	 * live-session runtime so the picker can borrow stdin raw-key access.
-	 */
-	runInteractiveOverlay?: OverlayRunner;
 }): InteractiveSessionController {
-	if (input.target === "ezio") {
-		// Protocol-native: the harness Session spawns hax in mounted posture; the
-		// adapter renders the streamed assistant deltas to the operator's stdout.
-		return createAiEzioLiveSession({
-			stdout: input.stdout,
-			...(input.runInteractiveOverlay !== undefined
-				? { runInteractiveOverlay: input.runInteractiveOverlay }
-				: {}),
-		});
-	}
 	const baseExecArgs = getInteractiveSessionExecArgsForTarget(input.target, input.turnEvents);
 	const execArgs = [...baseExecArgs, ...(input.passthroughArgs ?? [])];
 	if (input.target === "codex") {

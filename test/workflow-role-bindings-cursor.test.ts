@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { resolveRoleBindings } from "../packages/cli/src/commands/workflow/start.ts";
 
-// cursor has no hardcoded claude<->codex partner (like ezio). Its partner must
+// cursor has no hardcoded claude<->codex partner. Its partner must
 // come from the agents actually bound in the collab; with none, role inference
 // fails loudly rather than guessing.
 describe("resolveRoleBindings — cursor partner inference", () => {

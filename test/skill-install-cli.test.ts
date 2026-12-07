@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
 // Intercept the helper so the CLI-boundary test proves the parser accepts and
-// routes `--target ezio` WITHOUT performing a real filesystem install.
+// routes `--target agy` WITHOUT performing a real filesystem install.
 // vi.hoisted because vi.mock is hoisted above plain declarations.
 const { runSkillInstall } = vi.hoisted(() => ({
 	runSkillInstall: vi.fn(async () => ({
@@ -20,21 +20,19 @@ function skillInstallTargetOption() {
 	return install.options.find((o) => o.long === "--target")!;
 }
 
-describe("whisper skill install --target ezio (CLI boundary)", () => {
+describe("whisper skill install --target (CLI boundary)", () => {
 	beforeEach(() => runSkillInstall.mockClear());
 
-	it("the --target choices include ezio (and claude, codex, all)", () => {
+	it("the --target choices are the four agents plus all", () => {
 		const opt = skillInstallTargetOption();
-		expect(opt.argChoices).toEqual(
-			expect.arrayContaining(["claude", "codex", "ezio", "all"]),
-		);
+		expect(opt.argChoices).toEqual(["claude", "codex", "cursor", "agy", "all"]);
 	});
 
-	it("Commander accepts ezio and routes it to runSkillInstall", async () => {
+	it("Commander accepts agy and routes it to runSkillInstall", async () => {
 		const cli = createCli().exitOverride();
-		await cli.parseAsync(["node", "whisper", "skill", "install", "--target", "ezio"]);
+		await cli.parseAsync(["node", "whisper", "skill", "install", "--target", "agy"]);
 		expect(runSkillInstall).toHaveBeenCalledWith(
-			expect.objectContaining({ target: "ezio" }),
+			expect.objectContaining({ target: "agy" }),
 		);
 	});
 

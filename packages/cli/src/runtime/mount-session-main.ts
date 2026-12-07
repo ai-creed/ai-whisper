@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import type { AgentType,  BrokerRuntime } from "@ai-whisper/broker";
-import type { OverlayIO, RelayDirective } from "@ai-whisper/shared";
+import type { RelayDirective } from "@ai-whisper/shared";
 import {
 	openDatabase,
 	deleteDuoAssignment,
@@ -48,7 +48,6 @@ import {
 } from "./providers.js";
 import { createContextInjector } from "./context-injector.js";
 import { createCliSessionId } from "./id-factory.js";
-import { runEzioStalenessCheck } from "../ezio-staleness-check.js";
 import { recordMountedSession } from "../commands/collab/mount.js";
 import { createRelayPaneWriter } from "./relay-pane-writer.js";
 import { createMountedTurnOwnedRelay } from "./mounted-turn-owned-relay.js";
@@ -468,12 +467,6 @@ export function createMountSessionRuntime(input: {
 				stdout: process.stdout,
 				passthroughArgs: input.passthroughArgs ?? [],
 				...(_turnEventsInjection !== undefined ? { turnEvents: _turnEventsInjection } : {}),
-				// For ezio: provide a lazy overlay runner that delegates to the live
-				// session runtime (assigned after this call, safe because the thunk is
-				// not invoked until an operator types /resume, well after start()).
-				...(input.target === "ezio"
-					? { runInteractiveOverlay: (run: (io: OverlayIO) => Promise<void>) => liveSession!.runInteractiveOverlay(run) }
-					: {}),
 			});
 
 			let ownerRefreshTimer: ReturnType<typeof setInterval> | null = null;
@@ -764,19 +757,7 @@ export function createMountSessionRuntime(input: {
 					onActivity: () => {
 						lastActivityAt = Date.now();
 					},
-					// Protocol-native targets (ai-ezio) expose onTurnFinished and have no
-					// PTY to buffer/echo keystrokes — line-buffer operator input so a typed
-					// line submits as one turn on Enter instead of one turn per character.
-					lineBufferedInput:
-						typeof interactiveSession.onTurnFinished === "function",
 				});
-
-				// Protocol-native targets (ai-ezio) run a bundled snapshot of the ezio
-				// TS layer; warn (non-blocking) if that snapshot is behind the user's
-				// installed ezio or a newer published whisper. Returns fast.
-				if (typeof interactiveSession.onTurnFinished === "function") {
-					await runEzioStalenessCheck();
-				}
 
 				// Start the live session — this launches the provider in the current terminal.
 				await liveSession.start();
@@ -831,16 +812,13 @@ export function createMountSessionRuntime(input: {
 				// spawned and is not reading its tty yet, so an immediate write is
 				// coalesced with the "\r" submit beat into one read (see
 				// waitForProviderOutputSettle) and the brief lands unsubmitted in the
-				// composer. ezio skips the gate (protocol-native submit, no tty race);
-				// so does a session with no output observer (nothing to consult).
+				// composer. A session with no output observer skips the gate (nothing
+				// to consult).
 				// Best-effort throughout: the wait is capped and an injection failure
 				// must never break the mount.
 				if (input.duo) {
 					try {
-						if (
-							input.target !== "ezio" &&
-							typeof interactiveSession.onProviderOutput === "function"
-						) {
+						if (typeof interactiveSession.onProviderOutput === "function") {
 							await waitForProviderOutputSettle({
 								getLastOutputAt: () => lastProviderOutputAt,
 								quietMs: Math.max(
@@ -881,7 +859,7 @@ export function createMountSessionRuntime(input: {
 					collabId: resolvedClaim.collabId,
 					currentAgent: input.target,
 					// Safe even when the workspace path does not exist on disk (only
-					// event-enabled / ezio mounts consume this id; production always has a
+					// event-enabled mounts consume this id; production always has a
 					// real workspace root). workspaceIdFromPath realpaths, which throws on
 					// a missing path — degrade to "" rather than failing the mount.
 					workspaceId: (() => {
@@ -1008,16 +986,12 @@ export function createMountSessionRuntime(input: {
 						"AI_WHISPER_AUTO_HANDBACK_RETRY_MS",
 					),
 					captureWatchdogMs,
-					// Protocol-native providers (ai-ezio) expose onTurnFinished; for them
-					// the quiescence /copy auto-handback is skipped (handback comes from
-					// the explicit idle event). Event-enabled claude/codex ALSO suppress it
-					// by default — the turn-event path drives /copy via checkIdleActions's
+					// Event-enabled claude/codex suppress the quiescence /copy
+					// auto-handback by default — the turn-event path drives /copy via checkIdleActions's
 					// settle → consume-armed → no-event-grace consult, falling back to /copy
 					// only for indeterminate / fidelity-exhaustion / no-event cases, never a
 					// positive mismatch (the no-false-handback contract). Auto-ACCEPT still runs.
-					suppressQuiescenceHandback:
-						typeof interactiveSession.onTurnFinished === "function" ||
-						eventPathEnabled,
+					suppressQuiescenceHandback: eventPathEnabled,
 				});
 				const mountedTurnRelay = turnRelay;
 
@@ -1066,21 +1040,6 @@ export function createMountSessionRuntime(input: {
 						},
 					});
 				}
-
-				// Protocol-native handback: on the explicit turn-complete event, deliver
-				// the authoritative content straight to the original sender.
-				interactiveSession.onTurnFinished?.((content) => {
-					void mountedTurnRelay.handbackResolvedContent(content);
-				});
-
-				// Persist ezio's turn-fidelity decisions (reject/defer/deliver) as
-				// relay_turn_event_diagnostics rows so the 2026-06-10 drafting-notes
-				// path leaves a queryable audit trail in the REAL mount (spec §4.3/§7).
-				// Byte/PTY providers omit onFidelityDecision (their decisions flow
-				// through the relay gate), so this is a no-op for claude/codex.
-				interactiveSession.onFidelityDecision?.((decision) => {
-					mountedTurnRelay.recordEzioFidelityDecision(decision);
-				});
 
 				// Degrade if the provider exits unexpectedly (e.g. user Ctrl+C inside the provider,
 				// or provider crashes). stop() is idempotent via the `stopping` guard.

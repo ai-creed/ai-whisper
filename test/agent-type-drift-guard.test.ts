@@ -5,12 +5,11 @@ import { fileURLToPath } from "node:url";
 
 // The contract (see the M6 spec, Work area 1): AgentType is the single canonical
 // agent-type union. No active-source module may inline-declare an agent-type
-// union — neither the two-agent "codex" | "claude" (any order) nor the
-// three-agent "codex" | "claude" | "ezio" (any order). Sentinel forms
+// union such as "codex" | "claude" (any order). Sentinel forms
 // (AgentType | "none" | null | "all") are allowed because the sentinel is not an
 // agent literal, so this pattern — two ADJACENT agent literals joined by | —
 // never matches them.
-const INLINE_AGENT_UNION = /"(codex|claude|ezio)"\s*\|\s*"(codex|claude|ezio)"/;
+const INLINE_AGENT_UNION = /"(codex|claude)"\s*\|\s*"(codex|claude)"/;
 
 // ESM-safe: the repo root package.json has "type": "module", so __dirname does
 // not exist. Resolve packages/ relative to this test file's URL (this file lives

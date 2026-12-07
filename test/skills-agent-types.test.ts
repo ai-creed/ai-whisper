@@ -21,13 +21,8 @@ const ALIAS_SKILLS = [
 // dispatcher and quick-task (which writes its own brief before kicking off).
 const READINESS_SKILLS = ["ai-whisper-workflow", "ai-whisper-quick-task"] as const;
 
-// The calibrated M5d corpus documents workflow seats as codex/claude/ezio/agy;
-// `cursor` exists in @ai-whisper/shared agentTypes but is not yet named by the
-// calibrated skill prose — shipping that mention is a parked, versioned content
-// edit (see docs/superpowers/specs/2026-07-12-bundled-skills-ownership-design.md,
-// out-of-scope: content edits ship later as versioned product edits). When that
-// edit ships, restore the sync to the full agentTypes list.
-const WORKFLOW_SEATS = ["codex", "claude", "ezio", "agy"] as const;
+// Workflow seats are every supported agent type.
+const WORKFLOW_SEATS = agentTypes;
 
 function readSkill(skill: string): string {
 	return readFileSync(
@@ -36,22 +31,8 @@ function readSkill(skill: string): string {
 	);
 }
 
-// Keep the documented seat set anchored to the canonical shared list so a
-// rename in @ai-whisper/shared can't silently desync the readiness prose.
-describe("workflow seat set stays anchored to the shared agent types", () => {
-	it("every documented seat is a real @ai-whisper/shared agent type", () => {
-		for (const seat of WORKFLOW_SEATS) {
-			expect(
-				agentTypes,
-				`seat \`${seat}\` must exist in shared agentTypes`,
-			).toContain(seat);
-		}
-	});
-});
-
 // The dispatcher and quick-task own the readiness section: it must name every
-// workflow seat and carry a status-JSON example listing each seat. (The list
-// is pinned to WORKFLOW_SEATS, not the full agentTypes, per the note above.)
+// workflow seat and carry a status-JSON example listing each seat.
 describe("readiness-carrying skills name every workflow seat", () => {
 	for (const skill of READINESS_SKILLS) {
 		describe(skill, () => {
@@ -73,11 +54,7 @@ describe("readiness-carrying skills name every workflow seat", () => {
 
 			it("carries no stale three-agent-only phrasing", () => {
 				const md = readSkill(skill);
-				expect(md).not.toContain("among `codex`, `claude`, and `ezio`");
 				expect(md).not.toContain("all three types");
-				// <codex|claude|ezio> without agy — the fixed hint continues `|agy>`.
-				expect(md).not.toMatch(/<codex\|claude\|ezio>/);
-				expect(md).not.toContain("when `ezio` replaces it");
 				expect(md).not.toContain("reconnect codex");
 			});
 		});

@@ -1,7 +1,7 @@
 ---
 name: ai-whisper-quick-task
 description: Use when the user asks to start, resume, cancel, or pause an ai-whisper quick-task — a small, already-approved unit of work — in any phrasing, terse included ("quick task", "run quick task on <path or task>", "start the quick-task workflow", "write the brief and start quick-task", "$aiw-quick-task") — writes the four-section task brief, verifies collab readiness, and fires whisper workflow start without polling afterward.
-version: 0.1.0
+version: 0.1.1
 ---
 
 # ai-whisper-quick-task
@@ -145,8 +145,8 @@ Parse the JSON. The expected shape is:
   "agents": [
     { "agentType": "codex",  "bindingState": "bound" | "pending_attach" | "unbound" | null },
     { "agentType": "claude", "bindingState": "bound" | "pending_attach" | "unbound" | null },
-    { "agentType": "ezio",   "bindingState": "bound" | "pending_attach" | "unbound" | null },
-    { "agentType": "agy",    "bindingState": "bound" | "pending_attach" | "unbound" | null }
+    { "agentType": "agy",    "bindingState": "bound" | "pending_attach" | "unbound" | null },
+    { "agentType": "cursor", "bindingState": "bound" | "pending_attach" | "unbound" | null }
   ],
   "recovery": { "state": "normal" | "recovery_required" | "recovered" },
   "evaluator": { "ready": true | false, "status": "ready" | "missing_anthropic_key" | "invalid_config" | "disabled" | "unknown" }
@@ -158,8 +158,8 @@ Required for readiness:
 - `status === "active"`
 - `recovery.state === "normal"`
 - **EXACTLY TWO agents bound** — among the supported agent types (`codex`, `claude`,
-  `ezio`, `agy`), exactly two must have `bindingState === "bound"` (the implementer +
-  reviewer pair). **`ezio` and `agy` are replacement roles**: either stands in for
+  `agy`, `cursor`), exactly two must have `bindingState === "bound"` (the implementer +
+  reviewer pair). **`agy` is a replacement role**: it stands in for
   `codex` or `claude`, so do NOT require `codex` and `claude` specifically — any
   pair of two distinct supported agents passes. (The `agents` array may list all
   supported types; the displaced slots read `null`/`unbound` and that is expected
@@ -168,7 +168,7 @@ Required for readiness:
 
 If the JSON has `{ "error": "no_collab_for_cwd", ... }`:
 
-> No collab found in this workspace. Mount any **two** agents (e.g. `whisper collab mount ezio` in one terminal and `whisper collab mount codex` — or `claude` / `agy` — in another), then re-run this skill.
+> No collab found in this workspace. Mount any **two** agents (e.g. `whisper collab mount claude` in one terminal and `whisper collab mount codex` — or `agy` / `cursor` — in another), then re-run this skill.
 
 If `recovery.state === "recovery_required"`:
 
@@ -182,8 +182,8 @@ If FEWER than two agents are bound (count `bindingState === "bound"` across
 the supported agent types):
 
 > Only <N> agent(s) bound (<list bound agentTypes>). A workflow needs two — an
-> implementer and a reviewer. Mount another agent (`whisper collab mount <codex|claude|ezio|agy>`)
-> in a separate terminal, then re-run this skill. `ezio` or `agy` may replace `codex` or `claude`.
+> implementer and a reviewer. Mount another agent (`whisper collab mount <codex|claude|agy|cursor>`)
+> in a separate terminal, then re-run this skill. `agy` may replace `codex` or `claude`.
 
 (Do NOT append permission flags — mount already spawns the agent in full-permission mode; passing `--dangerously-skip-permissions` / `--dangerously-bypass-approvals-and-sandbox` again can crash the agent on a duplicate-argument error.)
 

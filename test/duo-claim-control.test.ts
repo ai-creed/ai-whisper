@@ -39,7 +39,7 @@ const batmanRobinRoll: { duoId: string; slots: [DuoRollSlot, DuoRollSlot] } = {
 
 function seedMounted(
 	db: ReturnType<typeof bootstrap>["db"],
-	agentType: "codex" | "claude" | "ezio",
+	agentType: "codex" | "claude" | "agy",
 	pid: number | null,
 ) {
 	upsertSessionAttachment(db, {
@@ -136,7 +136,7 @@ describe("duo claim/release control", () => {
 
 		const third = broker.control.claimDuoCharacter({
 			collabId: "collab_c1",
-			agentType: "ezio",
+			agentType: "agy",
 			proposedRoll: sherlockWatsonRoll,
 			isPidAlive: () => true,
 		});
@@ -156,13 +156,13 @@ describe("duo claim/release control", () => {
 
 		const third = broker.control.claimDuoCharacter({
 			collabId: "collab_c1",
-			agentType: "ezio",
+			agentType: "agy",
 			proposedRoll: sherlockWatsonRoll,
 			isPidAlive: (pid) => pid !== 100,
 		});
 
 		expect(third.outcome).toBe("inherited");
-		expect(third.assignment).toMatchObject({ agentType: "ezio", characterId: "watson" });
+		expect(third.assignment).toMatchObject({ agentType: "agy", characterId: "watson" });
 		expect(third.teammate).toMatchObject({ agentType: "claude", characterId: "sherlock" });
 		expect(broker.control.listDuoAssignmentsForCollab("collab_c1").find((r) => r.agentType === "codex")).toBeUndefined();
 	});
@@ -177,13 +177,13 @@ describe("duo claim/release control", () => {
 
 		const third = broker.control.claimDuoCharacter({
 			collabId: "collab_c1",
-			agentType: "ezio",
+			agentType: "agy",
 			proposedRoll: sherlockWatsonRoll,
 			isPidAlive: () => true,
 		});
 
 		expect(third.outcome).toBe("inherited");
-		expect(third.assignment).toMatchObject({ agentType: "ezio", characterId: "watson" });
+		expect(third.assignment).toMatchObject({ agentType: "agy", characterId: "watson" });
 	});
 
 	it("third agent inherits when the owner's attachment row has a null pid", () => {
@@ -196,13 +196,13 @@ describe("duo claim/release control", () => {
 
 		const third = broker.control.claimDuoCharacter({
 			collabId: "collab_c1",
-			agentType: "ezio",
+			agentType: "agy",
 			proposedRoll: sherlockWatsonRoll,
 			isPidAlive: () => true,
 		});
 
 		expect(third.outcome).toBe("inherited");
-		expect(third.assignment).toMatchObject({ agentType: "ezio", characterId: "watson" });
+		expect(third.assignment).toMatchObject({ agentType: "agy", characterId: "watson" });
 	});
 
 	it("releaseDuoCharacter deletes the claim but leaves duo_roll intact; the freed slot re-claims identically", () => {

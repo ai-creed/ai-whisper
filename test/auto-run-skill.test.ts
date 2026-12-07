@@ -65,7 +65,7 @@ describe("ai-whisper-auto-run skill", () => {
 		const planText = readFileSync(join(sourceSkillsDir, "ai-whisper-plan-execution", "SKILL.md"), "utf8");
 		expect(planText).toContain("Edit/Write");
 		expect(planText).toContain("Bash `description`");
-		expect(parseSkillVersion(planText)).toBe("0.2.0");
+		expect(parseSkillVersion(planText)).toBe("0.2.1");
 	});
 
 	it("it names every auto-run command it relies on", () => {
@@ -242,9 +242,9 @@ describe("ai-whisper-auto-run skill", () => {
 		expect(evals.evals.some((e) => /no reproduction steps/.test(e.prompt))).toBe(true);
 	});
 
-	it("ai-whisper-workflow points to it and its version is 0.2.0", () => {
+	it("ai-whisper-workflow points to it and its version is 0.2.1", () => {
 		const workflow = readFileSync(workflowSkillPath, "utf8");
-		expect(parseSkillVersion(workflow)).toBe("0.2.0");
+		expect(parseSkillVersion(workflow)).toBe("0.2.1");
 		expect(workflow).toContain("## Background runs");
 		expect(workflow).toContain("`ai-whisper-auto-run`");
 	});

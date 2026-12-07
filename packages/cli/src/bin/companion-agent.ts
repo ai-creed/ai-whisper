@@ -2,7 +2,7 @@
 import { createBrokerRuntime } from "@ai-whisper/broker";
 import { createLiveSessionRuntime } from "../runtime/live-session.js";
 import { runCompanionAgentLoop } from "../runtime/companion-agent-loop.js";
-import { agentTypes } from "@ai-whisper/shared";
+import { parseCompanionAgentArg } from "../runtime/agent-argument.js";
 import {
 	createInteractiveSessionForTarget,
 	createProviderForTarget,
@@ -25,13 +25,7 @@ function requireEnv(name: string): string {
 }
 
 async function main(): Promise<void> {
-	const agentArg = process.argv[2];
-	if (agentArg === undefined || !(agentTypes as readonly string[]).includes(agentArg)) {
-		throw new Error(
-			"companion-agent requires a target argument: codex, claude, ezio, or agy",
-		);
-	}
-	const target: MountTarget = agentArg as MountTarget;
+	const target: MountTarget = parseCompanionAgentArg(process.argv[2]);
 
 	const sqlitePath = requireEnv("AI_WHISPER_BROKER_SQLITE");
 	const host = process.env.AI_WHISPER_BROKER_HOST ?? "127.0.0.1";

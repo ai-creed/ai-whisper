@@ -1,7 +1,7 @@
 ---
 name: ai-whisper-workflow
 description: Use when the user asks to start an ai-whisper workflow — SDD on a spec, complex-bug-fixing on a bug report, deliberation on a seed, or a ralph loop on a goal file ("run SDD on docs/spec.md", "run bugfix on docs/bug.md", "/aiw-sdd", "/aiw-ralph") — or to resume, pause, or cancel one. Verifies the collab, fires whisper workflow start for the matching type, then exits fire-and-forget.
-version: 0.2.0
+version: 0.2.1
 ---
 
 # ai-whisper-workflow
@@ -36,8 +36,8 @@ inspection surface during the run.
 
 - The `whisper` CLI is on PATH.
 - A collab is mounted in this workspace with **exactly two** bound agents
-  among `codex`, `claude`, `ezio`, `agy` (implementer + reviewer; `ezio`/`agy`
-  replace either seat, so any pair of two distinct agents passes).
+  among `codex`, `claude`, `agy`, `cursor` (implementer + reviewer; `agy`
+  replaces either seat, so any pair of two distinct agents passes).
 - The evaluator is not misconfigured: `missing_anthropic_key` and
   `invalid_config` block; `ready`, `disabled`, and `unknown` pass.
 - The input file exists and is readable; a deliberation seed must also be
@@ -114,8 +114,8 @@ Parse the JSON. The expected shape is:
   "agents": [
     { "agentType": "codex",  "bindingState": "bound" | "pending_attach" | "unbound" | null },
     { "agentType": "claude", "bindingState": "bound" | "pending_attach" | "unbound" | null },
-    { "agentType": "ezio",   "bindingState": "bound" | "pending_attach" | "unbound" | null },
-    { "agentType": "agy",    "bindingState": "bound" | "pending_attach" | "unbound" | null }
+    { "agentType": "agy",    "bindingState": "bound" | "pending_attach" | "unbound" | null },
+    { "agentType": "cursor", "bindingState": "bound" | "pending_attach" | "unbound" | null }
   ],
   "recovery": { "state": "normal" | "recovery_required" | "recovered" },
   "evaluator": { "ready": true | false, "status": "ready" | "missing_anthropic_key" | "invalid_config" | "disabled" | "unknown" }
@@ -134,7 +134,7 @@ Required for readiness:
 
 If the JSON has `{ "error": "no_collab_for_cwd", ... }`:
 
-> No collab found in this workspace. Mount any **two** agents (e.g. `whisper collab mount ezio` in one terminal and `whisper collab mount codex` — or `claude` / `agy` — in another), then re-run this skill.
+> No collab found in this workspace. Mount any **two** agents (e.g. `whisper collab mount claude` in one terminal and `whisper collab mount codex` — or `agy` / `cursor` — in another), then re-run this skill.
 
 If `recovery.state === "recovery_required"`:
 
@@ -146,7 +146,7 @@ If `recovery.state === "recovered"`:
 
 If FEWER than two agents are bound:
 
-> Only <N> agent(s) bound (<list bound agentTypes>). A workflow needs two — an implementer and a reviewer. Mount another agent (`whisper collab mount <codex|claude|ezio|agy>`) in a separate terminal, then re-run this skill. `ezio` or `agy` may replace `codex` or `claude`.
+> Only <N> agent(s) bound (<list bound agentTypes>). A workflow needs two — an implementer and a reviewer. Mount another agent (`whisper collab mount <codex|claude|agy|cursor>`) in a separate terminal, then re-run this skill. `agy` may replace `codex` or `claude`.
 
 (Do NOT append permission flags — mount already spawns the agent in
 full-permission mode; passing `--dangerously-skip-permissions` /
@@ -244,7 +244,7 @@ Input: the user says "run SDD on docs/specs/2026-07-11-cache-design.md".
 The agent matches type `spec-driven-development`, resolves the spec to an
 absolute path under the workspace root and confirms it is readable, runs
 `whisper collab status --json` (daemon present, status active, recovery
-normal, `ezio` + `codex` bound, evaluator ready), then runs
+normal, `claude` + `codex` bound, evaluator ready), then runs
 `whisper workflow start --type=spec-driven-development --spec=<resolved-absolute-path>`
 and parses `Workflow started: wf_9f2c1a` from stdout.
 
@@ -300,8 +300,8 @@ foreground kickoff.
 - Guessing an ambiguous path or workflow type instead of asking once.
 - Appending permission flags to `whisper collab mount` suggestions — mount
   already spawns agents in full-permission mode; duplicates can crash them.
-- Requiring `codex` and `claude` specifically — `ezio`/`agy` legitimately
-  replace either seat.
+- Requiring `codex` and `claude` specifically — `agy` legitimately
+  replaces either seat.
 - Treating `evaluator.status === "disabled"` as a blocker — only
   `missing_anthropic_key` and `invalid_config` block.
 - Starting a deliberation on an empty or whitespace-only seed.

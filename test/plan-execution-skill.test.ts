@@ -99,7 +99,7 @@ describe("ai-whisper-plan-execution skill build + install", () => {
 		).toBe(true);
 	});
 
-	it("install enumerates it into the claude, codex, and ezio skill dirs", async () => {
+	it("install enumerates it into the claude, codex, cursor and agy skill dirs", async () => {
 		const bundled = copyRealSkills();
 		const home = mkdtempSync(join(tmpdir(), "aiw-planexec-home-"));
 		await runSkillInstall({
@@ -107,29 +107,15 @@ describe("ai-whisper-plan-execution skill build + install", () => {
 			fakeHome: home,
 			bundledSkillsDir: bundled,
 		});
-		expect(
-			existsSync(
-				join(home, ".claude", "skills", "ai-whisper-plan-execution", "SKILL.md"),
-			),
-		).toBe(true);
-		expect(
-			existsSync(
-				join(home, ".codex", "skills", "ai-whisper-plan-execution", "SKILL.md"),
-			),
-		).toBe(true);
-		// Ezio dest derives strictly from fakeHome (homeForTarget ignores ambient
-		// XDG_CONFIG_HOME under a fakeHome override), so this path is deterministic.
-		expect(
-			existsSync(
-				join(
-					home,
-					".config",
-					"ai-ezio",
-					"skills",
-					"ai-whisper-plan-execution",
-					"SKILL.md",
-				),
-			),
-		).toBe(true);
+		for (const dir of [
+			[".claude", "skills"],
+			[".codex", "skills"],
+			[".cursor", "skills"],
+			[".gemini", "config", "skills"],
+		]) {
+			expect(
+				existsSync(join(home, ...dir, "ai-whisper-plan-execution", "SKILL.md")),
+			).toBe(true);
+		}
 	});
 });

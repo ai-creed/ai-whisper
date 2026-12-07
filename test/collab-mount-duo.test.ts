@@ -92,7 +92,7 @@ function seedBoundBinding(collabId: string, agentType: string): void {
 /** Seed a mounted session_attachment for an agent with a chosen pid. */
 function seedMountedAttachment(
 	collabId: string,
-	agentType: "claude" | "codex" | "ezio" | "agy",
+	agentType: "claude" | "codex" | "agy",
 	pid: number,
 ): void {
 	const now = new Date().toISOString();

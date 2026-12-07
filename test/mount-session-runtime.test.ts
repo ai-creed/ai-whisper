@@ -23,7 +23,6 @@ function fakeRelayApi(): ReturnType<typeof createMountedTurnOwnedRelay> {
 		settleHeldTurnEvent: vi.fn(),
 		isCopyFallbackArmed: vi.fn(() => false),
 		noEventFallbackDue: vi.fn(() => false),
-		recordEzioFidelityDecision: vi.fn(),
 		acceptPendingHandoff: vi.fn(),
 		amendPendingHandoff: vi.fn(),
 		declinePendingHandoff: vi.fn(),
@@ -246,7 +245,6 @@ describe("mount session runtime — idle timer", () => {
 			settleHeldTurnEvent: vi.fn(),
 			isCopyFallbackArmed: vi.fn(() => false),
 			noEventFallbackDue: vi.fn(() => false),
-			recordEzioFidelityDecision: vi.fn(),
 			acceptPendingHandoff: vi.fn(),
 			amendPendingHandoff: vi.fn(),
 			declinePendingHandoff: vi.fn(),
@@ -370,8 +368,8 @@ describe("mount session runtime — turn-event production wiring", () => {
 					},
 					stop: () => Promise.resolve(),
 				} as never,
-				// claude-like session: NO onTurnFinished (so suppression can only come
-				// from the event-path enablement, exactly the bug under test).
+				// Suppression can only come from the event-path enablement, exactly
+				// the bug under test.
 				createInteractiveSession: () => ({
 					start: () => Promise.resolve(),
 					stop: () => Promise.resolve(),
@@ -580,7 +578,7 @@ describe("mount session runtime — claude permission wiring", () => {
 
 describe("mount session runtime — notice-path relay options", () => {
 	async function relayInputFor(
-		target: "claude" | "ezio",
+		target: "claude",
 		env: Record<string, string | undefined>,
 	): Promise<Record<string, unknown> | undefined> {
 		const saved: Record<string, string | undefined> = {};
@@ -686,7 +684,7 @@ describe("mount session runtime — notice-path relay options", () => {
 		expect(relayInput?.["noticeCapMs"]).toBe(120_000);
 	});
 
-	it("defaults: notice for claude, native for ezio, not strict, 15 min cap", async () => {
+	it("defaults: notice for claude, not strict, 15 min cap", async () => {
 		const unset = {
 			AI_WHISPER_NOTICE_PATH: undefined,
 			AI_WHISPER_NOTICE_STRICT: undefined,
@@ -696,8 +694,6 @@ describe("mount session runtime — notice-path relay options", () => {
 		expect(claude?.["deliveryMode"]).toBe("notice");
 		expect(claude?.["noticeStrict"]).toBe(false);
 		expect(claude?.["noticeCapMs"]).toBe(900_000);
-		const ezio = await relayInputFor("ezio", unset);
-		expect(ezio?.["deliveryMode"]).toBe("native");
 	});
 });
 

@@ -2,7 +2,13 @@ import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import type { AgentType } from "@ai-whisper/shared";
 import { createBrokerRuntime } from "@ai-whisper/broker";
-import { Command, InvalidArgumentError, Option } from "commander";
+import { Argument, Command, InvalidArgumentError, Option } from "commander";
+import {
+	agentChoiceParser,
+	parseAgentArgument,
+	parseSkillTargetArgument,
+	SKILL_TARGET_CHOICES,
+} from "./runtime/agent-argument.js";
 import { waitForBrokerReady } from "./runtime/wait-for-broker-ready.js";
 import { runCollabMount } from "./commands/collab/mount.js";
 import { runCollabInspect } from "./commands/collab/inspect.js";
@@ -208,7 +214,8 @@ export function createCli(): Command {
 		.description("Send an instruction to an agent")
 		.requiredOption(
 			"--target <agent>",
-			"Target agent: codex, claude, ezio, agy, or cursor",
+			"Target agent: codex, claude, agy, or cursor",
+			parseAgentArgument,
 		)
 		.option(
 			"--collab <id>",
@@ -291,7 +298,11 @@ export function createCli(): Command {
 		.description(
 			"Reconnect a remembered role after broker recovery (mount mode)",
 		)
-		.argument("<agent>", "Target agent: codex, claude, ezio, agy, or cursor")
+		.addArgument(
+			new Argument("<agent>", "Target agent: codex, claude, agy, or cursor").argParser(
+				parseAgentArgument,
+			),
+		)
 		.option("--workspace <path>", "Workspace root", process.cwd())
 		.option(
 			"--collab <id>",
@@ -313,7 +324,11 @@ export function createCli(): Command {
 		.description(
 			"Mount the current terminal as the managed session surface for a role",
 		)
-		.argument("<agent>", "Target agent: codex, claude, ezio, agy, or cursor")
+		.addArgument(
+			new Argument("<agent>", "Target agent: codex, claude, agy, or cursor").argParser(
+				parseAgentArgument,
+			),
+		)
 		.argument(
 			"[passthroughArgs...]",
 			"Args forwarded after `--` to the agent binary spawn (e.g. `mount codex -- --full-auto`)",
@@ -626,11 +641,13 @@ export function createCli(): Command {
 		.requiredOption("--spec <path>", "Spec file path")
 		.option(
 			"--implementer <agent>",
-			"Implementer agent: claude, codex, ezio, agy, or cursor (defaults to the workflow type's defaultImplementer)",
+			"Implementer agent: claude, codex, agy, or cursor (defaults to the workflow type's defaultImplementer)",
+			parseAgentArgument,
 		)
 		.option(
 			"--reviewer <agent>",
-			"Reviewer agent: claude, codex, ezio, agy, or cursor (defaults to the workflow type's defaultReviewer)",
+			"Reviewer agent: claude, codex, agy, or cursor (defaults to the workflow type's defaultReviewer)",
+			parseAgentArgument,
 		)
 		.option("--name <name>", "Optional workflow display name")
 		.option("--workspace <path>", "Workspace root", process.cwd())
@@ -842,7 +859,9 @@ export function createCli(): Command {
 		.description("Run an ai-whisper workflow unattended in its own worktree");
 
 	const agentOption = (flags: string, description: string) =>
-		new Option(flags, description).choices([...AUTO_RUN_AGENTS]);
+		new Option(flags, description)
+			.choices([...AUTO_RUN_AGENTS])
+			.argParser(agentChoiceParser(AUTO_RUN_AGENTS));
 
 	autoRun
 		.command("start")
@@ -1106,7 +1125,8 @@ export function createCli(): Command {
 		)
 		.addOption(
 			new Option("--target <target>", "Agent install target")
-				.choices(["claude", "codex", "cursor", "ezio", "agy", "all"])
+				.choices(SKILL_TARGET_CHOICES)
+				.argParser(parseSkillTargetArgument)
 				.default("all"),
 		)
 		.option(

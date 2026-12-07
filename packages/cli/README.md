@@ -1,6 +1,6 @@
 # ai-whisper
 
-ai-whisper pairs two coding agents — mount any two of Claude, Codex, ezio, agy, and Cursor — into a terminal-native pair that hand work back and forth under a single baton, so one agent implements while the other reviews, and a structured workflow drives the loop to a finished, reviewed deliverable without a human babysitting every round.
+ai-whisper pairs two coding agents — mount any two of Claude, Codex, agy, and Cursor — into a terminal-native pair that hand work back and forth under a single baton, so one agent implements while the other reviews, and a structured workflow drives the loop to a finished, reviewed deliverable without a human babysitting every round.
 
 ## Magic moment
 
@@ -54,12 +54,11 @@ It is **not** for:
 
 ## Prerequisites
 
-You pair any two of five agents — `claude`, `codex`, `ezio`, `agy`, and `cursor`. ai-whisper drives the *real* Claude, Codex, Antigravity, and Cursor CLIs, so install and authenticate whichever of those you plan to mount first; `ezio` is protocol-native and ships with ai-whisper, so it needs no separate CLI.
+You pair any two of four agents — `claude`, `codex`, `agy`, and `cursor`. ai-whisper drives the *real* Claude, Codex, Antigravity, and Cursor CLIs, so install and authenticate whichever of those you plan to mount first. ezio support was removed in v0.20.0 (ai-ezio is sunset).
 
 - **[Claude Code CLI](https://claude.com/claude-code)** — the `claude` command, signed in.
 - **[Codex CLI](https://github.com/openai/codex)** — the `codex` command, signed in.
 - **[Cursor CLI](https://cursor.com/cli)** — the `agent` command, signed in. (Override the binary with `AI_WHISPER_CURSOR_CMD` if it is on your PATH under a different name.)
-- **ezio** *(optional)* — bundled with ai-whisper; mount it with `whisper collab mount ezio`, no separate install.
 - **agy** *(optional)* — the `agy` command (Antigravity CLI), signed in. Mount it with `whisper collab mount agy` (manual-mount parity; no auto-launch via `collab start`).
 - **Node.js 22+**.
 - **An LLM evaluator with credentials** — workflows are gated by it and refuse to start without it. It supports four providers: **Anthropic** (default), a local **Ollama** model, **OpenAI** (and any OpenAI-compatible backend via a `baseURL` — Azure, OpenRouter, vLLM, LM Studio, …), or reusing an **already-mounted agent CLI** (`claude`/`codex`/`agy`) in non-interactive mode (no separate key — it reuses that CLI's own auth). See [Evaluator configuration](docs/evaluator-configuration.md).
@@ -125,9 +124,9 @@ A run that stops short usually **escalates** — it does not crash. When the eva
 
 ## Core concepts
 
-ai-whisper is **not a swarm**. The agents never type at once — work moves by a single baton, one owner at a time. Mounted sessions are *real* agent sessions in your terminal — Claude or Codex CLIs, ezio, or agy — and those sessions are the source of truth. Autonomy is supervised: every handoff, verdict, and round is inspectable, and runs are resumable rather than fire-and-forget. Work is organized as structured workflows — explicit loops and state transitions, not a free-form chat.
+ai-whisper is **not a swarm**. The agents never type at once — work moves by a single baton, one owner at a time. Mounted sessions are *real* agent sessions in your terminal — Claude, Codex, Cursor, or agy CLIs — and those sessions are the source of truth. Autonomy is supervised: every handoff, verdict, and round is inspectable, and runs are resumable rather than fire-and-forget. Work is organized as structured workflows — explicit loops and state transitions, not a free-form chat.
 
-Claude, Codex, ezio, agy, and Cursor are supported today — you mount any two of them; the architecture is provider-agnostic by design, so other coding-agent CLIs can be added behind the same relay.
+Claude, Codex, agy, and Cursor are supported today — you mount any two of them; the architecture is provider-agnostic by design, so other coding-agent CLIs can be added behind the same relay.
 
 For the full mental model, read [Concepts](docs/concepts.md).
 
@@ -160,6 +159,8 @@ The commands (every one takes a run id or the run's name):
 **Reading the timeline.** `whisper auto-run log <run>` merges the database, the run's events and both agents' transcripts into one time-ordered file. Lines start with a time and a tag: `[ai-whisper]` for kickoff, handoffs, verdicts and halts, `[ai-whisper -> claude]` for what was sent to an agent, `[claude]` and `[codex]` for what the agents said and the tools they ran, and `[supervisor]` for every judgement resume and park, with its reason. Tool results and hidden reasoning are left out; search `transcripts/` for those.
 
 **Usage limits.** When an agent hits its provider's usage limit, the host pauses the workflow and resumes it at the reset time. The agents continue by themselves and the host types nothing, except one fixed line if the agent shows no output for 10 minutes after the resume. While it waits, `list` shows the run as `limit_wait` and `wait` keeps waiting. You can end a wait early with `whisper auto-run resume <run> --by operator --message "…"`; the host also ends it as soon as the workflow is running again, whoever resumed it. From the limit wait until the agent shows new output of its own after the resume, its mount does not auto-capture a handback (capture status `auto_run_limit_wait`), so the limit screen is not recorded as a reply; the hold is released after 30 minutes regardless, so a mount is never stuck. If the waits add up to 24 hours with no progress, the host halts the workflow with the reason `usage limit did not clear within 24 hours` and `wait` returns `halted` for the supervisor or you to judge. If the workflow was already halted when the 24 hours ran out, the earlier halt reason stays, and the timeline's `limit wait expired after 24 hours` line identifies it.
+
+**Permission prompts.** An auto-run mount denies every Claude Code permission prompt with a message telling the agent how to carry on (use the Edit/Write tools, put scripts in a file, keep commands short). The run halts after 3 denials in one workflow turn, or at once when Claude still shows a waiting prompt; answer a waiting prompt in the claude mount terminal before you resume. In a foreground workflow, a waiting prompt during a fetched handoff escalates that handoff with the tool and command in the reason. The prompt is left for you, and nothing is typed into the terminal.
 
 **Nothing is merged.** Auto-run never merges, rebases or pushes, and it never deletes the worktree or branch. When a run is done, you read the timeline, review the worktree, and decide what to merge. For the workflow details see [Workflows](docs/workflows.md#auto-run-building-a-spec-in-the-background).
 

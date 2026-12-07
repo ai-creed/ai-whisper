@@ -92,12 +92,7 @@ export {
 	relayTargets,
 	type RelayDirective,
 } from "./relay-host.js";
-export type {
-	InteractiveSessionController,
-	OverlayIO,
-	OverlayRunner,
-	TurnFidelityDecision,
-} from "./interactive-session.js";
+export type { InteractiveSessionController } from "./interactive-session.js";
 export {
 	appendInteractiveBrokerChunk,
 	beginBrokerReply,
@@ -107,3 +102,12 @@ export {
 export { ensureNodePtySpawnHelperExecutable } from "./node-pty-support.js";
 export { attachClaimSchema, type AttachClaim } from "./attach-claim.js";
 export { sessionBindingSchema, type SessionBinding } from "./session-binding.js";
+export {
+	REMOVED_AGENT_HALT_REASON,
+	REMOVED_AGENT_MESSAGE,
+	REMOVED_AGENT_NAME,
+	RemovedAgentError,
+	findRemovedRoleBinding,
+	isRemovedAgentName,
+	rejectRemovedAgent,
+} from "./removed-agent.js";

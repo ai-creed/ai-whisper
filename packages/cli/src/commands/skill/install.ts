@@ -1,5 +1,5 @@
 import { cp, mkdir, readdir, readFile, stat } from "node:fs/promises";
-import type { AgentType } from "@ai-whisper/shared";
+import { rejectRemovedAgent, type AgentType } from "@ai-whisper/shared";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { compareSemver, parseSkillVersion } from "./version.js";
@@ -51,22 +51,6 @@ async function readSkillVersion(skillMdPath: string): Promise<string | null> {
 function homeForTarget(target: AgentType, fakeHome?: string): string {
 	const home = fakeHome ?? process.env.HOME ?? process.env.USERPROFILE ?? "";
 	if (!home) throw new Error("Could not determine $HOME for skill install destination");
-	if (target === "ezio") {
-		// Mirrors ai-ezio's aiEzioGlobalSkillsDir (ai-ezio
-		// packages/harness/src/skills-dir.ts): ${XDG_CONFIG_HOME:-$HOME/.config}/ai-ezio/skills,
-		// the dir the engine reads via HAX_EXTRA_SKILLS_DIR. Replicated locally to
-		// avoid a cross-repo import from the ai-whisper CLI.
-		// Under a fakeHome test override, derive strictly from fakeHome and ignore
-		// the ambient XDG_CONFIG_HOME so installs stay isolated; in production honor
-		// XDG_CONFIG_HOME (matching the engine), falling back to $HOME/.config.
-		const xdg = process.env.XDG_CONFIG_HOME;
-		const base = fakeHome
-			? path.join(fakeHome, ".config")
-			: xdg && xdg !== ""
-				? xdg
-				: path.join(home, ".config");
-		return path.join(base, "ai-ezio", "skills");
-	}
 	if (target === "agy") {
 		// agy is Gemini-CLI-based; it reads skills from ~/.gemini/config/skills.
 		return path.join(home, ".gemini", "config", "skills");
@@ -82,7 +66,6 @@ const VALID_TARGETS: ReadonlySet<SkillInstallTarget> = new Set([
 	"claude",
 	"codex",
 	"cursor",
-	"ezio",
 	"agy",
 	"all",
 ]);
@@ -90,13 +73,14 @@ const VALID_TARGETS: ReadonlySet<SkillInstallTarget> = new Set([
 export async function runSkillInstall(
 	input: SkillInstallInput,
 ): Promise<SkillInstallResult> {
+	rejectRemovedAgent(String(input.target));
 	if (!VALID_TARGETS.has(input.target)) {
 		// Catch typos at runtime even when the caller bypasses the CLI's
 		// `.choices()` validation (e.g., programmatic callers, tests). The
 		// homeForTarget ternary would otherwise silently route any non-"claude"
 		// string into ~/.codex/skills.
 		throw new Error(
-			`Invalid --target value "${String(input.target)}". Expected one of: claude, codex, cursor, ezio, agy, all.`,
+			`Invalid --target value "${String(input.target)}". Expected one of: claude, codex, cursor, agy, all.`,
 		);
 	}
 	const bundledDir = input.bundledSkillsDir ?? defaultBundledSkillsDir();
@@ -117,7 +101,7 @@ export async function runSkillInstall(
 
 	const targets: AgentType[] =
 		input.target === "all"
-			? ["claude", "codex", "cursor", "ezio", "agy"]
+			? ["claude", "codex", "cursor", "agy"]
 			: [input.target];
 
 	const results: SkillInstallEntry[] = [];

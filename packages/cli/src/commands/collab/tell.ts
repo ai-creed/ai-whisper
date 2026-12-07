@@ -1,5 +1,10 @@
 import { type AgentType, createBrokerRuntime } from "@ai-whisper/broker";
-import { agentTypes, type CompanionProvider, type WorkItem } from "@ai-whisper/shared";
+import {
+	agentTypes,
+	rejectRemovedAgent,
+	type CompanionProvider,
+	type WorkItem,
+} from "@ai-whisper/shared";
 import { normalizeArtifactPaths } from "../../runtime/artifact-input.js";
 import { resolveCollab } from "../../runtime/collab-resolver.js";
 import { getSharedSqlitePath } from "../../runtime/state-root.js";
@@ -18,6 +23,7 @@ export async function runCollabTell(input: {
 	now: string;
 	collabIdOverride?: string;
 }) {
+	rejectRemovedAgent(String(input.target));
 	if (!(agentTypes as readonly string[]).includes(input.target)) {
 		throw new Error(
 			`Invalid target "${String(input.target)}". Must be one of: ${agentTypes.join(", ")}.`,
@@ -46,7 +52,7 @@ export async function runCollabTell(input: {
 		);
 
 		// The sender is the OTHER bound agent (replacement model: the pair may be
-		// ezio+claude, not codex+claude). Fall back to the literal codex<->claude
+		// agy+claude, not codex+claude). Fall back to the literal codex<->claude
 		// flip when bindings don't yield a distinct partner (preserves prior behavior).
 		const boundAgents = broker.control
 			.listSessionBindings(resolved.collabId)

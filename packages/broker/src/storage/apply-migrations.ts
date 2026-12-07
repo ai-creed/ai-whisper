@@ -1,4 +1,5 @@
 import type Database from "better-sqlite3";
+import { REMOVED_AGENT_NAME } from "@ai-whisper/shared";
 import { enforceOneActiveCollabPerWorkspace } from "./enforce-one-active-collab.js";
 import { sweepStaleCaptureLease } from "./clipboard-capture-lease.js";
 
@@ -7,7 +8,7 @@ import { sweepStaleCaptureLease } from "./clipboard-capture-lease.js";
 // ALTERs), so a persisted DB at an older user_version safely re-runs it and
 // picks up the additions. Forgetting to bump means a persisted DB never gets
 // the new schema (it only worked for freshly-created DBs).
-export const CURRENT_SCHEMA_VERSION = 8;
+export const CURRENT_SCHEMA_VERSION = 9;
 
 const initMigrationSql = `
 CREATE TABLE IF NOT EXISTS broker_state (
@@ -704,4 +705,17 @@ function runMigrationBody(db: Database.Database): void {
 		CREATE INDEX IF NOT EXISTS idx_relay_turn_event_diag_received
 			ON relay_turn_event_diagnostics (received_at);
 	`);
+	deleteRemovedAgentRows(db);
+}
+
+/**
+ * v9: rows naming the removed agent fail the agent-type enum on read, so they
+ * are deleted (children before parents; no foreign keys). Workflow, phase-run,
+ * chain, handoff and turn-state rows are left for the control-layer startup
+ * sweep (haltWorkflowsWithRemovedRoles).
+ */
+export function deleteRemovedAgentRows(db: Database.Database): void {
+	for (const table of ["attach_claim", "session_binding", "session"]) {
+		db.prepare(`DELETE FROM ${table} WHERE agent_type = ?`).run(REMOVED_AGENT_NAME);
+	}
 }

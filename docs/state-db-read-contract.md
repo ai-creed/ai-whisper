@@ -1,6 +1,6 @@
 # ai-whisper state-db read contract
 
-<!-- contract-version: 8 -->
+<!-- contract-version: 9 -->
 <!-- protocol-version: 1 -->
 
 **Status:** Stable, versioned. This document is the explicit, versioned list of
@@ -23,8 +23,9 @@ one supervisor.
 
 ## 2. Version gate
 
-- `PRAGMA user_version` is the contract version. It currently reads **8**
+- `PRAGMA user_version` is the contract version. It currently reads **9**
   (`CURRENT_SCHEMA_VERSION`).
+- v9 deletes removed-agent rows (`agent_type = 'ezio'`) from `session`, `session_binding` and `attach_claim`.
 - Readers declare a supported version range and refuse to read a database whose
   `user_version` is outside that range.
 - **Any breaking change to a contract table or column below — a rename, a drop,

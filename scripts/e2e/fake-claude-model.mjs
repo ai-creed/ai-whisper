@@ -2,7 +2,7 @@
 // Deterministic stand-in for the `claude` model binary, wired via
 // AI_WHISPER_CLAUDE_CMD in the M6 full-workflow e2e. The REAL claude mount path
 // runs (`whisper collab mount claude` spawns this in a PTY); only the model is
-// mocked, mirroring HAX_PROVIDER=mock for ezio. It stays alive so the mounted
+// mocked. It stays alive so the mounted
 // session persists and the claude binding registers, and — if it ever receives
 // input — emits a mockProviderReplySchema-shaped JSON reply that approves the
 // current step. In the e2e the agent is kept passive via a long idle threshold,

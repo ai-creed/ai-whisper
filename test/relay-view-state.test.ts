@@ -600,20 +600,20 @@ describe("agentHealth structured field", () => {
 		expect(state.agentHealth).toEqual([]);
 	});
 
-	it("derives agentHealth from real sessions incl. ezio (repro: ezio+claude, no phantom codex)", () => {
+	it("derives agentHealth from real sessions incl. agy (repro: agy+claude, no phantom codex)", () => {
 		const s = buildRelayViewState({
 			...baseSnapshot,
-			turn: { turnOwner: "ezio", waitingAgent: "claude", handoffState: "accepted" },
+			turn: { turnOwner: "agy", waitingAgent: "claude", handoffState: "accepted" },
 			sessions: [
-				{ agentType: "ezio", healthState: "healthy" },
+				{ agentType: "agy", healthState: "healthy" },
 				{ agentType: "claude", healthState: "healthy" },
 			],
 		});
 		expect(s.agentHealth).toEqual([
-			{ agent: "ezio", health: "healthy" },
+			{ agent: "agy", health: "healthy" },
 			{ agent: "claude", health: "healthy" },
 		]);
-		expect(s.health).toContain("ezio");
+		expect(s.health).toContain("agy");
 		expect(s.health).not.toContain("codex");
 	});
 
@@ -635,12 +635,12 @@ describe("agentHealth structured field", () => {
 		const s = buildRelayViewState({
 			...baseSnapshot,
 			sessions: [
-				{ agentType: "ezio", healthState: "healthy" },
+				{ agentType: "agy", healthState: "healthy" },
 				{ agentType: "gremlin", healthState: "healthy" },
 				{ agentType: "claude", healthState: "healthy" },
 			],
 		});
-		expect(s.agentHealth.map((a) => a.agent)).toEqual(["ezio", "claude"]);
+		expect(s.agentHealth.map((a) => a.agent)).toEqual(["agy", "claude"]);
 	});
 });
 

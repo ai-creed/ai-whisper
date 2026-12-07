@@ -27,7 +27,6 @@ function fakeRelayApi(
 		settleHeldTurnEvent: vi.fn(),
 		isCopyFallbackArmed: vi.fn(() => false),
 		noEventFallbackDue: vi.fn(() => false),
-		recordEzioFidelityDecision: vi.fn(),
 		acceptPendingHandoff: vi.fn(),
 		amendPendingHandoff: vi.fn(),
 		declinePendingHandoff: vi.fn(),

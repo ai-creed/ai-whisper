@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-06
+
+### Removed
+
+- **The ezio provider (ai-ezio is sunset).** `whisper collab mount ezio` and every `ezio` agent value are gone; ezio input is refused with `ezio was removed in ai-whisper v0.20.0 (ai-ezio is sunset). Use claude, codex, cursor or agy.` Also removed: `whisper skill install --target ezio`, the `e2e:ai-ezio-*` scripts, and the `release-on-ezio` co-release workflow. ai-whisper now installs and builds without an ai-ezio checkout.
+
+### Changed
+
+- **Broker schema v9 deletes ezio sessions, bindings and attach claims.** Active workflows with an ezio role are halted at broker start with their open attempt closed, and such workflows can no longer be resumed; start a new workflow with claude, codex, cursor or agy.
+
 ## [0.19.0] - 2026-12-04
 
 ### Added

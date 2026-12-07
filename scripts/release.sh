@@ -62,10 +62,10 @@ node scripts/bundle-selfcontained-smoke.mjs
 # The published package is packages/cli (npm name "ai-whisper"); its
 # package.json version is the source of truth the Publish workflow reads.
 echo "Releasing $TAG..."
-(cd packages/cli && npm version "$VERSION" --no-git-tag-version)
+(cd packages/cli && npm version "$VERSION" --no-git-tag-version --allow-same-version)
 
 git add packages/cli/package.json
-git commit -m "chore: release $TAG"
+git diff --cached --quiet || git commit -m "chore: release $TAG"
 git tag "$TAG"
 git push && git push origin "$TAG"
 
