@@ -48,7 +48,7 @@ Each run has these fields:
 | `id` | string | The run id. |
 | `name` | string | The run name given at start. |
 | `type` | string | The full workflow type: `spec-driven-development`, `quick-task`, `complex-bug-fixing` or `ralph-loop`. It is not the short label the text output uses (`sdd`). A run recorded by another whisper version shows the type stored in its record, so a value outside these four is possible. |
-| `state` | string | The state the text output shows. One of `starting`, `running`, `limit_wait`, `parked`, `halted`, `pair_lost`, `stalled`, `setup_failed`, `done`, `canceled`. See section 4 for states not in this list. Provisional when `phase` is `null`: see "Busy database" below. |
+| `state` | string | The state the text output shows. One of `starting`, `running`, `limit_wait`, `parked`, `halted`, `pair_lost`, `stalled`, `setup_failed`, `done`, `canceled`. See section 4 for states not in this list. `pair_lost` and `running` are provisional when `phase` is `null`: see "Busy database" below. |
 | `phase` | string or null | The name of the workflow's current phase. `null` when the workflow has not started, when its row does not exist, when it has no phase row yet (its first phase has not begun), or when the database is busy (see below). |
 | `round` | number or null | The current round number of that phase. `null` in the same cases as `phase`, and also when the phase has no relay chain yet. |
 | `reason` | string or null | For `parked`: the reason given at the last park. For `halted`, `pair_lost`, `stalled`, `setup_failed` and `canceled`: the detail that `whisper auto-run wait` prints on its `reason:` line when the database can be read. `null` for every other state, and when there is no reason. The text can contain newlines. When the database is busy, see below. |
@@ -82,10 +82,12 @@ When the database is still busy after one retry, the command exits 0 and the
 affected run has `phase` and `round` as `null`. Its `state` and `reason` are
 derived as if the workflow did not exist:
 
-- If the run's host is gone, a run that is done, halted or canceled reads
-  `pair_lost` with reason `workflow is none`.
+- If the run's host is gone, a run that is done or halted reads `pair_lost` with
+  reason `workflow is none`.
 - If the host is alive, a run that is halted, done or stalled reads `running`
   with reason `null`.
+- A run ended with `whisper auto-run stop` still reads `canceled`. A run whose
+  workflow was canceled in another way reads `pair_lost` or `running`, as above.
 - A parked run can stop reading `parked`.
 
 A run with `phase: null` and `state` `pair_lost` or `running` is therefore
@@ -128,8 +130,9 @@ standard error. Check the exit code before you parse standard output.
 A failed `start` can leave things behind. A failed host launch leaves the run
 record, the worktree and the branch. A failed commit of the input file leaves
 the worktree and the branch, without a record. A retry under the same name is
-then refused. Look for the name in `list` before you retry; the leftover
-worktree and branch may have to be removed first.
+then refused. Look for the name in `list` before you retry. If the run is there,
+end it with `whisper auto-run stop` first. Then remove the leftover worktree and
+branch, or pick another name.
 
 ## 3. `--pretty`
 

@@ -313,7 +313,9 @@ describe("auto-run views", () => {
 		expect(startSection).not.toBe("");
 		const views = readRunViews(seedEveryState());
 		for (const field of Object.keys(views[0]!)) expect(listSection).toContain(`| \`${field}\` |`);
-		for (const view of views) expect(listSection).toContain(`\`${view.state}\``);
+		const stateRow = listSection.split("\n").find((line) => line.startsWith("| `state` |")) ?? "";
+		const listedStates = stateRow.slice(stateRow.indexOf("One of"), stateRow.indexOf("See section 4"));
+		for (const view of views) expect(listedStates).toContain(`\`${view.state}\``);
 		const started = JSON.parse(
 			formatAutoRunStartJson({
 				runId: runId(1),
