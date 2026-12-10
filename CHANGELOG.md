@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-10
+
 ### Added
 
 - **JSON output for `whisper auto-run list` and `start`.** `whisper auto-run list --json` prints every run (id, name, type, state, phase, round, reason, repo, worktree, branch, base commit, creation time and resume counts) and `whisper auto-run start --json` prints the new run's identity, so a program can drive auto-runs without parsing text. `--pretty`, with `--json`, indents the output. Without `--json` both commands print what they printed before. The shape is a versioned contract: see `docs/auto-run-json-contract.md`.
@@ -854,6 +856,8 @@ Requires `@ai-creed/ai-ezio` ≥ 0.2.0-beta.4 (the `@ai-ezio/surface` slash seam
   (Claude + Codex) driven by structured workflows, with npm metadata
   (description, repository, homepage).
 
+[0.21.0]: https://github.com/ai-creed/ai-whisper/releases/tag/v0.21.0
+[0.20.0]: https://github.com/ai-creed/ai-whisper/releases/tag/v0.20.0
 [0.19.0]: https://github.com/ai-creed/ai-whisper/releases/tag/v0.19.0
 [0.18.0]: https://github.com/ai-creed/ai-whisper/releases/tag/v0.18.0
 [0.17.0]: https://github.com/ai-creed/ai-whisper/releases/tag/v0.17.0
