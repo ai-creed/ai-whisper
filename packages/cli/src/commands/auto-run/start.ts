@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { validateTaskBrief } from "@ai-whisper/broker";
+import { renderAutoRunJson } from "../../auto-run/json-output.js";
 import { deriveRunState } from "../../auto-run/run-state.js";
 import {
 	DEFAULT_AUTO_RUN_WORKFLOW_TYPE,
@@ -42,11 +43,19 @@ export interface AutoRunStartInput {
 	randomHex(): string;
 }
 
+export interface AutoRunStartResult {
+	runId: string;
+	name: string;
+	workflowType: string;
+	repoRoot: string;
+	worktree: string;
+	branch: string;
+	baseCommit: string;
+}
+
 // The start steps are synchronous; async keeps the command interface uniform.
 // eslint-disable-next-line @typescript-eslint/require-await
-export async function runAutoRunStart(
-	input: AutoRunStartInput,
-): Promise<{ runId: string; worktree: string; branch: string }> {
+export async function runAutoRunStart(input: AutoRunStartInput): Promise<AutoRunStartResult> {
 	validateRunName(input.name);
 	const workflowType = parseAutoRunWorkflowType(
 		input.workflowType ?? DEFAULT_AUTO_RUN_WORKFLOW_TYPE,
@@ -138,7 +147,30 @@ export async function runAutoRunStart(
 		workflowId: null,
 	});
 	input.launchHost(runId);
-	return { runId, worktree: prepared.worktree, branch };
+	return {
+		runId,
+		name: input.name,
+		workflowType,
+		repoRoot: spec.repoRoot,
+		worktree: prepared.worktree,
+		branch,
+		baseCommit: prepared.baseCommit,
+	};
+}
+
+export function formatAutoRunStartJson(result: AutoRunStartResult, pretty = false): string {
+	return renderAutoRunJson(
+		{
+			id: result.runId,
+			name: result.name,
+			type: result.workflowType,
+			repoRoot: result.repoRoot,
+			worktree: result.worktree,
+			branch: result.branch,
+			baseCommit: result.baseCommit,
+		},
+		pretty,
+	);
 }
 
 export function formatAutoRunStart(result: {

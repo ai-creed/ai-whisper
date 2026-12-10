@@ -63,6 +63,7 @@ import { runAutoRunLog } from "./commands/auto-run/log.js";
 import { runAutoRunPark } from "./commands/auto-run/park.js";
 import {
 	formatAutoRunStart,
+	formatAutoRunStartJson,
 	launchAutoRunHost,
 	runAutoRunStart,
 } from "./commands/auto-run/start.js";
@@ -891,10 +892,12 @@ export function createCli(): Command {
 			},
 		)
 		.option("--workspace <path>", "Repo to start the run from", process.cwd())
+		.option("--json", "Print machine-readable JSON instead of text")
+		.option("--pretty", "With --json, indent the JSON for reading")
 		.action(
 			autoRunAction(
 				async (
-					opts: WorkspaceOpts & {
+					opts: WorkspaceOpts & JsonFlags & {
 						spec: string;
 						name: string;
 						type?: string;
@@ -906,6 +909,7 @@ export function createCli(): Command {
 						maxJudgementResumes?: number;
 					},
 				) => {
+					checkJsonFlags(opts);
 					const result = await runAutoRunStart({
 						cwd: opts.workspace,
 						spec: opts.spec,
@@ -925,7 +929,9 @@ export function createCli(): Command {
 						now: () => new Date(),
 						randomHex: () => randomBytes(4).toString("hex"),
 					});
-					console.log(formatAutoRunStart(result));
+					console.log(
+						opts.json ? formatAutoRunStartJson(result, opts.pretty) : formatAutoRunStart(result),
+					);
 				},
 			),
 		);
