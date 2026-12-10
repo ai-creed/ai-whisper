@@ -1,13 +1,5 @@
-import { deriveRunState } from "../../auto-run/run-state.js";
-import {
-	listRunRecords,
-	type RunEvent,
-	runWorkflowType,
-	workflowTypeLabel,
-	type RunRecord,
-} from "../../auto-run/run-store.js";
-import type { StateReader } from "../../auto-run/state-reader.js";
-import { observeRun } from "../../auto-run/wait.js";
+import { workflowTypeLabel } from "../../auto-run/run-store.js";
+import { readRunViews, type RunViewDeps } from "../../auto-run/run-view.js";
 
 export function formatAge(createdAt: string, nowMs: number): string {
 	const seconds = Math.max(0, Math.floor((nowMs - Date.parse(createdAt)) / 1000));
@@ -19,34 +11,15 @@ export function formatAge(createdAt: string, nowMs: number): string {
 	return `${Math.floor(hours / 24)}d`;
 }
 
-function lastParkedReason(events: RunEvent[]): string | null {
-	for (let i = events.length - 1; i >= 0; i--) {
-		const event = events[i]!;
-		if (event.type === "parked") {
-			return typeof event.reason === "string" ? event.reason : null;
-		}
-	}
-	return null;
-}
-
-export function runAutoRunList(deps: {
-	reader: StateReader;
-	nowMs: number;
-	isHostAlive(host: RunRecord["host"]): boolean;
-}): string {
-	const records = listRunRecords();
-	if (records.length === 0) return "No auto-runs.";
-	return records
-		.map((record) => {
-			const observation = observeRun(record.runId, deps);
-			const state = deriveRunState(observation);
-			const phase = observation.workflow?.phaseName ?? "-";
-			const round = observation.workflow?.round ?? "-";
-			let line = `${record.name}  ${workflowTypeLabel(runWorkflowType(record))}  ${state}  ${phase} r${round}  ${record.worktree}  ${formatAge(record.createdAt, deps.nowMs)}`;
-			if (state === "parked") {
-				const reason = lastParkedReason(observation.events);
-				if (reason) line += ` — ${reason}`;
-			}
+export function runAutoRunList(deps: RunViewDeps): string {
+	const views = readRunViews(deps);
+	if (views.length === 0) return "No auto-runs.";
+	return views
+		.map((view) => {
+			const phase = view.phase ?? "-";
+			const round = view.round ?? "-";
+			let line = `${view.name}  ${workflowTypeLabel(view.type)}  ${view.state}  ${phase} r${round}  ${view.worktree}  ${formatAge(view.createdAt, deps.nowMs)}`;
+			if (view.state === "parked" && view.reason) line += ` — ${view.reason}`;
 			return line;
 		})
 		.join("\n");
