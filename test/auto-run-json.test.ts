@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -12,6 +12,7 @@ import {
 	writeRunRecord,
 	type RunRecord,
 } from "../packages/cli/src/auto-run/run-store.ts";
+import { AUTO_RUN_JSON_SCHEMA_VERSION } from "../packages/cli/src/auto-run/json-output.ts";
 import { readRunViews, type RunViewDeps } from "../packages/cli/src/auto-run/run-view.ts";
 import type { StateReader } from "../packages/cli/src/auto-run/state-reader.ts";
 
@@ -302,6 +303,14 @@ describe("auto-run views", () => {
 		expect(JSON.parse(compact)).toEqual({ schemaVersion: 1, runs: readRunViews(deps) });
 		expect(pretty).toContain('\n\t"runs": [');
 		expect(JSON.stringify(JSON.parse(pretty))).toBe(compact);
+	});
+
+	it("the contract doc names the version, every list field and every state", () => {
+		const doc = readFileSync(path.join(process.cwd(), "docs/auto-run-json-contract.md"), "utf8");
+		expect(doc).toContain(`<!-- schema-version: ${AUTO_RUN_JSON_SCHEMA_VERSION} -->`);
+		const views = readRunViews(seedEveryState());
+		for (const field of Object.keys(views[0]!)) expect(doc).toContain(`| \`${field}\` |`);
+		for (const view of views) expect(doc).toContain(`\`${view.state}\``);
 	});
 
 	it("list json: a multi-line reason stays on one line", () => {

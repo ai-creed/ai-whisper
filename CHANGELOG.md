@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **JSON output for `whisper auto-run list` and `start`.** `whisper auto-run list --json` prints every run (id, name, type, state, phase, round, reason, repo, worktree, branch, base commit, creation time and resume counts) and `whisper auto-run start --json` prints the new run's identity, so a program can drive auto-runs without parsing text. `--pretty`, with `--json`, indents the output. Without `--json` both commands print what they printed before. The shape is a versioned contract: see `docs/auto-run-json-contract.md`.
+
 ## [0.20.0] - 2026-12-07
 
 ### Added

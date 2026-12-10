@@ -117,7 +117,7 @@ describe("auto-run list flags", () => {
 		const compact = await runCli("list", "--json");
 		const pretty = await runCli("list", "--json", "--pretty");
 		expect(JSON.parse(pretty.out)).toEqual(JSON.parse(compact.out));
-		expect(pretty.out).toContain('\n\t"runs": [');
+		expect(pretty.out).toBe(`${JSON.stringify(JSON.parse(compact.out), null, "\t")}\n`);
 		expect(compact.exitCode).toBe(0);
 		expect(pretty.exitCode).toBe(0);
 	});
@@ -190,8 +190,8 @@ describe("auto-run start flags", () => {
 		};
 	}
 
-	function start(...extra: string[]): Promise<CliResult> {
-		return runCli("start", "--spec", "spec.md", "--name", "nightly", "--workspace", repo, ...extra);
+	function start(extra: string[] = [], spec = "spec.md"): Promise<CliResult> {
+		return runCli("start", "--spec", spec, "--name", "nightly", "--workspace", repo, ...extra);
 	}
 
 	beforeEach(() => {
@@ -208,7 +208,7 @@ describe("auto-run start flags", () => {
 	});
 
 	it("start --json prints the compact object", async () => {
-		const result = await start("--json");
+		const result = await start(["--json"]);
 		expect(result.err).toBe("");
 		expect(result.exitCode).toBe(0);
 		expect(mocks.launchAutoRunHost).toHaveBeenCalledTimes(1);
@@ -217,7 +217,7 @@ describe("auto-run start flags", () => {
 	});
 
 	it("start --json --pretty prints the same object indented with tabs", async () => {
-		const result = await start("--json", "--pretty");
+		const result = await start(["--json", "--pretty"]);
 		expect(result.err).toBe("");
 		expect(result.exitCode).toBe(0);
 		const saved = listRunRecords()[0]!;
@@ -253,7 +253,7 @@ describe("auto-run start flags", () => {
 
 	it("start --json fails with nothing on stdout when the branch exists", async () => {
 		git(repo, "branch", "feat/nightly");
-		const result = await start("--json");
+		const result = await start(["--json"]);
 		expect(result.out).toBe("");
 		expect(result.err).toContain("Branch already exists");
 		expect(result.exitCode).toBe(1);
@@ -262,16 +262,7 @@ describe("auto-run start flags", () => {
 	it("start --json fails with nothing on stdout when the spec is outside the repo", async () => {
 		const outside = makeTempDir("auto-run-json-outside-");
 		writeFileSync(path.join(outside, "spec.md"), "# spec\n");
-		const result = await runCli(
-			"start",
-			"--spec",
-			path.join(outside, "spec.md"),
-			"--name",
-			"nightly",
-			"--workspace",
-			repo,
-			"--json",
-		);
+		const result = await start(["--json"], path.join(outside, "spec.md"));
 		expect(result.out).toBe("");
 		expect(result.err).toContain("outside the repo root");
 		expect(result.exitCode).toBe(1);
@@ -282,18 +273,7 @@ describe("auto-run start flags", () => {
 		writeFileSync(path.join(repo, "brief.md"), brief);
 		git(repo, "add", ".");
 		git(repo, "commit", "-q", "-m", "brief");
-		const result = await runCli(
-			"start",
-			"--spec",
-			"brief.md",
-			"--type",
-			"quick-task",
-			"--name",
-			"nightly",
-			"--workspace",
-			repo,
-			"--json",
-		);
+		const result = await start(["--type", "quick-task", "--json"], "brief.md");
 		expect(result.out).toBe("");
 		expect(result.err).toContain("Task brief failed the quick-task scope gate");
 		for (const violation of validateTaskBrief(brief).violations) {
@@ -306,14 +286,14 @@ describe("auto-run start flags", () => {
 		mocks.launchAutoRunHost.mockImplementation(() => {
 			throw new Error("spawn failed");
 		});
-		const result = await start("--json");
+		const result = await start(["--json"]);
 		expect(result.out).toBe("");
 		expect(result.err).toContain("spawn failed");
 		expect(result.exitCode).toBe(1);
 	});
 
 	it("start --pretty without --json is refused before anything is created", async () => {
-		const result = await start("--pretty");
+		const result = await start(["--pretty"]);
 		expect(result.out).toBe("");
 		expect(result.err).toContain("--pretty");
 		expect(result.err).toContain("--json");

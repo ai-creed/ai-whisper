@@ -145,14 +145,16 @@ The commands (every one takes a run id or the run's name):
 
 | Command | What it does |
 |---|---|
-| `start --spec <path> --name <topic>` | Creates `.worktrees/<topic>` on a new branch, launches the run host, prints the run id and returns. Options: `--type` (`spec-driven-development` by default, `quick-task`, `complex-bug-fixing` or `ralph-loop`), `--branch` (default `feat/<name>`, or `fix/<name>` for `complex-bug-fixing`), `--base`, `--implementer`, `--reviewer`, `--setup`, `--max-judgement-resumes`. `--spec` is the input file for every type: a spec, task brief, bug report or goal. A `quick-task` brief that fails the task-brief validator is refused, with every violation printed, before any worktree, branch or run record exists. |
+| `start --spec <path> --name <topic>` | Creates `.worktrees/<topic>` on a new branch, launches the run host, prints the run id and returns. Options: `--type` (`spec-driven-development` by default, `quick-task`, `complex-bug-fixing` or `ralph-loop`), `--branch` (default `feat/<name>`, or `fix/<name>` for `complex-bug-fixing`), `--base`, `--implementer`, `--reviewer`, `--setup`, `--max-judgement-resumes`. `--spec` is the input file for every type: a spec, task brief, bug report or goal. A `quick-task` brief that fails the task-brief validator is refused, with every violation printed, before any worktree, branch or run record exists. `--json` prints the new run's identity as JSON. |
 | `wait <run>` | Blocks while the run is healthy. Returns on `done` (exit 0), `halted` (10), `canceled` (11), `pair_lost` (12), `stalled` (13) or `setup_failed` (14). A command error exits 1. |
-| `list` | One line per run: name, type, state, phase and round, worktree, age. |
+| `list` | One line per run: name, type, state, phase and round, worktree, age. `--json` prints every run as JSON for programs. |
 | `log <run>` | Rebuilds and prints the timeline; `--path` prints only the file's path. |
 | `park <run> --reason <text>` | Records that the run waits for the operator in its current condition. |
 | `resume <run> --by operator --message <text>` | Resumes a halted run with your own decision; needs no `--reason` and does not count against the cap. Without `--by operator` the command requires `--reason` (the supervisor cites the approved input) and counts against the supervisor's cap. |
 | `restart <run>` | Brings up a new host and pair for a run that lost its pair or stalled, and continues the workflow. |
 | `stop <run>` | Cancels the workflow and shuts the pair down. Keeps the worktree, branch and run folder. |
+
+`--pretty` indents the JSON for reading; it only works with `--json`. The JSON shape is a versioned contract: see [Auto-run JSON contract](docs/auto-run-json-contract.md).
 
 **The run folder.** Each run keeps its history in `<state root>/auto-runs/<run id>/` (the state root is `~/.ai-whisper` unless `AI_WHISPER_STATE_ROOT` is set), outside the worktree. It holds `run.json` (the run record), `events.jsonl`, `timeline.md`, copies of each agent's session transcript in `transcripts/`, and `host.log` plus `mount-<agent>.log` for debugging. There is no new database table; the workflow's state stays in the shared database.
 
