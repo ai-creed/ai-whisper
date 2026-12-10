@@ -8,8 +8,8 @@ auto-runs may rely on when they run `whisper auto-run list --json` and
 notice. In particular, the layout of a run's folder under the state root is not
 part of this contract; read runs through these commands.
 
-Both commands print one JSON object on standard output. Every object has a
-`schemaVersion` field, currently `1`.
+Both commands print one JSON object on standard output. The top-level object
+has a `schemaVersion` field, currently `1`. The entries of `runs` do not.
 
 ## 1. `whisper auto-run list --json`
 
@@ -47,12 +47,12 @@ Each run has these fields:
 |-------|------|---------|
 | `id` | string | The run id. |
 | `name` | string | The run name given at start. |
-| `type` | string | The full workflow type: `spec-driven-development`, `quick-task`, `complex-bug-fixing` or `ralph-loop`. It is not the short label the text output uses (`sdd`). |
-| `state` | string | The state the text output shows. One of `starting`, `running`, `limit_wait`, `parked`, `halted`, `pair_lost`, `stalled`, `setup_failed`, `done`, `canceled`. See section 4 for states not in this list. |
-| `phase` | string or null | The name of the workflow's current phase. `null` when the workflow has not started, when its row does not exist, or when the database is still busy after one retry. |
+| `type` | string | The full workflow type: `spec-driven-development`, `quick-task`, `complex-bug-fixing` or `ralph-loop`. It is not the short label the text output uses (`sdd`). A run recorded by another whisper version shows the type stored in its record, so a value outside these four is possible. |
+| `state` | string | The state the text output shows. One of `starting`, `running`, `limit_wait`, `parked`, `halted`, `pair_lost`, `stalled`, `setup_failed`, `done`, `canceled`. See section 4 for states not in this list. Provisional when `phase` is `null`: see "Busy database" below. |
+| `phase` | string or null | The name of the workflow's current phase. `null` when the workflow has not started, when its row does not exist, when it has no phase row yet (its first phase has not begun), or when the database is busy (see below). |
 | `round` | number or null | The current round number of that phase. `null` in the same cases as `phase`, and also when the phase has no relay chain yet. |
-| `reason` | string or null | For `parked`: the reason given at the last park. For `halted`, `pair_lost`, `stalled`, `setup_failed` and `canceled`: the detail that `whisper auto-run wait` prints on its `reason:` line. `null` for every other state, and when there is no reason. The text can contain newlines. |
-| `repoRoot` | string | Absolute path of the repository the run was started in. |
+| `reason` | string or null | For `parked`: the reason given at the last park. For `halted`, `pair_lost`, `stalled`, `setup_failed` and `canceled`: the detail that `whisper auto-run wait` prints on its `reason:` line when the database can be read. `null` for every other state, and when there is no reason. The text can contain newlines. When the database is busy, see below. |
+| `repoRoot` | string | Absolute path of the repository the run was started in: the git top level with symbolic links resolved. For a run started inside a linked worktree, it is that worktree's root. A program that filters by path must compare resolved paths. |
 | `worktree` | string | Absolute path of the run's git worktree. |
 | `branch` | string | The run's git branch. |
 | `baseCommit` | string | The commit the run's branch was created from. |
@@ -72,9 +72,26 @@ Rules:
 - A database read error other than a busy database fails the whole command, as
   it does for the text output: standard output is empty, the message goes to
   standard error, and the exit code is 1. A busy database is retried once; if it
-  is still busy, the affected run shows `phase` and `round` as `null` and the
-  command succeeds.
+  is still busy, the command succeeds and the affected run is read without its
+  workflow (see "Busy database").
 - Check the exit code before you parse standard output.
+
+### Busy database
+
+When the database is still busy after one retry, the command exits 0 and the
+affected run has `phase` and `round` as `null`. Its `state` and `reason` are
+derived as if the workflow did not exist:
+
+- If the run's host is gone, a run that is done, halted or canceled reads
+  `pair_lost` with reason `workflow is none`.
+- If the host is alive, a run that is halted, done or stalled reads `running`
+  with reason `null`.
+- A parked run can stop reading `parked`.
+
+A run with `phase: null` and `state` `pair_lost` or `running` is therefore
+provisional: confirm it on a later call before you act on it. `pair_lost` with
+a null `phase` can also be genuine, for example when the host died before the
+workflow started, so a result that repeats is to be believed.
 
 ## 2. `whisper auto-run start --json`
 
@@ -98,7 +115,7 @@ On success, prints this object in place of the three text lines and exits 0:
 | `id` | string | The run id. It matches `id` in the `list` output. |
 | `name` | string | The run name. |
 | `type` | string | The full workflow type, as in `list`. |
-| `repoRoot` | string | Absolute path of the repository. |
+| `repoRoot` | string | Absolute path of the repository, as in `list`. |
 | `worktree` | string | Absolute path of the run's git worktree. |
 | `branch` | string | The run's git branch. |
 | `baseCommit` | string | The commit the branch was created from. |
@@ -107,6 +124,12 @@ On failure nothing is printed on standard output. The message goes to standard
 error and the exit code is non-zero, as it is without `--json`. This includes a
 `quick-task` brief that fails the scope gate: its violations are printed on
 standard error. Check the exit code before you parse standard output.
+
+A failed `start` can leave things behind. A failed host launch leaves the run
+record, the worktree and the branch. A failed commit of the input file leaves
+the worktree and the branch, without a record. A retry under the same name is
+then refused. Look for the name in `list` before you retry; the leftover
+worktree and branch may have to be removed first.
 
 ## 3. `--pretty`
 

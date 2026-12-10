@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runAutoRunList, runAutoRunListJson } from "../packages/cli/src/commands/auto-run/list.ts";
 import { runAutoRunPark } from "../packages/cli/src/commands/auto-run/park.ts";
+import { formatAutoRunStartJson } from "../packages/cli/src/commands/auto-run/start.ts";
 import { runAutoRunWait } from "../packages/cli/src/commands/auto-run/wait.ts";
 import type { WorkflowSnapshot } from "../packages/cli/src/auto-run/run-state.ts";
 import {
@@ -308,9 +309,39 @@ describe("auto-run views", () => {
 	it("the contract doc names the version, every list field and every state", () => {
 		const doc = readFileSync(path.join(process.cwd(), "docs/auto-run-json-contract.md"), "utf8");
 		expect(doc).toContain(`<!-- schema-version: ${AUTO_RUN_JSON_SCHEMA_VERSION} -->`);
+		const [listSection = "", startSection = ""] = doc.split("\n## 2. ");
+		expect(startSection).not.toBe("");
 		const views = readRunViews(seedEveryState());
-		for (const field of Object.keys(views[0]!)) expect(doc).toContain(`| \`${field}\` |`);
-		for (const view of views) expect(doc).toContain(`\`${view.state}\``);
+		for (const field of Object.keys(views[0]!)) expect(listSection).toContain(`| \`${field}\` |`);
+		for (const view of views) expect(listSection).toContain(`\`${view.state}\``);
+		const started = JSON.parse(
+			formatAutoRunStartJson({
+				runId: runId(1),
+				name: "n",
+				workflowType: "quick-task",
+				repoRoot: "/repo",
+				worktree: "/repo/.worktrees/n",
+				branch: "feat/n",
+				baseCommit: "abc",
+			}),
+		) as Record<string, unknown>;
+		for (const field of Object.keys(started).filter((key) => key !== "schemaVersion")) {
+			expect(startSection).toContain(`| \`${field}\` |`);
+		}
+	});
+
+	it("a run whose workflow cannot be read: no phase, and a provisional state", () => {
+		writeRunRecord(record(1, "alive"));
+		writeRunRecord(record(2, "gone", { host: { pid: 999, startTime: "t0" } }));
+		const views = readRunViews({
+			reader: stubReader(() => null),
+			nowMs: T0,
+			isHostAlive: (host) => host?.pid !== 999,
+		});
+		expect(views.map((v) => [v.name, v.state, v.phase, v.round, v.reason])).toEqual([
+			["alive", "running", null, null, null],
+			["gone", "pair_lost", null, null, "workflow is none"],
+		]);
 	});
 
 	it("list json: a multi-line reason stays on one line", () => {
