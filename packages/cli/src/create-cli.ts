@@ -56,7 +56,9 @@ import { AUTO_RUN_AGENTS, type AutoRunAgent } from "./auto-run/run-store.js";
 import { createStateReader } from "./auto-run/state-reader.js";
 import { isConfirmedHost, isHostAlive } from "./auto-run/wait.js";
 import { runAutoRunHostCommand } from "./commands/auto-run/host.js";
-import { runAutoRunList } from "./commands/auto-run/list.js";
+import { checkJsonFlags, type JsonFlags } from "./auto-run/json-output.js";
+import type { RunViewDeps } from "./auto-run/run-view.js";
+import { runAutoRunList, runAutoRunListJson } from "./commands/auto-run/list.js";
 import { runAutoRunLog } from "./commands/auto-run/log.js";
 import { runAutoRunPark } from "./commands/auto-run/park.js";
 import {
@@ -949,15 +951,17 @@ export function createCli(): Command {
 	autoRun
 		.command("list")
 		.description("List auto-runs, newest first")
+		.option("--json", "Print machine-readable JSON instead of text")
+		.option("--pretty", "With --json, indent the JSON for reading")
 		.action(
-			autoRunAction(() => {
-				console.log(
-					runAutoRunList({
-						reader: createStateReader(),
-						nowMs: Date.now(),
-						isHostAlive: (host) => isHostAlive(host),
-					}),
-				);
+			autoRunAction((opts: JsonFlags) => {
+				checkJsonFlags(opts);
+				const deps: RunViewDeps = {
+					reader: createStateReader(),
+					nowMs: Date.now(),
+					isHostAlive: (host) => isHostAlive(host),
+				};
+				console.log(opts.json ? runAutoRunListJson(deps, opts.pretty) : runAutoRunList(deps));
 			}),
 		);
 

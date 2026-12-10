@@ -1,3 +1,4 @@
+import { renderAutoRunJson } from "../../auto-run/json-output.js";
 import { workflowTypeLabel } from "../../auto-run/run-store.js";
 import { readRunViews, type RunViewDeps } from "../../auto-run/run-view.js";
 
@@ -9,6 +10,10 @@ export function formatAge(createdAt: string, nowMs: number): string {
 	const hours = Math.floor(minutes / 60);
 	if (hours < 24) return `${hours}h`;
 	return `${Math.floor(hours / 24)}d`;
+}
+
+export function runAutoRunListJson(deps: RunViewDeps, pretty = false): string {
+	return renderAutoRunJson({ runs: readRunViews(deps) }, pretty);
 }
 
 export function runAutoRunList(deps: RunViewDeps): string {

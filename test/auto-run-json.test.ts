@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { runAutoRunList } from "../packages/cli/src/commands/auto-run/list.ts";
+import { runAutoRunList, runAutoRunListJson } from "../packages/cli/src/commands/auto-run/list.ts";
 import { runAutoRunPark } from "../packages/cli/src/commands/auto-run/park.ts";
 import { runAutoRunWait } from "../packages/cli/src/commands/auto-run/wait.ts";
 import type { WorkflowSnapshot } from "../packages/cli/src/auto-run/run-state.ts";
@@ -170,7 +170,9 @@ describe("auto-run views", () => {
 				},
 				isHostAlive: (host) => deps.isHostAlive(host),
 			});
-			expect(text.endsWith(`\nreason: ${view.reason}`)).toBe(true);
+			expect(text.split("\n").filter((line) => line.startsWith("reason: ")), name).toEqual([
+				`reason: ${view.reason}`,
+			]);
 		}
 	});
 
@@ -280,7 +282,35 @@ describe("auto-run views", () => {
 		writeRunRecord(record(1, "good"));
 		mkdirSync(runDir(runId(2)), { recursive: true });
 		writeFileSync(path.join(runDir(runId(2)), "run.json"), "{not json");
-		expect(readRunViews(deps)).toHaveLength(1);
-		expect(runAutoRunList(deps).split("\n")).toHaveLength(1);
+		expect(readRunViews(deps).map((v) => v.name)).toEqual(["good"]);
+		const lines = runAutoRunList(deps).split("\n");
+		expect(lines).toHaveLength(1);
+		expect(lines[0]).toMatch(/^good /);
+	});
+
+	it("list json: empty list", () => {
+		expect(runAutoRunListJson({ reader: stubReader(), nowMs: T0, isHostAlive: () => true })).toBe(
+			'{"schemaVersion":1,"runs":[]}',
+		);
+	});
+
+	it("list json: the views, compact on one line and pretty with tabs", () => {
+		const deps = seedEveryState();
+		const compact = runAutoRunListJson(deps);
+		const pretty = runAutoRunListJson(deps, true);
+		expect(compact).not.toContain("\n");
+		expect(JSON.parse(compact)).toEqual({ schemaVersion: 1, runs: readRunViews(deps) });
+		expect(pretty).toContain('\n\t"runs": [');
+		expect(JSON.stringify(JSON.parse(pretty))).toBe(compact);
+	});
+
+	it("list json: a multi-line reason stays on one line", () => {
+		const detail = 'line "one"\nline two';
+		writeRunRecord(record(1, "broken", { workflowId: null }));
+		appendRunEvent(runId(1), { at: new Date(T0).toISOString(), type: "setup_failed", detail });
+		const out = runAutoRunListJson({ reader: stubReader(), nowMs: T0, isHostAlive: () => true });
+		expect(out).not.toContain("\n");
+		const parsed = JSON.parse(out) as { runs: Array<{ reason: string }> };
+		expect(parsed.runs[0]?.reason).toBe(detail);
 	});
 });
