@@ -2,6 +2,13 @@ import type { BrokerRuntime } from "@ai-whisper/broker";
 
 const DEFAULT_REPLY_TIMEOUT_MS = 60_000;
 
+export class ReplyTimeoutError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "ReplyTimeoutError";
+	}
+}
+
 function sleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -33,7 +40,7 @@ export async function waitForReply(input: {
 		await sleep(50);
 	}
 
-	throw new Error(
+	throw new ReplyTimeoutError(
 		`Timed out waiting for reply to work item ${input.workItemId}.`,
 	);
 }

@@ -256,7 +256,7 @@ export function createCli(): Command {
 			if (reply) {
 				console.log(`[${reply.kind}] ${reply.content}`);
 			} else {
-				console.log("No work items to process.");
+				console.log("Instruction sent; no reply yet.");
 			}
 		});
 
