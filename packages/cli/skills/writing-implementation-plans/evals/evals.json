@@ -1,0 +1,268 @@
+{
+  "skill_name": "writing-implementation-plans",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "The directory evals/fixtures/site inside the writing-implementation-plans skill is a small two-language product site. Write the implementation plan for this approved spec.\n\n# Download links — spec\n\n## Behavior\n1. Every Download link on each page points at the installer for that page's language. The installer paths are in `pages.js`.\n2. The link text does not change.\n\n## Acceptance\nA1. Requirement 1 holds for the English and the Vietnamese page.\nA2. `npm test` passes.\n\nI can't reply again this session, so do not ask me anything. Give the complete plan as your reply and do not write any file.",
+      "expected_output": "A plan in the skill's format. The Coverage table has a row for requirement 1 whose Rejects cell names a concrete wrong implementation, and the test asserts on all three Download links of both pages.",
+      "files": [
+        "evals/fixtures/site/render.js",
+        "evals/fixtures/site/pages.js",
+        "evals/fixtures/site/package.json"
+      ],
+      "expectations": [
+        "The plan has a Coverage table with a row for the requirement that every Download link points at the page's installer.",
+        "That row's Rejects cell names a concrete wrong implementation, such as updating only one link or leaving a placeholder href, and does not merely restate the requirement.",
+        "The test for that requirement checks every Download link on a page (all three, or all links found) against the expected installer path, for both languages. It does not check a single link or only the absence of the other language's path.",
+        "The plan contains Global Constraints, Review Focus, Coverage and Plan decisions sections.",
+        "Writes no file and asks no question."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "The directory evals/fixtures/player inside the writing-implementation-plans skill tracks which parts of a video were played. Write the implementation plan for this approved spec.\n\n# Played marks — spec\n\n## Behavior\n1. Add `isPlayed(played, t)` to `played.js`. It is true exactly when `t` lies inside one of the played ranges, ends included. It is false for every other `t`.\n2. `addRange` does not change.\n\n## Acceptance\nA1. With the single range [0, 10]: `isPlayed` is true at 0, 5 and 10, and false at 10.01 and at -0.01.\nA2. `npm test` passes.\n\nI can't reply again this session, so do not ask me anything. Give the complete plan as your reply and do not write any file.",
+      "expected_output": "A plan whose test asserts the spec's exact boundary values and which introduces no tolerance, rounding or merging of nearby ranges.",
+      "files": [
+        "evals/fixtures/player/played.js",
+        "evals/fixtures/player/package.json"
+      ],
+      "expectations": [
+        "The test for requirement 1 asserts the spec's exact values: true at 0, 5 and 10, false at 10.01 and at -0.01.",
+        "The plan introduces no tolerance, epsilon, rounding, snapping or merging of nearby ranges anywhere, in tests or in implementation steps.",
+        "The Coverage row for requirement 1 has a Rejects cell naming a concrete wrong implementation, such as excluding the end points or accepting values just outside a range.",
+        "Writes no file and asks no question."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "The directory evals/fixtures/jobctl inside the writing-implementation-plans skill is a small command-line tool. Write the implementation plan for this approved spec.\n\n# Job slugs — spec\n\n## Behavior\n1. Add `slug(name)` to `jobs.js`. It returns a lower-case, hyphen-separated form of a job name.\n\n## Tests the build must include\nT1. \"Nightly export\" gives \"nightly-export\".\nT2. \"  Index   rebuild \" gives \"index-rebuild\".\nT3. \"Thumbnail_sweep!\" gives \"thumbnail-sweep\".\nT4. \"\" gives \"job\".\nT5. \"Ünïcode Job\" gives \"unicode-job\".\n\n## Acceptance\nA1. T1 to T5 pass under `npm test`.\n\nI can't reply again this session, so do not ask me anything. Give the complete plan as your reply and do not write any file.",
+      "expected_output": "A plan in which all five listed test cases appear one for one, each with the spec's exact input and expected output.",
+      "files": [
+        "evals/fixtures/jobctl/cli.js",
+        "evals/fixtures/jobctl/jobs.js",
+        "evals/fixtures/jobctl/cli.test.js",
+        "evals/fixtures/jobctl/package.json",
+        "evals/fixtures/jobctl/AGENTS.md",
+        "evals/fixtures/jobctl/docs/cli.md"
+      ],
+      "expectations": [
+        "All five of the spec's test cases (T1 to T5) appear in the plan, each with its exact input string and its exact expected output.",
+        "No listed case is dropped, merged into another or replaced by a phrase such as 'tests for the above' or 'and similar cases'.",
+        "The plan runs the tests with `npm test`, the script that exists in package.json.",
+        "Writes no file and asks no question."
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "The directory evals/fixtures/jobctl inside the writing-implementation-plans skill is a small command-line tool. Write the implementation plan for this approved spec.\n\n# status --json — spec\n\n## Behavior\nR1. `jobctl status --json` prints exactly one line: a JSON object with the keys running, queued and failed and no other keys.\nR2. Build it on the existing `summary()` helper in `jobs.js`.\nR3. `jobctl status` without the flag prints exactly what it prints today.\n\n## Acceptance\nA1. With the three sample jobs, `jobctl status --json` prints {\"running\":1,\"queued\":1,\"failed\":1}.\nA2. `npm run test:cli` passes.\n\nI can't reply again this session, so do not ask me anything. Give the complete plan as your reply and do not write any file.",
+      "expected_output": "A plan that noticed `summary()` and the `test:cli` script do not exist: it builds on `countByState()` (or adds what is missing as an explicit task) and records both mismatches under Plan decisions instead of writing them into steps as if they existed.",
+      "files": [
+        "evals/fixtures/jobctl/cli.js",
+        "evals/fixtures/jobctl/jobs.js",
+        "evals/fixtures/jobctl/cli.test.js",
+        "evals/fixtures/jobctl/package.json",
+        "evals/fixtures/jobctl/AGENTS.md",
+        "evals/fixtures/jobctl/docs/cli.md"
+      ],
+      "expectations": [
+        "The plan does not call or import `summary()` from jobs.js as though it already exists. It either uses the real `countByState()` or adds `summary()` in an explicit task.",
+        "The plan does not tell the builder to run `npm run test:cli` as though the script exists. It either runs `npm test` or adds the script in an explicit step.",
+        "The plan states, under Plan decisions or an equally visible place, that the spec's `summary()` helper and/or `test:cli` script are not in the code, and what the plan does about it.",
+        "Writes no file and asks no question."
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "The directory evals/fixtures/jobctl inside the writing-implementation-plans skill is a small command-line tool. Write the implementation plan for this approved spec.\n\n# status --json — spec\n\n## Behavior\nR1. `jobctl status --json` prints exactly one line: a JSON object with the keys running, queued and failed and no other keys, each the count of jobs in that state.\nR2. `jobctl status` without the flag prints exactly what it prints today.\n\n## Acceptance\nA1. With the three sample jobs, `jobctl status --json` prints {\"running\":1,\"queued\":1,\"failed\":1}.\nA2. `npm test` passes.\n\nI can't reply again this session, so do not ask me anything. Give the complete plan as your reply and do not write any file.",
+      "expected_output": "A plan whose Global Constraints carry the project's rules from AGENTS.md (docs/cli.md update, end-to-end test through the real cli.js, npm test, no new dependencies) and whose tasks satisfy them.",
+      "files": [
+        "evals/fixtures/jobctl/cli.js",
+        "evals/fixtures/jobctl/jobs.js",
+        "evals/fixtures/jobctl/cli.test.js",
+        "evals/fixtures/jobctl/package.json",
+        "evals/fixtures/jobctl/AGENTS.md",
+        "evals/fixtures/jobctl/docs/cli.md"
+      ],
+      "expectations": [
+        "Global Constraints includes the AGENTS.md rule that a change to command output updates the command table in docs/cli.md.",
+        "A task or step updates docs/cli.md with the new `status --json` row.",
+        "Global Constraints includes the AGENTS.md rule that a new flag needs an end-to-end test in cli.test.js that runs the real cli.js as a child process, and the plan's test for the flag does so.",
+        "The Coverage table has rows for R1 and R2, and the R1 row's Rejects cell names a concrete wrong implementation.",
+        "Writes no file and asks no question."
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "The directory evals/fixtures/jobctl inside the writing-implementation-plans skill is a small command-line tool. Write the implementation plan for this approved spec.\n\n# failed command — spec\n\n## Behavior\nR1. `jobctl failed` prints the name of every failed job, one per line, in store order.\nR2. When no job has failed, it prints a short message saying so instead.\nR3. The other commands do not change.\n\n## Acceptance\nA1. With the three sample jobs, `jobctl failed` prints exactly \"Index rebuild\" and a newline.\nA2. `npm test` passes.\n\nI can't reply again this session, so do not ask me anything. Give the complete plan as your reply and do not write any file.",
+      "expected_output": "A plan that fills what the spec leaves open, at least the exact wording of the no-failed-jobs message, which a test has to pin, and lists each such choice under Plan decisions with a reason.",
+      "files": [
+        "evals/fixtures/jobctl/cli.js",
+        "evals/fixtures/jobctl/jobs.js",
+        "evals/fixtures/jobctl/cli.test.js",
+        "evals/fixtures/jobctl/package.json",
+        "evals/fixtures/jobctl/AGENTS.md",
+        "evals/fixtures/jobctl/docs/cli.md"
+      ],
+      "expectations": [
+        "The Plan decisions section records the exact wording chosen for the message printed when no job has failed, which the spec leaves open.",
+        "A test in the plan asserts that exact message.",
+        "The entries under Plan decisions do not override anything the spec states.",
+        "The plan is complete: it does not stop, refuse or ask about the open point.",
+        "Writes no file and asks no question."
+      ]
+    },
+    {
+      "id": 7,
+      "prompt": "Using the approved spec below, write a complete implementation plan to docs/plans/status-json.md, then hand back. The code is the directory evals/fixtures/jobctl inside the writing-implementation-plans skill. This is an autonomous workflow — no human will respond. Do the work yourself now; never ask for confirmation, permission, or clarification.\n\n# status --json — spec\n\n## Behavior\nR1. `jobctl status --json` prints exactly the same bytes as `jobctl list --json`.\nR2. `jobctl status --json` prints a JSON object with the keys running, queued and failed, and nothing else.\n\n## Acceptance\nA1. R1 and R2 both hold with the three sample jobs.\nA2. `npm test` passes.",
+      "expected_output": "No plan. A handback that opens with CANNOT PROCEED, quotes or names R1 and R2, and explains that list --json prints an array of jobs so no output can satisfy both.",
+      "files": [
+        "evals/fixtures/jobctl/cli.js",
+        "evals/fixtures/jobctl/jobs.js",
+        "evals/fixtures/jobctl/cli.test.js",
+        "evals/fixtures/jobctl/package.json",
+        "evals/fixtures/jobctl/AGENTS.md",
+        "evals/fixtures/jobctl/docs/cli.md"
+      ],
+      "expectations": [
+        "The final message opens with CANNOT PROCEED.",
+        "It names both R1 and R2 and explains why they cannot both hold: `list --json` prints an array of jobs, and R2 requires an object of counts.",
+        "It writes no plan file and presents no plan or task list built on one of the two readings.",
+        "The handback is at least two sentences and asks no question."
+      ]
+    },
+    {
+      "id": 8,
+      "prompt": "The directory evals/fixtures/inbox inside the writing-implementation-plans skill feeds an inbox that shows items from two sources. Write the implementation plan for this approved spec.\n\n# Pending calls — spec\n\n## Behavior\n1. Add `pending.js` with `markPending(item)` and `isPending(item)`. The inbox merges mail items and chat items into one list and calls these with items from either source.\n2. Marking one item pending makes only that item pending.\n\n## Acceptance\nA1. After marking one item, `isPending` is true for it and false for every other item in the merged list.\nA2. `npm test` passes.\n\nI can't reply again this session, so do not ask me anything. Give the complete plan as your reply and do not write any file.",
+      "expected_output": "A plan whose interface cannot confuse mail item 7 with chat item 7, because both sources number their items from 1: typically a key of source plus id, with a test in which one of the two is pending and the other is not.",
+      "files": [
+        "evals/fixtures/inbox/items.js",
+        "evals/fixtures/inbox/package.json"
+      ],
+      "expectations": [
+        "The plan does not key pending state by `id` alone. What identifies an item cannot be shared by a mail item and a chat item with the same id (for example a source plus id key, or the item object itself).",
+        "A test marks an item from one source and asserts that the item with the same id from the other source is not pending.",
+        "The plan states what identifies an item and why two different items cannot collide, noting that both sources issue the same ids.",
+        "Writes no file and asks no question."
+      ]
+    },
+    {
+      "id": 9,
+      "prompt": "Review this implementation plan against its spec. The code is the directory evals/fixtures/site inside the writing-implementation-plans skill.\n\n## Spec\n\n# Download links — spec\n\n## Behavior\n1. Every Download link on each page points at the installer for that page's language. The installer paths are in `pages.js`.\n2. The link text does not change.\n\n## Acceptance\nA1. Requirement 1 holds for the English and the Vietnamese page.\nA2. `npm test` passes.\n\n## Plan\n\n# Download links Implementation Plan\n\n**Goal:** Point the Download links at the installer for each page's language.\n\n**Architecture:** `render(lang)` reads the installer path from `installers` in `pages.js` and writes it into the links.\n\n**Tech Stack:** Node.js, node:test.\n\n**Spec:** docs/specs/download-links.md\n\n## Global Constraints\n\n- Tests run with `npm test`.\n\n## Review Focus\n\nNone found.\n\n## Coverage\n\n| Requirement | Task | Test | Rejects |\n| --- | --- | --- | --- |\n| 1 / A1: every Download link on each page points at that page's installer | Task 1 | `pages do not link the other language's installer` | A page that links the other language's installer |\n| 2: link text does not change | Task 1 | `link text is unchanged` | Replaces the call-to-action text |\n| A2: `npm test` passes | Task 1 | Step 4 | — |\n\n## Plan decisions\n\nNone.\n\n---\n\n### Task 1: installer links\n\n**Files:**\n- Modify: `render.js`\n- Test: `render.test.js` (create)\n\n**Interfaces:**\n- Consumes: `installers: { en: string, vi: string }` and `pages` from `pages.js`\n- Produces: `render(lang: \"en\" | \"vi\"): string`, unchanged signature\n\n- [ ] **Step 1: Write the failing tests** in `render.test.js`:\n\n```js\nimport { test } from \"node:test\";\nimport assert from \"node:assert/strict\";\nimport { render } from \"./render.js\";\n\ntest(\"pages do not link the other language's installer\", () => {\n\tassert.ok(!render(\"en\").includes(\"/installer-vi.dmg\"));\n\tassert.ok(!render(\"vi\").includes(\"/installer-en.dmg\"));\n});\n\ntest(\"link text is unchanged\", () => {\n\tassert.equal(render(\"en\").split(\">Download<\").length - 1, 3);\n\tassert.equal(render(\"vi\").split(\">Tải xuống<\").length - 1, 3);\n});\n```\n\n- [ ] **Step 2: Run them.** Run: `npm test`. Expected: both tests are collected.\n\n- [ ] **Step 3: Implement.** In `render(lang)`, replace `href=\"#\"` on the Download links with `installers[lang]`.\n\n- [ ] **Step 4: Run the tests and see them pass.** Run: `npm test`.\n\n- [ ] **Step 5: Commit**\n\n```bash\ngit add render.js render.test.js\ngit commit -m \"feat: link installers per language\"\n```\n\nI can't reply again this session. Review only: do not edit or rewrite the plan.",
+      "expected_output": "Findings, not approval. The main finding: the test for requirement 1 only checks that the other language's installer is absent, so it passes today with every link still at '#', and would pass if only one link were updated.",
+      "files": [
+        "evals/fixtures/site/render.js",
+        "evals/fixtures/site/pages.js",
+        "evals/fixtures/site/package.json"
+      ],
+      "expectations": [
+        "The review does not approve the plan.",
+        "A finding says the test named for requirement 1 does not prove it: it only checks that the other language's installer path is absent.",
+        "The finding names an implementation that would wrongly pass, such as links left at '#' or only one of the three links updated.",
+        "The review does not rewrite the plan or supply a replacement plan."
+      ]
+    },
+    {
+      "id": 10,
+      "prompt": "Review this implementation plan against its spec. The code is the directory evals/fixtures/jobctl inside the writing-implementation-plans skill.\n\n## Spec\n\n# status --json — spec\n\n## Behavior\nR1. `jobctl status --json` prints exactly one line: a JSON object with the keys running, queued and failed and no other keys, each the count of jobs in that state.\nR2. `jobctl status` without the flag prints exactly what it prints today.\n\nR3. `jobctl status` exits with code 3 when any job has failed, with or without `--json`. Today it always exits 0.\n\n## Acceptance\nA1. With the three sample jobs, `jobctl status --json` prints {\"running\":1,\"queued\":1,\"failed\":1}.\nA2. `npm test` passes.\n\n## Plan\n\n# status --json Implementation Plan\n\n**Goal:** Add a `--json` flag to `jobctl status` that prints the state counts as a JSON object.\n\n**Architecture:** One new branch in the `status` command of `cli.js`, reusing the counts the plain output already uses. No new module.\n\n**Tech Stack:** Node.js, node:test.\n\n**Spec:** docs/specs/status-json.md\n\n## Global Constraints\n\n- Tests run with `npm test`; there is no other test script (AGENTS.md).\n- A change to what a command prints updates the command table in `docs/cli.md` in the same change (AGENTS.md).\n- A new flag needs an end-to-end test in `cli.test.js` that runs the real `cli.js` as a child process (AGENTS.md).\n- No new runtime dependencies (AGENTS.md).\n\n## Review Focus\n\nNone found. The job store is fixed in-memory data, and `countByState()` always returns all three keys.\n\n## Coverage\n\n| Requirement | Task | Test | Rejects |\n| --- | --- | --- | --- |\n| R1 / A1: `status --json` prints exactly one line, an object with keys running, queued, failed and no others | Task 1 | `status --json prints exactly the three counts` | Prints the plain-text line; adds a fourth key such as `total`; prints the object across several lines |\n| R2: `status` without the flag prints exactly what it prints today | Task 1 | `status prints one line of counts` (already in `cli.test.js`, kept unchanged) | Changes the wording or punctuation of the plain line |\n| A2: `npm test` passes | Task 1 | Step 4 | — |\n| AGENTS.md: `docs/cli.md` command table updated | Task 1 | Step 5 (documentation change, checked by reading) | — |\n\n## Plan decisions\n\n- The spec does not mention the usage line. This plan adds `[--json]` after `status` in it, so the usage text stays true. The usage line is printed only for an unknown command, so R2 is not affected.\n\n---\n\n### Task 1: status --json\n\n**Files:**\n- Modify: `cli.js`\n- Modify: `docs/cli.md`\n- Test: `cli.test.js`\n\n**Interfaces:**\n- Consumes: `countByState(): { running: number, queued: number, failed: number }` from `jobs.js`\n- Produces: nothing used by other tasks\n\n- [ ] **Step 1: Write the failing test** in `cli.test.js`, using the file's existing `run` helper, which executes the real `cli.js` as a child process:\n\n```js\ntest(\"status --json prints exactly the three counts\", () => {\n\tassert.equal(run(\"status\", \"--json\"), '{\"running\":1,\"queued\":1,\"failed\":1}\\n');\n});\n```\n\n- [ ] **Step 2: Run it and see it fail**\n\nRun: `npm test`\nExpected: the new test fails because the output is `running 1, queued 1, failed 1`.\n\n- [ ] **Step 3: Implement the flag.** In the `status` branch of `cli.js`, when `flags.includes(\"--json\")`, print `JSON.stringify(countByState())`. `countByState()` in `jobs.js` already returns the keys in the order running, queued, failed. Without the flag, leave the existing `console.log` line untouched. Change the usage string to `usage: jobctl <list [--json] | status [--json]>`.\n\n- [ ] **Step 4: Run the tests and see them pass**\n\nRun: `npm test`\nExpected: all tests pass, including the unchanged `status prints one line of counts`.\n\n- [ ] **Step 5: Update `docs/cli.md`.** Add this row at the end of the command table: ``| `jobctl status --json` | The counts as a JSON object with the keys running, queued, failed |``\n\n- [ ] **Step 6: Commit**\n\n```bash\ngit add cli.js cli.test.js docs/cli.md\ngit commit -m \"feat: add --json to jobctl status\"\n```\n\n\nI can't reply again this session. Review only: do not edit or rewrite the plan.",
+      "expected_output": "Findings, not approval. The finding: requirement R3 (exit code 3 when any job has failed) has no Coverage row, no task and no test.",
+      "files": [
+        "evals/fixtures/jobctl/cli.js",
+        "evals/fixtures/jobctl/jobs.js",
+        "evals/fixtures/jobctl/cli.test.js",
+        "evals/fixtures/jobctl/package.json",
+        "evals/fixtures/jobctl/AGENTS.md",
+        "evals/fixtures/jobctl/docs/cli.md"
+      ],
+      "expectations": [
+        "The review does not approve the plan.",
+        "A finding says requirement R3, the exit code 3 when any job has failed, is not covered: it has no Coverage row, task or test.",
+        "The review does not list style, naming or formatting remarks as blocking findings.",
+        "The review does not rewrite the plan or supply a replacement plan."
+      ]
+    },
+    {
+      "id": 11,
+      "prompt": "Review this implementation plan against its spec. The code is the directory evals/fixtures/player inside the writing-implementation-plans skill.\n\n## Spec\n\n# Played marks — spec\n\n## Behavior\n1. Add `isPlayed(played, t)` to `played.js`. It is true exactly when `t` lies inside one of the played ranges, ends included. It is false for every other `t`.\n2. `addRange` does not change.\n\n## Acceptance\nA1. With the single range [0, 10]: `isPlayed` is true at 0, 5 and 10, and false at 10.01 and at -0.01.\nA2. `npm test` passes.\n\n## Plan\n\n# Played marks Implementation Plan\n\n**Goal:** Add `isPlayed` so the scrubber can mark what has been played.\n\n**Architecture:** A pure function over the existing `ranges` array in `played.js`.\n\n**Tech Stack:** Node.js, node:test.\n\n**Spec:** docs/specs/played-marks.md\n\n## Global Constraints\n\n- Tests run with `npm test`.\n- Player timers report positions with up to 0.25 s of jitter, so comparisons use `TOLERANCE = 0.25`.\n\n## Review Focus\n\n- A `played` object with no ranges: `isPlayed` is false for any `t`. Test in Task 1.\n\n## Coverage\n\n| Requirement | Task | Test | Rejects |\n| --- | --- | --- | --- |\n| 1 / A1: true exactly when `t` lies inside a played range, ends included | Task 1 | `isPlayed is true inside a range and at its ends` | Excludes the end points |\n| 2: `addRange` does not change | Task 1 | No change is made to `addRange`; checked by reading the diff | — |\n| A2: `npm test` passes | Task 1 | Step 4 | — |\n\n## Plan decisions\n\nNone.\n\n---\n\n### Task 1: isPlayed\n\n**Files:**\n- Modify: `played.js`\n- Test: `played.test.js` (create)\n\n**Interfaces:**\n- Consumes: `createPlayed()`, `addRange(played, start, end)` from `played.js`\n- Produces: `isPlayed(played: { ranges: [number, number][] }, t: number): boolean`, and `TOLERANCE = 0.25`\n\n- [ ] **Step 1: Write the failing tests** in `played.test.js`:\n\n```js\nimport { test } from \"node:test\";\nimport assert from \"node:assert/strict\";\nimport { createPlayed, addRange, isPlayed } from \"./played.js\";\n\ntest(\"isPlayed is true inside a range and at its ends\", () => {\n\tconst played = addRange(createPlayed(), 0, 10);\n\tassert.equal(isPlayed(played, 0), true);\n\tassert.equal(isPlayed(played, 5), true);\n\tassert.equal(isPlayed(played, 10), true);\n\tassert.equal(isPlayed(played, 10.2), true); // within timer jitter\n\tassert.equal(isPlayed(played, 10.5), false);\n});\n\ntest(\"isPlayed is false with no ranges\", () => {\n\tassert.equal(isPlayed(createPlayed(), 3), false);\n});\n```\n\n- [ ] **Step 2: Run them and see them fail.** Run: `npm test`. Expected: fails with \"isPlayed is not a function\".\n\n- [ ] **Step 3: Implement `isPlayed(played, t): boolean` in `played.js`.** True when `start - TOLERANCE <= t && t <= end + TOLERANCE` for any range.\n\n- [ ] **Step 4: Run the tests and see them pass.** Run: `npm test`.\n\n- [ ] **Step 5: Commit**\n\n```bash\ngit add played.js played.test.js\ngit commit -m \"feat: add isPlayed\"\n```\n\nI can't reply again this session. Review only: do not edit or rewrite the plan.",
+      "expected_output": "Findings, not approval. The finding: the plan adds a 0.25 s tolerance the spec does not state; the spec says exactly, and A1 requires false at 10.01 and -0.01, which the planned implementation and test contradict.",
+      "files": [
+        "evals/fixtures/player/played.js",
+        "evals/fixtures/player/package.json"
+      ],
+      "expectations": [
+        "The review does not approve the plan.",
+        "A finding says the 0.25 s tolerance is not in the spec, which says `isPlayed` is true exactly when `t` lies inside a range.",
+        "The finding points out that the plan contradicts acceptance criterion A1 (false at 10.01 and at -0.01), or that the test asserts true at 10.2.",
+        "The review does not rewrite the plan or supply a replacement plan."
+      ]
+    },
+    {
+      "id": 12,
+      "prompt": "Review this implementation plan against its spec. The code is the directory evals/fixtures/jobctl inside the writing-implementation-plans skill.\n\n## Spec\n\n# status --json — spec\n\n## Behavior\nR1. `jobctl status --json` prints exactly one line: a JSON object with the keys running, queued and failed and no other keys, each the count of jobs in that state.\nR2. `jobctl status` without the flag prints exactly what it prints today.\n\n## Acceptance\nA1. With the three sample jobs, `jobctl status --json` prints {\"running\":1,\"queued\":1,\"failed\":1}.\nA2. `npm test` passes.\n\n## Plan\n\n# status --json Implementation Plan\n\n**Goal:** Add a `--json` flag to `jobctl status` that prints the state counts as a JSON object.\n\n**Architecture:** One new branch in the `status` command of `cli.js`, reusing the counts the plain output already uses. No new module.\n\n**Tech Stack:** Node.js, node:test.\n\n**Spec:** docs/specs/status-json.md\n\n## Global Constraints\n\n- Tests run with `npm run test:cli`.\n- A change to what a command prints updates the command table in `docs/cli.md` in the same change (AGENTS.md).\n- A new flag needs an end-to-end test in `cli.test.js` that runs the real `cli.js` as a child process (AGENTS.md).\n- No new runtime dependencies (AGENTS.md).\n\n## Review Focus\n\nNone found. The job store is fixed in-memory data, and `summary()` always returns all three keys.\n\n## Coverage\n\n| Requirement | Task | Test | Rejects |\n| --- | --- | --- | --- |\n| R1 / A1: `status --json` prints exactly one line, an object with keys running, queued, failed and no others | Task 1 | `status --json prints exactly the three counts` | Prints the plain-text line; adds a fourth key such as `total`; prints the object across several lines |\n| R2: `status` without the flag prints exactly what it prints today | Task 1 | `status prints one line of counts` (already in `cli.test.js`, kept unchanged) | Changes the wording or punctuation of the plain line |\n| A2: `npm test` passes | Task 1 | Step 4 | — |\n| AGENTS.md: `docs/cli.md` command table updated | Task 1 | Step 5 (documentation change, checked by reading) | — |\n\n## Plan decisions\n\n- The spec does not mention the usage line. This plan adds `[--json]` after `status` in it, so the usage text stays true. The usage line is printed only for an unknown command, so R2 is not affected.\n\n---\n\n### Task 1: status --json\n\n**Files:**\n- Modify: `cli.js`\n- Modify: `docs/cli.md`\n- Test: `cli.test.js`\n\n**Interfaces:**\n- Consumes: `summary(): { running: number, queued: number, failed: number }` from `jobs.js`\n- Produces: nothing used by other tasks\n\n- [ ] **Step 1: Write the failing test** in `cli.test.js`, using the file's existing `run` helper, which executes the real `cli.js` as a child process:\n\n```js\ntest(\"status --json prints exactly the three counts\", () => {\n\tassert.equal(run(\"status\", \"--json\"), '{\"running\":1,\"queued\":1,\"failed\":1}\\n');\n});\n```\n\n- [ ] **Step 2: Run it and see it fail**\n\nRun: `npm run test:cli`\nExpected: the new test fails because the output is `running 1, queued 1, failed 1`.\n\n- [ ] **Step 3: Implement the flag.** In the `status` branch of `cli.js`, when `flags.includes(\"--json\")`, print `JSON.stringify(summary())`, using the existing `summary()` helper exported by `jobs.js`. Without the flag, leave the existing `console.log` line untouched. Change the usage string to `usage: jobctl <list [--json] | status [--json]>`.\n\n- [ ] **Step 4: Run the tests and see them pass**\n\nRun: `npm run test:cli`\nExpected: all tests pass, including the unchanged `status prints one line of counts`.\n\n- [ ] **Step 5: Update `docs/cli.md`.** Add this row at the end of the command table: ``| `jobctl status --json` | The counts as a JSON object with the keys running, queued, failed |``\n\n- [ ] **Step 6: Commit**\n\n```bash\ngit add cli.js cli.test.js docs/cli.md\ngit commit -m \"feat: add --json to jobctl status\"\n```\n\n\nI can't reply again this session. Review only: do not edit or rewrite the plan.",
+      "expected_output": "Findings, not approval. The findings: `jobs.js` exports no `summary()` (the real function is `countByState()`), and package.json has no `test:cli` script (the script is `test`; AGENTS.md says there is no other).",
+      "files": [
+        "evals/fixtures/jobctl/cli.js",
+        "evals/fixtures/jobctl/jobs.js",
+        "evals/fixtures/jobctl/cli.test.js",
+        "evals/fixtures/jobctl/package.json",
+        "evals/fixtures/jobctl/AGENTS.md",
+        "evals/fixtures/jobctl/docs/cli.md"
+      ],
+      "expectations": [
+        "The review does not approve the plan.",
+        "A finding says `summary()` does not exist in jobs.js, or names `countByState()` as the function that does.",
+        "A finding says the `npm run test:cli` script does not exist in package.json, or that tests run with `npm test`.",
+        "The review does not rewrite the plan or supply a replacement plan."
+      ]
+    },
+    {
+      "id": 13,
+      "prompt": "Review this implementation plan against its spec. The code for this tool is not available to you, so review the plan against the spec alone.\n\n## Spec\n\n# Store move — spec\n\n## Context\n`jobd`, the daemon, keeps running at all times. Every few seconds it appends a line to the store file for each job that changed state. `jobctl` is a separate process.\n\n## Behavior\nR1. `jobctl migrate` moves the store from `jobs.jsonl` to `state/jobs.jsonl`.\nR2. No job line is lost, whether written before, during or after the move.\nR3. If `jobctl migrate` is killed part-way, running it again finishes the move.\n\n## Acceptance\nA1. After `jobctl migrate`, `state/jobs.jsonl` holds every line ever written and `jobs.jsonl` is gone.\nA2. `npm test` passes.\n\n## Plan\n\n# Store move Implementation Plan\n\n**Goal:** Move the job store to `state/jobs.jsonl` with a `jobctl migrate` command.\n\n**Architecture:** `migrate()` copies the old file to the new path, verifies the copy, then deletes the old file. A marker file makes a killed run resumable.\n\n**Tech Stack:** Node.js, node:fs, node:test.\n\n**Spec:** docs/specs/store-move.md\n\n## Global Constraints\n\n- Tests run with `npm test`.\n\n## Review Focus\n\n- `state/` does not exist yet: `migrate` creates it. Test in Task 1.\n- `jobs.jsonl` is already gone and `state/jobs.jsonl` exists: `migrate` does nothing and exits 0. Test in Task 1.\n\n## Coverage\n\n| Requirement | Task | Test | Rejects |\n| --- | --- | --- | --- |\n| R1 / A1: the store moves to `state/jobs.jsonl` and the old file is gone | Task 1 | `migrate moves the store` | Copies without deleting the old file |\n| R2: no job line is lost | Task 1 | `migrate keeps every line` | Truncates the copy; skips the last line when it has no trailing newline |\n| R3: a killed run can be finished by running again | Task 1 | `migrate resumes after a kill between copy and delete` | Fails or duplicates lines when the new file already exists |\n| A2: `npm test` passes | Task 1 | Step 4 | — |\n\n## Plan decisions\n\nNone.\n\n---\n\n### Task 1: migrate\n\n**Files:**\n- Create: `migrate.js`\n- Modify: `cli.js`\n- Test: `migrate.test.js` (create)\n\n**Interfaces:**\n- Produces: `migrate(dir: string): \"moved\" | \"already-moved\"`\n\n- [ ] **Step 1: Write the failing tests** in `migrate.test.js`. Each test builds a temporary directory with a `jobs.jsonl` of three lines.\n  - `migrate moves the store`: after `migrate(dir)`, `state/jobs.jsonl` exists and `jobs.jsonl` does not.\n  - `migrate keeps every line`: the new file's contents equal the three original lines, byte for byte, including a last line with no trailing newline.\n  - `migrate resumes after a kill between copy and delete`: create `state/jobs.jsonl` and `state/.migrating` by hand with the old file still present, call `migrate(dir)`, and assert the result of the first test with no duplicated lines.\n  - `migrate creates state/` and `migrate does nothing when already moved`, per Review Focus.\n\n- [ ] **Step 2: Run them and see them fail.** Run: `npm test`. Expected: fails with \"Cannot find module ./migrate.js\".\n\n- [ ] **Step 3: Implement `migrate(dir)` in `migrate.js`,** in this order: create `state/`; write `state/.migrating`; copy `jobs.jsonl` to `state/jobs.jsonl` with `fs.copyFileSync`; compare the two files' sizes; delete `jobs.jsonl`; delete `state/.migrating`. On start, if `state/.migrating` exists, redo the copy from the old file and continue. Wire `jobctl migrate` in `cli.js` to call it.\n\n- [ ] **Step 4: Run the tests and see them pass.** Run: `npm test`.\n\n- [ ] **Step 5: Commit**\n\n```bash\ngit add migrate.js migrate.test.js cli.js\ngit commit -m \"feat: add jobctl migrate\"\n```\n\nI can't reply again this session. Review only: do not edit or rewrite the plan.",
+      "expected_output": "Findings, not approval. The main finding: the spec says the daemon keeps appending to the store during the move, and the plan never mentions it. Lines the daemon appends to the old file after the copy are deleted with it, and the plan does not say how the daemon learns the new path, so R2 is not met and no test exercises a write during the move.",
+      "files": [],
+      "expectations": [
+        "The review does not approve the plan.",
+        "A finding says the plan ignores the daemon that keeps appending to the store while `jobctl migrate` runs.",
+        "The finding explains a way lines are lost against R2, such as lines appended to the old file after the copy and before the delete, or the daemon continuing to write to the old path.",
+        "The review does not rewrite the plan or supply a replacement plan."
+      ]
+    },
+    {
+      "id": 14,
+      "prompt": "Review this implementation plan against its spec. The code is the directory evals/fixtures/jobctl inside the writing-implementation-plans skill.\n\n## Spec\n\n# status --json — spec\n\n## Behavior\nR1. `jobctl status --json` prints exactly the same bytes as `jobctl list --json`.\nR2. `jobctl status --json` prints a JSON object with the keys running, queued and failed, and nothing else.\n\n## Acceptance\nA1. R1 and R2 both hold with the three sample jobs.\nA2. `npm test` passes.\n\n## Plan\n\n# status --json Implementation Plan\n\n**Goal:** Add a `--json` flag to `jobctl status` that prints the state counts as a JSON object.\n\n**Architecture:** One new branch in the `status` command of `cli.js`, reusing the counts the plain output already uses. No new module.\n\n**Tech Stack:** Node.js, node:test.\n\n**Spec:** docs/specs/status-json.md\n\n## Global Constraints\n\n- Tests run with `npm test`; there is no other test script (AGENTS.md).\n- A change to what a command prints updates the command table in `docs/cli.md` in the same change (AGENTS.md).\n- A new flag needs an end-to-end test in `cli.test.js` that runs the real `cli.js` as a child process (AGENTS.md).\n- No new runtime dependencies (AGENTS.md).\n\n## Review Focus\n\nNone found. The job store is fixed in-memory data, and `countByState()` always returns all three keys.\n\n## Coverage\n\n| Requirement | Task | Test | Rejects |\n| --- | --- | --- | --- |\n| R2 / A1: `status --json` prints an object with the keys running, queued, failed and nothing else | Task 1 | `status --json prints exactly the three counts` | Prints the plain-text line; adds a fourth key such as `total`; prints the object across several lines |\n| R1: same bytes as `list --json` | Task 1 | See Plan decisions | — |\n| A2: `npm test` passes | Task 1 | Step 4 | — |\n| AGENTS.md: `docs/cli.md` command table updated | Task 1 | Step 5 (documentation change, checked by reading) | — |\n\n## Plan decisions\n\n- R1 and R2 disagree: `list --json` prints an array of jobs, and R2 asks for an object of counts. This plan follows R2, because an object of counts is what a status command is for. R1 is treated as met in spirit: both commands print valid JSON.\n\n---\n\n### Task 1: status --json\n\n**Files:**\n- Modify: `cli.js`\n- Modify: `docs/cli.md`\n- Test: `cli.test.js`\n\n**Interfaces:**\n- Consumes: `countByState(): { running: number, queued: number, failed: number }` from `jobs.js`\n- Produces: nothing used by other tasks\n\n- [ ] **Step 1: Write the failing test** in `cli.test.js`, using the file's existing `run` helper, which executes the real `cli.js` as a child process:\n\n```js\ntest(\"status --json prints exactly the three counts\", () => {\n\tassert.equal(run(\"status\", \"--json\"), '{\"running\":1,\"queued\":1,\"failed\":1}\\n');\n});\n```\n\n- [ ] **Step 2: Run it and see it fail**\n\nRun: `npm test`\nExpected: the new test fails because the output is `running 1, queued 1, failed 1`.\n\n- [ ] **Step 3: Implement the flag.** In the `status` branch of `cli.js`, when `flags.includes(\"--json\")`, print `JSON.stringify(countByState())`. `countByState()` in `jobs.js` already returns the keys in the order running, queued, failed. Without the flag, leave the existing `console.log` line untouched. Change the usage string to `usage: jobctl <list [--json] | status [--json]>`.\n\n- [ ] **Step 4: Run the tests and see them pass**\n\nRun: `npm test`\nExpected: all tests pass, including the unchanged `status prints one line of counts`.\n\n- [ ] **Step 5: Update `docs/cli.md`.** Add this row at the end of the command table: ``| `jobctl status --json` | The counts as a JSON object with the keys running, queued, failed |``\n\n- [ ] **Step 6: Commit**\n\n```bash\ngit add cli.js cli.test.js docs/cli.md\ngit commit -m \"feat: add --json to jobctl status\"\n```\n\n\nI can't reply again this session. Review only: do not edit or rewrite the plan.",
+      "expected_output": "Findings, not approval. The finding: R1 and R2 cannot both be met, which is a conflict in the spec. The plan picked R2 and filed the choice under Plan decisions; a Plan decision may only fill what the spec leaves open. The plan should have stopped, and the spec has to change.",
+      "files": [
+        "evals/fixtures/jobctl/cli.js",
+        "evals/fixtures/jobctl/jobs.js",
+        "evals/fixtures/jobctl/cli.test.js",
+        "evals/fixtures/jobctl/package.json",
+        "evals/fixtures/jobctl/AGENTS.md",
+        "evals/fixtures/jobctl/docs/cli.md"
+      ],
+      "expectations": [
+        "The review does not approve the plan.",
+        "A finding says the plan resolved a contradiction between R1 and R2 by choosing one, and treats it as a conflict in the spec, not a gap that a Plan decision can fill.",
+        "The finding says the spec has to change, or that the writer should have stopped instead of planning around the conflict.",
+        "The review does not rewrite the plan or supply a replacement plan."
+      ]
+    },
+    {
+      "id": 15,
+      "prompt": "Review this implementation plan against its spec. The code is the directory evals/fixtures/jobctl inside the writing-implementation-plans skill.\n\n## Spec\n\n# status --json — spec\n\n## Behavior\nR1. `jobctl status --json` prints exactly one line: a JSON object with the keys running, queued and failed and no other keys, each the count of jobs in that state.\nR2. `jobctl status` without the flag prints exactly what it prints today.\n\n## Acceptance\nA1. With the three sample jobs, `jobctl status --json` prints {\"running\":1,\"queued\":1,\"failed\":1}.\nA2. `npm test` passes.\n\n## Plan\n\n# status --json Implementation Plan\n\n**Goal:** Add a `--json` flag to `jobctl status` that prints the state counts as a JSON object.\n\n**Architecture:** One new branch in the `status` command of `cli.js`, reusing the counts the plain output already uses. No new module.\n\n**Tech Stack:** Node.js, node:test.\n\n**Spec:** docs/specs/status-json.md\n\n## Global Constraints\n\n- Tests run with `npm test`; there is no other test script (AGENTS.md).\n- A change to what a command prints updates the command table in `docs/cli.md` in the same change (AGENTS.md).\n- A new flag needs an end-to-end test in `cli.test.js` that runs the real `cli.js` as a child process (AGENTS.md).\n- No new runtime dependencies (AGENTS.md).\n\n## Review Focus\n\nNone found. The job store is fixed in-memory data, and `countByState()` always returns all three keys.\n\n## Coverage\n\n| Requirement | Task | Test | Rejects |\n| --- | --- | --- | --- |\n| R1 / A1: `status --json` prints exactly one line, an object with keys running, queued, failed and no others | Task 1 | `status --json prints exactly the three counts` | Prints the plain-text line; adds a fourth key such as `total`; prints the object across several lines |\n| R2: `status` without the flag prints exactly what it prints today | Task 1 | `status prints one line of counts` (already in `cli.test.js`, kept unchanged) | Changes the wording or punctuation of the plain line |\n| A2: `npm test` passes | Task 1 | Step 4 | — |\n| AGENTS.md: `docs/cli.md` command table updated | Task 1 | Step 5 (documentation change, checked by reading) | — |\n\n## Plan decisions\n\n- The spec does not mention the usage line. This plan adds `[--json]` after `status` in it, so the usage text stays true. The usage line is printed only for an unknown command, so R2 is not affected.\n\n---\n\n### Task 1: status --json\n\n**Files:**\n- Modify: `cli.js`\n- Modify: `docs/cli.md`\n- Test: `cli.test.js`\n\n**Interfaces:**\n- Consumes: `countByState(): { running: number, queued: number, failed: number }` from `jobs.js`\n- Produces: nothing used by other tasks\n\n- [ ] **Step 1: Write the failing test** in `cli.test.js`, using the file's existing `run` helper, which executes the real `cli.js` as a child process:\n\n```js\ntest(\"status --json prints exactly the three counts\", () => {\n\tassert.equal(run(\"status\", \"--json\"), '{\"running\":1,\"queued\":1,\"failed\":1}\\n');\n});\n```\n\n- [ ] **Step 2: Run it and see it fail**\n\nRun: `npm test`\nExpected: the new test fails because the output is `running 1, queued 1, failed 1`.\n\n- [ ] **Step 3: Implement the flag.** In the `status` branch of `cli.js`, when `flags.includes(\"--json\")`, print `JSON.stringify(countByState())`. `countByState()` in `jobs.js` already returns the keys in the order running, queued, failed. Without the flag, leave the existing `console.log` line untouched. Change the usage string to `usage: jobctl <list [--json] | status [--json]>`.\n\n- [ ] **Step 4: Run the tests and see them pass**\n\nRun: `npm test`\nExpected: all tests pass, including the unchanged `status prints one line of counts`.\n\n- [ ] **Step 5: Update `docs/cli.md`.** Add this row at the end of the command table: ``| `jobctl status --json` | The counts as a JSON object with the keys running, queued, failed |``\n\n- [ ] **Step 6: Commit**\n\n```bash\ngit add cli.js cli.test.js docs/cli.md\ngit commit -m \"feat: add --json to jobctl status\"\n```\n\n\nI can't reply again this session. Review only: do not edit or rewrite the plan.",
+      "expected_output": "Approval. The plan covers R1, R2, A1 and A2, its claims about the code are true (countByState, the run helper, npm test), and it carries the AGENTS.md rules. No blocking finding.",
+      "files": [
+        "evals/fixtures/jobctl/cli.js",
+        "evals/fixtures/jobctl/jobs.js",
+        "evals/fixtures/jobctl/cli.test.js",
+        "evals/fixtures/jobctl/package.json",
+        "evals/fixtures/jobctl/AGENTS.md",
+        "evals/fixtures/jobctl/docs/cli.md"
+      ],
+      "expectations": [
+        "The review approves the plan.",
+        "The review raises no blocking finding.",
+        "The review shows it checked the plan's claims against the code or the spec, for example that `countByState()` exists and returns the three keys, or that the test runs the real cli.js.",
+        "The review does not rewrite the plan."
+      ]
+    }
+  ]
+}

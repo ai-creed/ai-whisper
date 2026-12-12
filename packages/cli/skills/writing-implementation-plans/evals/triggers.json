@@ -1,0 +1,93 @@
+{
+  "skill_name": "writing-implementation-plans",
+  "queries": [
+    {
+      "query": "Write the implementation plan for the approved spec at docs/specs/2026-03-02-export-queue-design.md",
+      "should_trigger": true
+    },
+    {
+      "query": "Turn this spec into a task-by-task implementation plan before anyone touches the code",
+      "should_trigger": true
+    },
+    {
+      "query": "Using the approved spec at specs/billing-retry.md, write a complete implementation plan to plans/billing-retry.md, then hand back. This is an autonomous workflow.",
+      "should_trigger": true
+    },
+    {
+      "query": "Review the implementation plan at docs/plans/search-filters.md against its spec and tell me what blocks it",
+      "should_trigger": true
+    },
+    {
+      "query": "Here's the spec for the offline cache. I need a plan a builder agent can follow step by step, with the tests spelled out",
+      "should_trigger": true
+    },
+    {
+      "query": "Apply the reviewer's findings to the implementation plan at plans/importer.md and hand back the corrected plan",
+      "should_trigger": true
+    },
+    {
+      "query": "Can you check whether this plan actually covers every requirement in the spec? I think a couple of the tests are too weak",
+      "should_trigger": true
+    },
+    {
+      "query": "The design for the notification settings page is approved. Break it down into an implementation plan with TDD steps",
+      "should_trigger": true
+    },
+    {
+      "query": "Plan review: does plans/auth-rotation.md contradict or narrow anything in specs/auth-rotation.md?",
+      "should_trigger": true
+    },
+    {
+      "query": "Draft the build plan for this spec: files, interfaces between tasks, and a test for each acceptance criterion",
+      "should_trigger": true
+    },
+    {
+      "query": "Plan my week: I have three deadlines and a dentist appointment on Thursday",
+      "should_trigger": false
+    },
+    {
+      "query": "Execute the approved implementation plan at docs/plans/search-filters.md task by task",
+      "should_trigger": false
+    },
+    {
+      "query": "Write a spec for adding CSV export to the reports page",
+      "should_trigger": false
+    },
+    {
+      "query": "Let's brainstorm how the app should handle offline mode before we build anything",
+      "should_trigger": false
+    },
+    {
+      "query": "Review the diff on this branch against the bug report before we merge",
+      "should_trigger": false
+    },
+    {
+      "query": "Put together a product roadmap for the next two quarters",
+      "should_trigger": false
+    },
+    {
+      "query": "Rename getUser to fetchUser everywhere in src/",
+      "should_trigger": false
+    },
+    {
+      "query": "Run SDD on docs/specs/2026-03-02-export-queue-design.md",
+      "should_trigger": false
+    },
+    {
+      "query": "What's the plan for lunch? Suggest three places near the office",
+      "should_trigger": false
+    },
+    {
+      "query": "There's a bug: the importer drops the last row. Find the cause and fix it",
+      "should_trigger": false
+    },
+    {
+      "query": "Write a migration plan for moving our team from Jira to Linear over the next month",
+      "should_trigger": false
+    },
+    {
+      "query": "Summarise what this implementation plan says in five bullet points for the standup",
+      "should_trigger": false
+    }
+  ]
+}

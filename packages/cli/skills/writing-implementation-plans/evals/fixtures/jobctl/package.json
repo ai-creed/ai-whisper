@@ -1,0 +1,9 @@
+{
+	"name": "jobctl",
+	"version": "1.4.0",
+	"type": "module",
+	"bin": { "jobctl": "./cli.js" },
+	"scripts": {
+		"test": "node --test"
+	}
+}

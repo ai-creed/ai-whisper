@@ -1,0 +1,1 @@
+{ "name": "product-site", "type": "module", "scripts": { "test": "node --test" } }

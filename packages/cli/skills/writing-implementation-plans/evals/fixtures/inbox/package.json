@@ -1,0 +1,1 @@
+{ "name": "inbox", "type": "module", "scripts": { "test": "node --test" } }
