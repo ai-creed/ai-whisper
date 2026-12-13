@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Bundled `writing-implementation-plans` skill.** A new bundled skill, installed by `whisper skill install`, for writing an implementation plan from an approved spec and for reviewing one. The plan carries a coverage table that ties every spec requirement to a task and a test, and a list of the choices the writer made where the spec was silent. Writer and reviewer run the same nine checks. The skill does not depend on ai-whisper and also works in an ordinary session.
+
+### Changed
+
+- **The SDD plan-writing phase uses the new skill.** The kickoff, `implement` and `fix` prompts point the writer at `writing-implementation-plans`, and the `review` prompt points the reviewer at its review procedure and now reviews the plan against the spec and the code the plan touches, not only the spec's acceptance criteria. The writer prompts also carry a new rule: when the spec cannot be met as written, the writer writes no plan and hands back CANNOT PROCEED, which halts the run for a human to change the spec.
+
 ## [0.21.0] - 2026-12-10
 
 ### Added

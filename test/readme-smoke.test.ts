@@ -69,6 +69,7 @@ describe("README public contract", () => {
 		const section = readme.slice(sectionStart, installIdx);
 		expect(section).toContain("ai-whisper-code-review");
 		expect(section).toContain("ai-whisper-plan-execution");
+		expect(section).toContain("writing-implementation-plans");
 	});
 
 	it("lists prerequisites (CLIs, Node, evaluator) with tmux marked optional", () => {
