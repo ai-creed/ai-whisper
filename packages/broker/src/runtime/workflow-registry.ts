@@ -242,6 +242,45 @@ const SDD_PLAN_EXECUTION =
 	"Execute the plan at {planPath} now: make all changes it specifies, run the verification command the plan or spec defines and ensure it passes, then commit. This is an autonomous workflow — no human will respond. Do the work yourself; never ask for confirmation, permission, or clarification. Hand back the commit SHAs and the verification output, plus a 1-2 sentence summary; your reply must be at least two sentences, well over 100 characters — never hand back only a single word.\n\n" +
 	PLAN_EXECUTION_SKILL_GUIDANCE;
 
+// Plan-writing skill guidance for the SDD plan-writing phase. The writer
+// fragment goes AFTER the task statement (and the conflict rule) in the
+// kickoff/implement/fix handoffs: the skill is HOW to write or revise the
+// plan, the task statement stays authoritative for WHAT to deliver and the
+// handback contract. The reviewer fragment goes BEFORE
+// WORKFLOW_REVIEW_PROTOCOL, mirroring CODE_REVIEW_SKILL_GUIDANCE, so the
+// verdict-before-`Non-blocking risks:` invariant is untouched. Both name the
+// same skill on purpose: writer and reviewer run one list of checks.
+export const PLAN_WRITING_SKILL_GUIDANCE =
+	"Use the writing-implementation-plans skill for HOW to write or revise the plan: its plan format, its coverage table and its checks. The handback contract above remains authoritative.";
+
+export const PLAN_REVIEW_SKILL_GUIDANCE =
+	"Use the writing-implementation-plans skill's review procedure to check the plan: run its checks against the spec and the code, and treat each coverage row as a claim to verify. The workflow review protocol below controls your output format and evaluator semantics; the skill controls how you inspect the plan and decide which issues are blocking. Do not edit the plan.\n\n";
+
+// A plan may fill what the spec leaves open; it may not override what the
+// spec states. Same halt mechanism as the bugfix "approved cause was WRONG"
+// rule: a CANNOT PROCEED handback is judged by the evaluator and escalates.
+export const PLAN_WRITING_CONFLICT_RULE =
+	"If a requirement in the spec cannot be met as written — the spec contradicts itself, or the code makes the requirement impossible, so the spec itself would have to change — do NOT plan around it and do not quietly pick one reading. Write no new plan, leave any existing plan file as it is, and hand back that you CANNOT PROCEED, quoting the requirement and explaining what the evidence shows. This halts the run and returns control to a human, who changes the spec. Something the spec merely leaves open is not a conflict: decide it and record the choice in the plan.";
+
+const SDD_PLAN_WRITE =
+	"Using the approved spec at {specPath}, write a complete implementation plan to {planPath}, then hand back. This is an autonomous workflow — no human will respond. Do the work yourself now; never ask for confirmation, permission, or clarification. End your handback with a 1-2 sentence summary of what you wrote; your reply must be at least two sentences, well over 100 characters — never hand back only a single word." +
+	"\n\n" +
+	PLAN_WRITING_CONFLICT_RULE +
+	"\n\n" +
+	PLAN_WRITING_SKILL_GUIDANCE;
+
+const SDD_PLAN_FIX =
+	"Apply the reviewer's findings to {planPath} now. This is an autonomous workflow — no human will respond. Make the edits yourself and hand back the corrected plan; never ask for confirmation, permission, or clarification. End your handback with a 1-2 sentence summary of what you changed; your reply must be at least two sentences, well over 100 characters — never hand back only a single word." +
+	"\n\n" +
+	PLAN_WRITING_CONFLICT_RULE +
+	"\n\n" +
+	PLAN_WRITING_SKILL_GUIDANCE;
+
+const SDD_PLAN_REVIEW =
+	"Review the implementation plan at {planPath} against the spec at {specPath} and the code the plan touches. This is an autonomous workflow with no human in the loop.\n\n" +
+	PLAN_REVIEW_SKILL_GUIDANCE +
+	WORKFLOW_REVIEW_PROTOCOL;
+
 export const SPEC_DRIVEN_DEVELOPMENT: WorkflowDefinition = {
 	type: "spec-driven-development",
 	displayName: "Spec-Driven Development",
@@ -270,15 +309,11 @@ export const SPEC_DRIVEN_DEVELOPMENT: WorkflowDefinition = {
 			reviewerRole: "reviewer",
 			maxRounds: 5,
 			initialHandoffStep: "implement",
-			kickoffTemplate:
-				"Using the approved spec at {specPath}, write a complete implementation plan to {planPath}, then hand back. This is an autonomous workflow — no human will respond. Do the work yourself now; never ask for confirmation, permission, or clarification. End your handback with a 1-2 sentence summary of what you wrote; your reply must be at least two sentences, well over 100 characters — never hand back only a single word.",
+			kickoffTemplate: SDD_PLAN_WRITE,
 			stepTemplates: {
-				implement:
-					"Using the approved spec at {specPath}, write a complete implementation plan to {planPath}, then hand back. This is an autonomous workflow — no human will respond. Do the work yourself now; never ask for confirmation, permission, or clarification. End your handback with a 1-2 sentence summary of what you wrote; your reply must be at least two sentences, well over 100 characters — never hand back only a single word.",
-				review:
-					"Review the implementation plan at {planPath} against the spec's acceptance criteria. This is an autonomous workflow with no human in the loop.\n\n" +
-					WORKFLOW_REVIEW_PROTOCOL,
-				fix: "Apply the reviewer's findings to {planPath} now. This is an autonomous workflow — no human will respond. Make the edits yourself and hand back the corrected plan; never ask for confirmation, permission, or clarification. End your handback with a 1-2 sentence summary of what you changed; your reply must be at least two sentences, well over 100 characters — never hand back only a single word.",
+				implement: SDD_PLAN_WRITE,
+				review: SDD_PLAN_REVIEW,
+				fix: SDD_PLAN_FIX,
 			},
 			reviewMode: "phase-review",
 			evaluatorPromptKey: "review-loop",
