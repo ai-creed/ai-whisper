@@ -1485,9 +1485,12 @@ export function createWorkflowControl(deps: WorkflowControlDeps) {
 				haltReason: null,
 				now: input.now,
 			});
+			// Each pause takes its own snapshot, so the marker left by an earlier
+			// pause or resume is removed (null counts as already captured);
+			// undefined drops the key when the context is serialized.
 			updateWorkflowContext(db, {
 				workflowId: input.workflowId,
-				patch: { pausedAt: input.now },
+				patch: { pausedAt: input.now, pauseSnapshotRef: undefined },
 				now: input.now,
 			});
 		});

@@ -317,6 +317,76 @@ describe("workflow lifecycle (halt/resume/cancel)", () => {
 		expect(wf.workflowContext.resumeNotice ?? null).toBeNull();
 	});
 
+	it("a second pause with nothing in flight takes its own snapshot; the notice lists only that pause's edits", () => {
+		const { broker, workflowId, dir } = setupWithGitWorkspace();
+		writeFileSync(join(dir, "notes.md"), "n1\n");
+		execFileSync("git", ["-C", dir, "add", "notes.md"]);
+		execFileSync("git", ["-C", dir, "commit", "-q", "-m", "add notes"]);
+
+		broker.control.pauseWorkflow({ workflowId, now: "2026-05-27T00:02:00Z" });
+		writeFileSync(join(dir, "spec.md"), "v2\n");
+		broker.control.resumeWorkflow({ workflowId, now: "2026-05-27T00:03:00Z" });
+		expect(broker.control.getWorkflow(workflowId)!.workflowContext.resumeNotice).toContain(
+			"- spec.md",
+		);
+
+		broker.control.pauseWorkflow({ workflowId, now: "2026-05-27T00:04:00Z" });
+		expect(
+			(broker.control.getWorkflow(workflowId)!.workflowContext as { pauseSnapshotRef?: string })
+				.pauseSnapshotRef,
+		).toMatch(/^[0-9a-f]{7,40}$/);
+		writeFileSync(join(dir, "notes.md"), "n2\n");
+		broker.control.resumeWorkflow({ workflowId, now: "2026-05-27T00:05:00Z" });
+		const notice = broker.control.getWorkflow(workflowId)!.workflowContext.resumeNotice as string;
+		expect(notice).toContain("- notes.md");
+		expect(notice).not.toContain("- spec.md");
+	});
+
+	it("a second pause during an in-flight turn defers its own snapshot to the handback", () => {
+		const { broker, workflowId, dir } = setupWithGitWorkspace();
+		const { handoffId } = broker.control.beginPhaseRun({
+			workflowId,
+			phaseIndex: 0,
+			phaseName: "spec-refining",
+			initialHandoffStep: "review",
+			kickoffText: "Review the spec at docs/spec.md.",
+			sender: "claude",
+			target: "codex",
+			maxRounds: 3,
+			now: "2026-04-21T00:01:00Z",
+		});
+		broker.control.pauseWorkflow({ workflowId, now: "2026-05-27T00:02:00Z" });
+		broker.control.resumeWorkflow({ workflowId, now: "2026-05-27T00:03:00Z" });
+
+		broker.control.acceptRelayHandoff({ handoffId, acceptedAt: "2026-05-27T00:04:00Z" });
+		broker.control.pauseWorkflow({ workflowId, now: "2026-05-27T00:05:00Z" });
+		expect(
+			Object.prototype.hasOwnProperty.call(
+				broker.control.getWorkflow(workflowId)!.workflowContext,
+				"pauseSnapshotRef",
+			),
+		).toBe(false);
+
+		broker.control.handoffBackRelay({
+			handoffId,
+			nextHandoffId: "ho_next_x",
+			senderAgent: "codex",
+			targetAgent: "claude",
+			requestText: "done with the turn",
+			now: "2026-05-27T00:06:00Z",
+		});
+		expect(
+			(broker.control.getWorkflow(workflowId)!.workflowContext as { pauseSnapshotRef?: string })
+				.pauseSnapshotRef,
+		).toMatch(/^[0-9a-f]{7,40}$/);
+
+		writeFileSync(join(dir, "spec.md"), "v2\n");
+		broker.control.resumeWorkflow({ workflowId, now: "2026-05-27T00:07:00Z" });
+		expect(broker.control.getWorkflow(workflowId)!.workflowContext.resumeNotice).toContain(
+			"- spec.md",
+		);
+	});
+
 	it("resume rejects a running workflow", () => {
 		const { broker, workflowId } = setup();
 		expect(() => broker.control.resumeWorkflow({ workflowId, now: "2026-05-27T00:06:00Z" }))

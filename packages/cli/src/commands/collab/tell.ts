@@ -10,7 +10,7 @@ import { resolveCollab } from "../../runtime/collab-resolver.js";
 import { getSharedSqlitePath } from "../../runtime/state-root.js";
 import { processOneTurn } from "../../runtime/on-demand-processing.js";
 import { enqueueRelayWork } from "../../runtime/relay-service.js";
-import { waitForReply } from "../../runtime/reply-wait.js";
+import { ReplyTimeoutError, waitForReply } from "../../runtime/reply-wait.js";
 
 export async function runCollabTell(input: {
 	cwd: string;
@@ -80,21 +80,29 @@ export async function runCollabTell(input: {
 			threadTitle: input.threadTitle,
 		});
 
-		const reply = input.providerOverride
-			? await processOneTurn({
-					broker,
-					collabId: resolved.collabId,
-					sessionId: relay.targetSessionId,
-					provider: input.providerOverride,
-					now: input.now,
-				})
-			: await waitForReply({
-					broker,
-					threadId: relay.thread.threadId,
-					workItemId: relay.workItem.workItemId,
-				});
+		if (input.providerOverride) {
+			return await processOneTurn({
+				broker,
+				collabId: resolved.collabId,
+				sessionId: relay.targetSessionId,
+				provider: input.providerOverride,
+				now: input.now,
+			});
+		}
 
-		return reply;
+		try {
+			return await waitForReply({
+				broker,
+				threadId: relay.thread.threadId,
+				workItemId: relay.workItem.workItemId,
+			});
+		} catch (error) {
+			// The work item is already queued, so a missing reply is not a failed send.
+			if (error instanceof ReplyTimeoutError) {
+				return null;
+			}
+			throw error;
+		}
 	} finally {
 		await broker.stop();
 	}
