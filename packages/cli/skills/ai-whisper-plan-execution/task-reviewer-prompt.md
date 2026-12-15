@@ -19,7 +19,7 @@ more, nothing less) and is well-built (clean, tested, maintainable)
 ## Dispatch rules
 
 - Hand the reviewer its diff as a file: run this skill's
-  `bash scripts/review-package --task N PLAN_FILE BASE HEAD` by its absolute
+  `bash <skill directory>/scripts/review-package --task N PLAN_FILE BASE HEAD` by its absolute
   path, from the working tree you're executing in, after the controller's
   checks for the task have run. It prints the path of the package it wrote.
   The output never enters your own context, and the reviewer sees the commit
@@ -256,7 +256,7 @@ Subagent (general-purpose):
 ## Placeholders
 
 - `[MODEL]` — REQUIRED: the strongest tier, per the Models table in SKILL.md
-- `[BRIEF_FILE]` — REQUIRED: the task brief file (`bash scripts/task-brief PLAN N`,
+- `[BRIEF_FILE]` — REQUIRED: the task brief file (`bash <skill directory>/scripts/task-brief PLAN N`,
   run by its absolute path, from the working tree you're executing in,
   prints the path; same file the implementer worked from)
 - `[REPORT_FILE]` — REQUIRED: the file the implementer wrote its detailed
@@ -264,7 +264,7 @@ Subagent (general-purpose):
 - `[BASE_SHA]` — commit before this task
 - `[HEAD_SHA]` — current commit
 - `[DIFF_FILE]` — REQUIRED: the path printed by
-  `bash scripts/review-package --task N PLAN_FILE BASE HEAD` (run by its
+  `bash <skill directory>/scripts/review-package --task N PLAN_FILE BASE HEAD` (run by its
   absolute path, from the working tree you're executing in; the package never
   enters the controller's context)
 

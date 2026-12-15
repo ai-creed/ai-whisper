@@ -4,12 +4,15 @@ Part of ai-whisper-plan-execution. Ported from the superpowers project
 (subagent-driven-development v7.0.2, MIT; see LICENSE-superpowers). Every task
 in the plan is complete.
 
-Run the full suite with `bash scripts/run-check PLAN_FILE final '<command>'`.
-A new failure is fixed before the review; a failure listed in the baseline is
-recorded as red, not as passing.
+Run the full suite with
+`bash <skill directory>/scripts/run-check PLAN_FILE final '<command>'`.
+A new failure is fixed before the review, by a fix subagent the controller
+dispatches with the failing output, never by the controller itself; then the
+full suite runs again. A failure listed in the baseline is recorded as red,
+not as passing.
 
 The final whole-branch review gets a package too: run
-`bash scripts/review-package --checks final PLAN_FILE BUILD_BASE HEAD`, where
+`bash <skill directory>/scripts/review-package --checks final PLAN_FILE BUILD_BASE HEAD`, where
 BUILD_BASE is the ledger's `Build base` line, and include the printed path in
 the final review dispatch, so the final reviewer reads one file instead of
 re-deriving the branch diff with git commands. The package carries the
@@ -41,11 +44,11 @@ Then run exactly one scoped re-review of the fix wave, in this order, FIX_BASE
 being the head the whole-branch review saw:
 
 1. Run the full suite again after the last fix, the same way
-   (`bash scripts/run-check PLAN_FILE final '<command>'`), and send a new
-   failure back to the fix subagent.
+   (`bash <skill directory>/scripts/run-check PLAN_FILE final '<command>'`),
+   and send a new failure back to the fix subagent.
 2. Write a `Final: gate red` line for a gate excused under the baseline rule.
 3. Build the package with
-   `bash scripts/review-package --checks final PLAN_FILE FIX_BASE HEAD`.
+   `bash <skill directory>/scripts/review-package --checks final PLAN_FILE FIX_BASE HEAD`.
 4. Dispatch the re-review with [re-review-prompt.md](../re-review-prompt.md),
    filled as its "Whole-branch fix wave" use says.
 

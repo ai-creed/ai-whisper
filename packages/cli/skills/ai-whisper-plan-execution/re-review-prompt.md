@@ -23,7 +23,7 @@ This template serves two re-reviews. Fill it for the one you are running.
 - **Per-task fix round** (from `references/fix-loop.md`): `[SCOPE]` is the
   line "Read the task brief:" with the task's brief path, `[REPORT_FILE]` is
   the task's report file, and `[DIFF_FILE]` is the path printed by
-  `bash scripts/review-package --task N PLAN_FILE FIX_BASE HEAD`, built after
+  `bash <skill directory>/scripts/review-package --task N PLAN_FILE FIX_BASE HEAD`, built after
   the controller ran the task's checks and the project gates again.
 - **Whole-branch fix wave** (from `references/final-review.md`): there is no
   task number, no task brief and no task report. `[SCOPE]` is the plan path
@@ -32,7 +32,7 @@ This template serves two re-reviews. Fill it for the one you are running.
   the fix subagent's report, `<workspace>/final-fix-report.md`. `[FINDINGS]`
   is the whole-branch review's findings that the wave was given.
   `[DIFF_FILE]` is the path printed by
-  `bash scripts/review-package --checks final PLAN_FILE FIX_BASE HEAD`, built
+  `bash <skill directory>/scripts/review-package --checks final PLAN_FILE FIX_BASE HEAD`, built
   after the controller ran the full suite again. The description line reads
   "Re-review whole-branch fix wave".
 
@@ -155,8 +155,8 @@ Subagent (general-purpose):
 - `[FIX_BASE_SHA]` — the head the previous review saw
 - `[HEAD_SHA]` — current commit
 - `[DIFF_FILE]` — the path printed by
-  `bash scripts/review-package --task N PLAN_FILE FIX_BASE HEAD` for a task
-  round, or by `bash scripts/review-package --checks final PLAN_FILE FIX_BASE HEAD`
+  `bash <skill directory>/scripts/review-package --task N PLAN_FILE FIX_BASE HEAD` for a task
+  round, or by `bash <skill directory>/scripts/review-package --checks final PLAN_FILE FIX_BASE HEAD`
   for the wave (run by its absolute path, from the working tree you're
   executing in)
 

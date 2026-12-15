@@ -13,7 +13,7 @@ Use this template when dispatching an implementer subagent.
 ## Dispatch rules
 
 - **Task brief:** before dispatching an implementer, run this skill's
-  `bash scripts/task-brief PLAN_FILE N` by its absolute path, from the
+  `bash <skill directory>/scripts/task-brief PLAN_FILE N` by its absolute path, from the
   working tree you're executing in — it writes the task's brief to the
   workspace (`<repo-root>/.ai-whisper/plan-execution/<plan-basename>/`) and
   prints the path. Compose the dispatch so the brief stays the single source
