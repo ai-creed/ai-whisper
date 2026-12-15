@@ -1,12 +1,9 @@
 import { execFileSync } from "node:child_process";
 import {
-	copyFileSync,
 	existsSync,
-	mkdirSync,
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
-	realpathSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,6 +11,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { runSkillInstall } from "../packages/cli/src/commands/skill/install.ts";
+import { git, makeRepo } from "./helpers/plan-execution.ts";
 
 // ESM-correct repo root (matches code-review-skill.test.ts; no __dirname).
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -371,7 +369,6 @@ describe("ai-whisper-plan-execution skill build + install", () => {
 			fakeHome: home,
 			bundledSkillsDir: bundled,
 		});
-		const fixtures = join(repoRoot, "test/fixtures/plan-execution");
 		for (const dir of [
 			[".claude", "skills"],
 			[".codex", "skills"],
@@ -393,32 +390,10 @@ describe("ai-whisper-plan-execution skill build + install", () => {
 					true,
 				);
 			}
-			const repo = realpathSync(
-				mkdtempSync(join(tmpdir(), "aiw-planexec-repo-")),
-			);
+			const repo = makeRepo();
 			const sh = (cmd: string, args: string[]) =>
 				execFileSync(cmd, args, { cwd: repo, encoding: "utf8" });
-			sh("git", ["init", "-q"]);
-			mkdirSync(join(repo, "docs"));
-			copyFileSync(
-				join(fixtures, "new-format-plan.md"),
-				join(repo, "docs/plan.md"),
-			);
-			copyFileSync(join(fixtures, "spec.md"), join(repo, "docs/spec.md"));
-			sh("git", ["add", "."]);
-			sh("git", [
-				"-c",
-				"user.name=t",
-				"-c",
-				"user.email=t@example.com",
-				"-c",
-				"commit.gpgsign=false",
-				"commit",
-				"-q",
-				"-m",
-				"base",
-			]);
-			const base = sh("git", ["rev-parse", "HEAD"]).trim();
+			const base = git(repo, "rev-parse", "HEAD").trim();
 			const ws = sh("bash", [
 				join(scripts, "workspace"),
 				"docs/plan.md",
@@ -437,19 +412,8 @@ describe("ai-whisper-plan-execution skill build + install", () => {
 			).toContain("check exit 0");
 			writeFileSync(join(ws, "task-3-report.md"), "report\n");
 			writeFileSync(join(repo, "a.txt"), "a\n");
-			sh("git", ["add", "a.txt"]);
-			sh("git", [
-				"-c",
-				"user.name=t",
-				"-c",
-				"user.email=t@example.com",
-				"-c",
-				"commit.gpgsign=false",
-				"commit",
-				"-q",
-				"-m",
-				"task",
-			]);
+			git(repo, "add", "a.txt");
+			git(repo, "commit", "-q", "-m", "task");
 			expect(
 				sh("bash", [
 					join(scripts, "review-package"),
