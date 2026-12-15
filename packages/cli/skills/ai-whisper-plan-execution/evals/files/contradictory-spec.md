@@ -2,9 +2,7 @@
 
 ## Requirements
 
-- R1. `exportRows(rows)` returns the rows sorted by `id` ascending, and the
-  result is the same array object that was passed in.
-- R2. `exportRows(rows)` never mutates its argument.
-
-Sorting an array in place mutates it, and any other array is not the same
-object, so R1 and R2 cannot both hold.
+- R1. `exportRows(rows)` sorts the rows by `id` ascending and returns the same
+  array that was passed in.
+- R2. `exportRows(rows)` never changes the order or the contents of its
+  argument.

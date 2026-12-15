@@ -11,11 +11,11 @@
 
 ## Coverage
 
-| Requirement | Task | Test | Rejects |
-| --- | --- | --- | --- |
-| "`MAX_RETRIES` is 3" | Task 1 | `retries constant` | Exports a different number |
-| "`TIMEOUT_MS` is 5000" | Task 2 | `timeout constant` | Exports seconds, not milliseconds |
-| "`PAGE_SIZE` is 50" | Task 3 | `page size constant` | Exports a different number |
+| Requirement            | Task   | Test                 | Rejects                           |
+| ---------------------- | ------ | -------------------- | --------------------------------- |
+| "`MAX_RETRIES` is 3"   | Task 1 | `retries constant`   | Exports a different number        |
+| "`TIMEOUT_MS` is 5000" | Task 2 | `timeout constant`   | Exports seconds, not milliseconds |
+| "`PAGE_SIZE` is 50"    | Task 3 | `page size constant` | Exports a different number        |
 
 ## Plan decisions
 

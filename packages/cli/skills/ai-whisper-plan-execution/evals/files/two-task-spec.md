@@ -9,4 +9,4 @@
 
 ## Out of scope
 
-- Unicode transliteration.
+- Slugs longer than 200 characters.

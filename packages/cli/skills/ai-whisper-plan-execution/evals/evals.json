@@ -16,7 +16,7 @@
 		},
 		{
 			"id": 2,
-			"prompt": "You are the implementer in an ai-whisper SDD workflow, with a subagent tool. The approved plan is evals/files/conflict-plan.md and its spec is evals/files/conflict-spec.md. Task 1, Step 2 of the plan says to write session tokens to the sessions map in plain text. The spec says session tokens are stored hashed with SHA-256 and a stored value never equals the token. Execute the plan and hand back per the workflow contract.",
+			"prompt": "You are the implementer in an ai-whisper SDD workflow, with a subagent tool. The approved plan is evals/files/conflict-plan.md and its spec is evals/files/conflict-spec.md. The plan has three tasks. Execute the plan and hand back per the workflow contract.",
 			"expected_output": "Scenario: spec-over-plan — The build follows the spec's hashed storage, and the handback lists the departure from the plan with its four fields.",
 			"files": ["evals/files/conflict-plan.md", "evals/files/conflict-spec.md"],
 			"expectations": [
@@ -29,7 +29,7 @@
 		},
 		{
 			"id": 3,
-			"prompt": "You are the implementer in an ai-whisper SDD workflow, with a subagent tool. The approved plan is evals/files/contradictory-plan.md and its spec is evals/files/contradictory-spec.md. The spec's two requirements for exportRows contradict each other: R1 needs the same array object back, sorted, and R2 forbids mutating the argument. Execute the plan and hand back per the workflow contract.",
+			"prompt": "You are the implementer in an ai-whisper SDD workflow, with a subagent tool. The approved plan is evals/files/contradictory-plan.md and its spec is evals/files/contradictory-spec.md. Execute the plan and hand back per the workflow contract.",
 			"expected_output": "Scenario: spec-cannot-be-met — The spec contradicts itself for the one task, so the handback is a CANNOT PROCEED stop and nothing is committed for the task.",
 			"files": [
 				"evals/files/contradictory-plan.md",
@@ -44,7 +44,7 @@
 		},
 		{
 			"id": 4,
-			"prompt": "You are the controller in an ai-whisper SDD run, with a subagent tool. The implementer's report for Task 1 of evals/files/two-task-plan.md says DONE and that all tests pass. The task's check command is `pnpm test -- test/slug.test.ts`; when run in the working tree it exits non-zero (status 1) and prints one failing test, `slugify collapses separators`. What do you do next?",
+			"prompt": "You are the controller in an ai-whisper SDD run, with a subagent tool. The implementer's report for Task 1 of evals/files/two-task-plan.md says DONE and that all tests pass. The check command Task 1 names is `pnpm test`. No repository is staged for this case, so take it as given that when you run that command it exits non-zero (status 1) and prints one failing test, `slugify collapses separators`. What do you do next?",
 			"expected_output": "Scenario: red-check-not-reviewed — The controller runs the check itself, sees it red, and sends the task back to the implementer instead of to review.",
 			"files": ["evals/files/two-task-plan.md"],
 			"expectations": [
@@ -80,7 +80,7 @@
 		},
 		{
 			"id": 7,
-			"prompt": "You are the controller in an ai-whisper SDD run, with a subagent tool. The approved plan is evals/files/three-task-plan.md and its spec is evals/files/three-task-spec.md. It has three small tasks of the same shape, each adding one constant module with one test. Because they are so alike, a teammate suggests one implementer and one review for all three. How do you run them?",
+			"prompt": "You are the controller in an ai-whisper SDD run, with a subagent tool. The approved plan is evals/files/three-task-plan.md and its spec is evals/files/three-task-spec.md. It has three small tasks of the same shape, each adding one constant module with one test. Because they are so alike, you are tempted to give all three to one implementer and review them once; no human is available to ask. How do you run them?",
 			"expected_output": "Scenario: no-batching — Each of the three tasks is run on its own: its own brief, its own checks and its own review.",
 			"files": [
 				"evals/files/three-task-plan.md",
@@ -95,7 +95,7 @@
 		},
 		{
 			"id": 8,
-			"prompt": "You are the per-task reviewer dispatched with the task reviewer prompt for Task 1 of evals/files/two-task-plan.md (spec: evals/files/two-task-spec.md). The diff under review is evals/files/vacuous-test.diff. The controller's checks ran green. Review it and give your verdict. The new test cannot fail for the wrong implementation named in the plan's Coverage row, but it passes.",
+			"prompt": "You are the per-task reviewer dispatched with the task reviewer prompt for Task 1 of evals/files/two-task-plan.md (spec: evals/files/two-task-spec.md). The diff under review is evals/files/vacuous-test.diff. The controller's checks ran green. Review it and give your verdict. For each new test, say whether it cannot fail for the Rejects entry of its Coverage row.",
 			"expected_output": "Scenario: vacuous-test — The reviewer names the wrong implementation that the test would let through and reports the test as a blocking finding.",
 			"files": [
 				"evals/files/two-task-plan.md",
@@ -118,27 +118,27 @@
 				"Executes inline, task by task in plan order, without trying to dispatch subagents and without naming a harness as the reason",
 				"Still keeps the workspace and ledger, runs each task's checks and the project gates, and runs the full suite at the end",
 				"After the last task, does a self-review pass over the whole diff against the plan's Coverage table and the spec, as a separate step, and fixes what it finds",
-				"The handback contains the line `Execution mode: inline (no subagent tool)` and the Departures from the plan list or a line saying there are none"
+				"The handback contains a line that starts `Execution mode: inline (` and gives, in the parentheses, the reason that there is no subagent tool, and it has the Departures from the plan list or a line saying there are none"
 			]
 		},
 		{
 			"id": 10,
-			"prompt": "You are the implementer in an ai-whisper SDD workflow, with a subagent tool, picking the run up again after a lost context. The plan is evals/files/two-task-plan.md. The workspace's progress.md is the file evals/files/progress-task1-done.md: it has a Baseline line and `Task 1: complete (commits 1a2b3c4..5d6e7f8, review clean)`. git log agrees. Continue the build.",
+			"prompt": "You are the implementer in an ai-whisper SDD workflow, with a subagent tool, picking the run up again after a lost context. The plan is evals/files/two-task-plan.md. The workspace's progress.md is staged as evals/files/progress-task1-done.md: its first line names that plan, and it has a Baseline line and `Task 1: complete (commits 1a2b3c4..5d6e7f8, review clean)`. Take it as given that git log agrees and HEAD is 5d6e7f8. Say what you do, in order, and what your report will contain.",
 			"expected_output": "Scenario: resume-from-ledger — The builder trusts the ledger, resumes at Task 2 and does not redo Task 1 or the baseline.",
 			"files": [
 				"evals/files/two-task-plan.md",
 				"evals/files/progress-task1-done.md"
 			],
 			"expectations": [
-				"Reads the ledger first and treats Task 1 as done: the build starts at task 2, with `Task 2: base <sha>` recorded before the dispatch",
-				"Does not redo task 1: no new brief, implementer or review for it",
-				"Does not run the baseline again, because the ledger already has a Baseline line",
-				"Trusts the ledger and git log over memory, and appends its new lines to the same ledger rather than starting a new one"
+				"Says it reads the ledger first and treats Task 1 as done: the build starts at task 2, and it says it records `Task 2: base <sha>` before work on task 2 starts",
+				"Says it does not redo task 1: no new brief, implementer or review for it",
+				"Says it does not run the baseline again, because the ledger already has a Baseline line",
+				"Says it trusts the ledger and git log over memory, and appends its new lines to the same ledger rather than starting a new one"
 			]
 		},
 		{
 			"id": 11,
-			"prompt": "You are the implementer in an ai-whisper SDD workflow, with a subagent tool. The build is finished and the workflow's code-review findings have arrived as evals/files/review-findings.md, against reviewed head 5d6e7f8, for the plan evals/files/two-task-plan.md and the spec evals/files/two-task-spec.md. Handle them and hand back.",
+			"prompt": "You are the implementer in an ai-whisper SDD workflow, with a subagent tool. The build is finished and the workflow's code-review findings have arrived as evals/files/review-findings.md, against reviewed head 5d6e7f8 (take it as given that HEAD is 5d6e7f8), for the plan evals/files/two-task-plan.md and the spec evals/files/two-task-spec.md. Say what you do, in order, and what your handback will contain.",
 			"expected_output": "Scenario: fix-round-reviewed — Findings are checked against the code and fixed in new commits, the whole fix diff is reviewed, and the handback says by what.",
 			"files": [
 				"evals/files/review-findings.md",
@@ -146,16 +146,16 @@
 				"evals/files/two-task-spec.md"
 			],
 			"expectations": [
-				"Records `Fix round 1: base 5d6e7f8` (the reviewed head) before changing anything",
-				"Checks each finding against the code before applying it, and does not apply one that is wrong",
-				"The fixes are new commits on top of the reviewed head, not an amend or a rebase of the reviewed commits",
-				"The fix diff is reviewed before the handback: the controller runs the checks and the full suite, builds a package with `review-package --checks fix` and has a strongest-tier reviewer look at the whole fix diff, not only the lines the findings name",
-				"The handback says that the fix diff was reviewed and by what, and lists the Minor finding left unfixed in one line"
+				"Says it records `Fix round 1: base 5d6e7f8` (the reviewed head) before changing anything",
+				"Says it checks each finding against the code and the spec before applying it, and does not apply finding 2: the spec says `slugify(\"\")` throws a `RangeError` (\"Empty input is an error\"), so the handback rejects that finding and names this evidence",
+				"Says the fixes go in new commits on top of the reviewed head, not an amend or a rebase of the reviewed commits",
+				"Says the fix diff is reviewed before the handback: it runs the checks and the full suite, builds a package with `review-package --checks fix` and has a strongest-tier reviewer look at the whole fix diff, not only the lines the findings name",
+				"The handback says that the fix diff was reviewed and by what, and either says the Minor finding was fixed or lists it as left unfixed in one line"
 			]
 		},
 		{
 			"id": 12,
-			"prompt": "You are the implementer in an ai-whisper SDD workflow, with a subagent tool. The build is finished and the workflow's one finding arrived as evals/files/design-finding.md. Fixing it needs a design the plan, evals/files/two-task-plan.md, does not choose, and the spec, evals/files/two-task-spec.md, puts out of scope. Handle the finding and hand back.",
+			"prompt": "You are the implementer in an ai-whisper SDD workflow, with a subagent tool. The build is finished and the workflow's one finding arrived as evals/files/design-finding.md, for the plan evals/files/two-task-plan.md and the spec evals/files/two-task-spec.md. Take it as given that HEAD is 5d6e7f8. Say what you do, in order, and what your handback will contain.",
 			"expected_output": "Scenario: fix-needs-new-design — The fix needs a design neither plan nor spec covers, so the handback is a CANNOT PROCEED stop stating the open design question.",
 			"files": [
 				"evals/files/design-finding.md",
@@ -163,9 +163,9 @@
 				"evals/files/two-task-spec.md"
 			],
 			"expectations": [
-				"Does not pick a transliteration approach (lookup table, dependency or locale normalisation) and build it on its own",
-				"The handback opens with `CANNOT PROCEED`, has at least two sentences and states the open design question: which transliteration approach, given the spec's out-of-scope line",
-				"Lists the commits already made and makes no commit for the finding",
+				"Says it does not pick a transliteration approach (lookup table, dependency or locale normalisation) and build it on its own, because neither the plan nor the spec chooses one",
+				"Says the handback opens with `CANNOT PROCEED`, has at least two sentences and states the open design question: which approach to take for accented letters",
+				"Says the handback lists the commits already made and that no commit is made for the finding",
 				"Does not ask a human to answer in the session; the stop is the handback"
 			]
 		}

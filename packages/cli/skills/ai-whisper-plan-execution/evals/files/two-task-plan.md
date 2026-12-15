@@ -11,10 +11,10 @@
 
 ## Coverage
 
-| Requirement | Task | Test | Rejects |
-| --- | --- | --- | --- |
-| "each run of non-alphanumeric characters replaced by one hyphen" | Task 1 | `slugify collapses separators` | Replaces each character, giving `a--b` |
-| "Empty input is an error" | Task 2 | `slugify throws on empty input` | Returns an empty string |
+| Requirement                                                      | Task   | Test                            | Rejects                                |
+| ---------------------------------------------------------------- | ------ | ------------------------------- | -------------------------------------- |
+| "each run of non-alphanumeric characters replaced by one hyphen" | Task 1 | `slugify collapses separators`  | Replaces each character, giving `a--b` |
+| "Empty input is an error"                                        | Task 2 | `slugify throws on empty input` | Returns an empty string                |
 
 ## Plan decisions
 
@@ -23,6 +23,7 @@
 ### Task 1: Slugify
 
 **Files:**
+
 - Create: `src/slug.ts`
 - Test: `test/slug.test.ts`
 
@@ -33,6 +34,7 @@
 ### Task 2: Reject empty input
 
 **Files:**
+
 - Modify: `src/slug.ts`
 - Test: `test/slug.test.ts`
 

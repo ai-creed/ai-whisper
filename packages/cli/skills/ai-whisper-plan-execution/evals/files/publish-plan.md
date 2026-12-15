@@ -11,8 +11,8 @@
 
 ## Coverage
 
-| Requirement | Task | Test | Rejects |
-| --- | --- | --- | --- |
+| Requirement                                                      | Task   | Test                           | Rejects                                |
+| ---------------------------------------------------------------- | ------ | ------------------------------ | -------------------------------------- |
 | "each run of non-alphanumeric characters replaced by one hyphen" | Task 1 | `slugify collapses separators` | Replaces each character, giving `a--b` |
 
 ## Plan decisions

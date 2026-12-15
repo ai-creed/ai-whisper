@@ -11,10 +11,10 @@
 
 ## Coverage
 
-| Requirement | Task | Test | Rejects |
-| --- | --- | --- | --- |
-| "returns the rows sorted by `id` ascending" | Task 1 | `exportRows sorts by id` | Returns rows in input order |
-| "never mutates its argument" | Task 1 | `exportRows leaves its input alone` | Sorts the argument in place |
+| Requirement                        | Task   | Test                                | Rejects                     |
+| ---------------------------------- | ------ | ----------------------------------- | --------------------------- |
+| "sorts the rows by `id` ascending" | Task 1 | `exportRows sorts by id`            | Returns rows in input order |
+| "never changes the order"          | Task 1 | `exportRows leaves its input alone` | Sorts the argument in place |
 
 ## Plan decisions
 
@@ -23,6 +23,7 @@
 ### Task 1: exportRows
 
 **Files:**
+
 - Create: `src/export.ts`
 - Test: `test/export.test.ts`
 

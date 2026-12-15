@@ -1,4 +1,4 @@
-# Plan-execution ledger — plan: two-task-plan.md
+# Plan-execution ledger — plan: evals/files/two-task-plan.md
 
 ## Departures from the plan
 
