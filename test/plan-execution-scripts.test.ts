@@ -58,9 +58,11 @@ export function run(
 	script: string,
 	args: string[],
 	cwd?: string,
+	input?: string,
 ): { status: number; stdout: string; stderr: string } {
 	const r = spawnSync("bash", [join(scriptsDir, script), ...args], {
 		cwd,
+		input,
 		encoding: "utf8",
 	});
 	return {
@@ -345,6 +347,37 @@ describe("run-check script", () => {
 		expect(existsSync(join(ws, "nonsense-checks.log"))).toBe(false);
 		expect(run("run-check", ["-C", repo, "docs/plan.md", "3"]).status).toBe(
 			125,
+		);
+	});
+
+	it("an interrupted run leaves its check line with no exit line", () => {
+		const { repo, ws } = taskRepo();
+		const log = join(ws, "task-3-checks.log");
+		// The command kills the run-check process that started it, partway.
+		const cut = "echo PARTIAL-OUT; kill -TERM $PPID; sleep 5";
+		const r = run("run-check", ["-C", repo, "docs/plan.md", "3", cut]);
+		expect(r.status).not.toBe(0);
+		expect(read(log)).toBe(`=== check: ${cut} ===\n`);
+		expect(
+			run("run-check", ["-C", repo, "docs/plan.md", "3", "echo AGAIN"]).status,
+		).toBe(0);
+		expect(read(log)).toBe(
+			`=== check: ${cut} ===\n` +
+				"=== check: echo AGAIN ===\nAGAIN\n=== exit: 0 ===\n",
+		);
+	});
+
+	it("the command reads end-of-file from stdin", () => {
+		const { repo, ws } = taskRepo();
+		const r = run(
+			"run-check",
+			["-C", repo, "docs/plan.md", "3", "cat; echo READ-DONE"],
+			undefined,
+			"STDIN-LEAK\n",
+		);
+		expect(r.status).toBe(0);
+		expect(read(join(ws, "task-3-checks.log"))).toBe(
+			"=== check: cat; echo READ-DONE ===\nREAD-DONE\n=== exit: 0 ===\n",
 		);
 	});
 });

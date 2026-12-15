@@ -11,7 +11,9 @@
 #
 # Appended to the log, in this order: a line "=== check: <COMMAND_LINE> ===",
 # the command's standard output and error together, a line "=== exit: <code> ===".
-# A check line with no exit line after it marks a run that did not finish.
+# The check line is written before the command starts, so a check line with no
+# exit line after it marks a run that did not finish. The command's standard
+# input is /dev/null.
 # Prints one line: check exit <code>: <COMMAND_LINE> (log: <path>)
 #
 # Exit codes: the command's exit code; 125 for a usage error, a missing plan,
@@ -57,17 +59,19 @@ case "$label" in
   *) log="$dir/task-$label-checks.log" ;;
 esac
 
-# The output goes to a temporary file first, so the log gets the header, the
-# whole output and the exit line together.
+# The check line goes to the log before the command runs, so a run that is
+# interrupted leaves it with no exit line. The output goes to a temporary file
+# first and is appended with the exit line once the command ends.
 tmp=$(mktemp "$dir/.run-check.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
+printf '=== check: %s ===\n' "$cmd" >> "$log"
 
+# Standard input is closed, so a command that prompts cannot hang the run.
 # The status is taken without set -e ending the script on a red check.
 code=0
-bash -c "$cmd" > "$tmp" 2>&1 || code=$?
+bash -c "$cmd" < /dev/null > "$tmp" 2>&1 || code=$?
 
 {
-  printf '=== check: %s ===\n' "$cmd"
   cat "$tmp"
   # tail -c 1 prints a newline only when the output ended with one, and
   # command substitution drops it, so a non-empty result means no final newline.
