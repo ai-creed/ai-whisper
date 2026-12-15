@@ -2,10 +2,14 @@ import {
 	chmodSync,
 	existsSync,
 	lstatSync,
+	mkdirSync,
+	mkdtempSync,
+	realpathSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -428,5 +432,73 @@ describe("task-brief script", () => {
 		const usage = run("task-brief", ["-C", repo, "--spec-path"]);
 		expect(usage.status).toBe(2);
 		expect(usage.stderr).toContain("--spec-path PLAN_FILE");
+	});
+});
+
+describe("task-brief with unusual paths", () => {
+	/** A repo with a copy of the fixture plan at `name`. */
+	function namedPlan(name: string, at?: string) {
+		const repo = makeRepo(undefined, at);
+		const path = join(repo, name);
+		mkdirSync(join(path, ".."), { recursive: true });
+		writeFileSync(path, read(join(repo, "docs/plan.md")));
+		return { repo, path, before: read(path) };
+	}
+
+	it.each([
+		["a newline in the file name", "a\nb.md"],
+		["a newline in a directory name", "docs/x\ny/plan.md"],
+		["a backslash in the file name", "docs/a\\b.md"],
+		["a leading dash in the file name", "-p.md"],
+		["an awk assignment shape", "a=b.md"],
+	])("refuses OUTFILE = the plan with %s and keeps its bytes", (_n, name) => {
+		const { repo, path, before } = namedPlan(name);
+		const r = run("task-brief", ["-C", repo, name, "3", name]);
+		expect(r.status).toBe(2);
+		expect(r.stderr).toMatch(/OUTFILE [^]* is the plan or its spec/);
+		// the guard review-package asks answers the same, path whole
+		const own = (out: string, ...extra: string[]) =>
+			run("task-brief", ["-C", repo, "--is-input", name, out, ...extra]).status;
+		expect(own(name)).toBe(0);
+		expect(own("other.md")).toBe(1);
+		// an extra INPUT path, compared whole (here by its normalised path)
+		expect(own(`${name}.out`, "x", `./${name}.out`)).toBe(0);
+		expect(read(path)).toBe(before);
+	});
+
+	it.each([
+		["a backslash in the file name", "docs/a\\b.md"],
+		["a leading dash in the file name", "-p.md"],
+		["an awk assignment shape", "a=b.md"],
+	])("briefs a plan with %s", (_n, name) => {
+		const { repo } = namedPlan(name);
+		const r = run("task-brief", ["-C", repo, name, "3", "out.md"]);
+		expect(r.status, r.stderr).toBe(0);
+		expect(read(join(repo, "out.md"))).toContain("BODY-MARKER-3");
+	});
+
+	it("refuses OUTFILE = the spec when the repo path holds a newline", () => {
+		const parent = realpathSync(mkdtempSync(join(tmpdir(), "aiw-pe-nl-")));
+		const { repo } = namedPlan("docs/plan.md", join(parent, "r\ns"));
+		mkdirSync(join(repo, "sub"));
+		const spec = join(repo, "docs/spec.md");
+		const before = read(spec);
+		const r = run("task-brief", [
+			"-C",
+			join(repo, "sub"),
+			"../docs/plan.md",
+			"3",
+			"../docs/spec.md",
+		]);
+		expect(r.status).toBe(2);
+		expect(read(spec)).toBe(before);
+		// --spec-path cannot carry such a path in its line list
+		const s = run("task-brief", ["-C", repo, "--spec-path", "docs/plan.md"]);
+		expect(s.status).toBe(2);
+		expect(s.stderr).toContain("newline");
+		// the default brief path goes through workspace, which refuses it
+		const w = run("task-brief", ["-C", repo, "docs/plan.md", "3"]);
+		expect(w.status).toBe(2);
+		expect(w.stderr).toContain("paths containing a newline are not supported");
 	});
 });

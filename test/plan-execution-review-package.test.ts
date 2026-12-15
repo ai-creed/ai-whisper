@@ -566,3 +566,61 @@ describe("review-package script", () => {
 		).toBe(2);
 	});
 });
+
+describe("review-package with unusual plan paths", () => {
+	/** A task repo with a copy of the fixture plan at `name`. */
+	function namedPlan(name: string) {
+		const t = taskRepo();
+		const path = join(t.repo, name);
+		mkdirSync(join(path, ".."), { recursive: true });
+		writeFileSync(path, read(join(t.repo, "docs/plan.md")));
+		// Evidence for the task and final forms, so they reach the guard;
+		// workspace refuses a path with a newline, and then there is none.
+		const ws = run("workspace", ["-C", t.repo, name]);
+		if (ws.status === 0) {
+			run("run-check", ["-C", t.repo, name, "3", "true"]);
+			run("run-check", ["-C", t.repo, name, "final", "true"]);
+			writeFileSync(join(ws.stdout.trim(), "task-3-report.md"), "report\n");
+		}
+		return { ...t, path, before: read(path) };
+	}
+	const forms: [string, string[]][] = [
+		["a range", []],
+		["a task", ["--task", "3"]],
+		["--checks final", ["--checks", "final"]],
+	];
+
+	it.each([
+		["a newline in the file name", "a\nb.md"],
+		["a newline in a directory name", "docs/x\ny/plan.md"],
+		["a backslash in the file name", "docs/a\\b.md"],
+		["a leading dash in the file name", "-p.md"],
+		["an awk assignment shape", "a=b.md"],
+	])("refuses OUTFILE = the plan with %s and keeps its bytes", (_n, name) => {
+		const { repo, base, path, before } = namedPlan(name);
+		for (const [form, opts] of forms) {
+			const r = run("review-package", [
+				"-C",
+				repo,
+				...opts,
+				name,
+				base,
+				"HEAD",
+				name,
+			]);
+			expect(r.status, form).toBe(2);
+			expect(read(path), form).toBe(before);
+		}
+	});
+
+	it.each([
+		["a backslash in the file name", "docs/a\\b.md"],
+		["a leading dash in the file name", "-p.md"],
+		["an awk assignment shape", "a=b.md"],
+	])("builds a range package for a plan with %s", (_n, name) => {
+		const { repo, base } = namedPlan(name);
+		const r = run("review-package", ["-C", repo, name, base, "HEAD"]);
+		expect(r.status, r.stderr).toBe(0);
+		expect(read(pkgPath(r.stdout))).toContain("GC-MARKER-LAST");
+	});
+});

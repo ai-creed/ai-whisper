@@ -77,6 +77,26 @@ fi
 
 plan=$1
 [ -f "$plan" ] || { echo "no such plan file: $plan" >&2; exit 2; }
+# A bare file name gains ./, so basename, dirname and awk never take it for
+# an option (-x.md) or an assignment (a=b.md).
+case "$plan" in */*) ;; *) plan="./$plan" ;; esac
+
+# The ledger rule below passes paths through line lists, and the marker and
+# the printed workspace path through command substitution, which strips a
+# trailing newline. Rather than misjudge such a path, refuse it up front,
+# before anything is written.
+nl='
+'
+no_newline() {
+  case "$2" in
+    *"$nl"*)
+      echo "workspace: paths containing a newline are not supported ($1)" >&2
+      exit 2
+      ;;
+  esac
+}
+no_newline "the plan path" "$plan"
+no_newline "the current directory" "$PWD"
 
 slug=$(basename "$plan" .md)
 [ -n "$slug" ] && [ "$slug" != "." ] && [ "$slug" != ".." ] \
@@ -88,8 +108,14 @@ slug=$(basename "$plan" .md)
 # failing repo script stops this one instead of handing cd an empty path.
 # Invoke via bash rather than direct exec: some extractors strip Unix exec
 # bits when unpacking packages.
-toplevel=$("${BASH:-bash}" "$here/repo")
+# The x keeps a trailing newline of the path from command substitution, so
+# the newline check sees it.
+toplevel=$("${BASH:-bash}" "$here/repo" && printf x)
+toplevel=${toplevel%x}
+toplevel=${toplevel%"$nl"}
+no_newline "the repository path" "$toplevel"
 root=$(CDPATH='' cd -- "$toplevel" && pwd -P)
+no_newline "the repository path" "$root"
 base="$root/.ai-whisper/plan-execution"
 
 # Normalize the plan path (physical directory, so relative/absolute/../
@@ -106,6 +132,7 @@ plan_id_of() {
   esac
 }
 plan_dir=$(CDPATH='' cd -- "$(dirname "$plan")" && pwd -P)
+no_newline "the plan's directory" "$plan_dir"
 plan_abs="$plan_dir/$(basename "$plan")"
 plan_id=$(plan_id_of "$plan")
 
@@ -171,7 +198,10 @@ strip_dots() {
 # stands.
 literal_paths() {
   case "$1" in
-    "~/"*) if [ -n "${HOME:-}" ]; then printf '%s\n' "$HOME/${1#"~/"}"; fi ;;
+    "~/"*)
+      # A HOME holding a newline would split in the line list: no resolution.
+      case "${HOME:-}" in "" | *"$nl"*) ;; *) printf '%s\n' "$HOME/${1#"~/"}" ;; esac
+      ;;
     /*) printf '%s\n' "$1" ;;
     *)
       printf '%s\n' "$root/$1"

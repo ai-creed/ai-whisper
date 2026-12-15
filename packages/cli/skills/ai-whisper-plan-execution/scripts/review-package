@@ -83,6 +83,9 @@ plan=$1
 base=$2
 head=$3
 [ -f "$plan" ] || { echo "no such plan file: $plan" >&2; exit 2; }
+# A bare file name gains ./, so no script or tool it reaches takes it for an
+# option (-x.md) or an awk assignment (a=b.md).
+case "$plan" in */*) ;; *) plan="./$plan" ;; esac
 
 # Invoke via bash rather than direct exec: some extractors strip Unix exec
 # bits when unpacking packages.
@@ -119,40 +122,22 @@ fi
 
 if [ $# -eq 4 ]; then
   out=$4
-  # An explicit OUTFILE must not be one of the package's inputs. -ef compares
-  # the files themselves (no read permission needed), so any path, symlink or
-  # hard link to one is caught; an input that does not exist is compared by
-  # its normalised path. The spec is every path its Spec line may mean, as
-  # task-brief --spec-path lists them, readable or not.
-  norm_path() {
-    local d
-    d=$(CDPATH='' cd -- "$(dirname "$1")" 2>/dev/null && pwd -P) || return 1
-    printf '%s/%s\n' "$d" "$(basename "$1")"
-  }
-  same_target() {
-    local a b
-    if [ -e "$2" ]; then
-      [ -e "$1" ] && [ "$1" -ef "$2" ]
-      return
-    fi
-    [ ! -e "$1" ] || return 1
-    a=$(norm_path "$1") || return 1
-    b=$(norm_path "$2") || return 1
-    [ "$a" = "$b" ]
-  }
-  specs=$("${BASH:-bash}" "$here/task-brief" --spec-path "$plan") || exit 2
-  while IFS= read -r input; do
-    if [ -n "$input" ] && same_target "$out" "$input"; then
-      echo "review-package: OUTFILE $out is one of the package's inputs ($input); name another file" >&2
+  # An explicit OUTFILE must not be one of the package's inputs. task-brief
+  # --is-input decides, by the rule its own OUTFILE guard uses: the plan,
+  # every path its Spec line may mean (readable or not), and the paths given
+  # here, each passed as its own argument so no character in a path (a
+  # newline included) can split it.
+  rc=0
+  "${BASH:-bash}" "$here/task-brief" --is-input "$plan" "$out" \
+    "$log" "$report" "$dir/progress.md" || rc=$?
+  case "$rc" in
+    0)
+      echo "review-package: OUTFILE $out is one of the package's inputs (the plan, its spec, the check log, the report or the ledger); name another file" >&2
       exit 2
-    fi
-  done <<EOF
-$plan
-$specs
-$log
-$report
-$dir/progress.md
-EOF
+      ;;
+    1) ;;
+    *) exit 2 ;;
+  esac
 else
   out="$dir/review-$(git -C "$repo" rev-parse --short "$base")..$(git -C "$repo" rev-parse --short "$head").diff"
 fi

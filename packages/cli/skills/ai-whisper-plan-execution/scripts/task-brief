@@ -10,6 +10,7 @@
 # Usage: task-brief [-C DIR] [--context-only] PLAN_FILE TASK_NUMBER [OUTFILE]
 #        task-brief [-C DIR] --constraints-only PLAN_FILE
 #        task-brief [-C DIR] --spec-path PLAN_FILE
+#        task-brief [-C DIR] --is-input PLAN_FILE OUTFILE [INPUT...]
 # Default OUTFILE: <repo-root>/.ai-whisper/plan-execution/<plan-basename>/task-<N>-brief.md
 # (per plan and per worktree; concurrent runs of the same plan in the same
 # working tree share it). -C DIR runs as if started in DIR, as in the
@@ -28,13 +29,18 @@
 # the plan's Spec line may mean, one per line (under the repository root,
 # under the plan's directory, as written), whether or not it exists or can be
 # read, or nothing when the plan has no Spec line; the brief reads the first
-# readable one.
+# readable one. A path holding a newline cannot be carried in that list, so
+# it is refused (exit 2). --is-input exits 0 when OUTFILE is the plan, its
+# spec file or one of the INPUT paths by the rule below, 1 when it is not,
+# writing nothing; review-package asks it, so the two guards agree.
 # Other scripts call these modes, so the brief and a review package cannot
 # extract differently.
 #
 # An explicit OUTFILE that is the plan or its spec file (by any path,
 # symlink or hard link, readable or not, or the spec's path when the spec
-# does not exist) is refused before anything is written.
+# does not exist) is refused before anything is written. The comparison
+# keeps every path in its own shell variable, so any character in a path,
+# a newline included, is compared whole.
 #
 # Exit codes: 2 usage, missing plan, an OUTFILE that is an input, or a
 # workspace failure; 3 task not found; 4 an unclosed fence hides a task
@@ -55,27 +61,33 @@ case "${1:-}" in
   --context-only) mode=context; shift ;;
   --constraints-only) mode=constraints; shift ;;
   --spec-path) mode=spec; shift ;;
+  --is-input) mode=input; shift ;;
 esac
 
 usage() {
   echo "usage: task-brief [-C DIR] [--context-only] PLAN_FILE TASK_NUMBER [OUTFILE]" >&2
   echo "       task-brief [-C DIR] --constraints-only PLAN_FILE" >&2
   echo "       task-brief [-C DIR] --spec-path PLAN_FILE" >&2
+  echo "       task-brief [-C DIR] --is-input PLAN_FILE OUTFILE [INPUT...]" >&2
   exit 2
 }
 
 case "${1:-}" in
-  --context-only | --constraints-only | --spec-path) usage ;;
+  --context-only | --constraints-only | --spec-path | --is-input) usage ;;
 esac
 case "$mode" in
   brief) { [ $# -ge 2 ] && [ $# -le 3 ]; } || usage ;;
   context) [ $# -eq 2 ] || usage ;;
+  input) [ $# -ge 2 ] || usage ;;
   constraints | spec) [ $# -eq 1 ] || usage ;;
 esac
 
 plan=$1
 n=${2:-}
 [ -f "$plan" ] || { echo "no such plan file: $plan" >&2; exit 2; }
+# A bare file name gains ./, so neither awk (which reads -x.md as an option
+# and a=b.md as an assignment) nor dirname takes it for anything but a file.
+case "$plan" in */*) ;; *) plan="./$plan" ;; esac
 
 # Shared awk functions, prepended to every pass over the plan so that all of
 # them agree on what a task heading is and on which task a text names.
@@ -248,57 +260,110 @@ spec_ref=$(awk "$awk_lib"'
 # The spec path is resolved against the repository root, then the plan's
 # directory, then as written. A spec that cannot be read still gets its path
 # and the requirement labels, never a failed brief.
-spec_file=/dev/null
-candidates=
-if [ -n "$spec_ref" ]; then
-  case "$spec_ref" in
-    /*) candidates=$spec_ref ;;
-    *)
-      root=$("${BASH:-bash}" "$here/repo" 2>/dev/null) || root=
-      if [ -n "$root" ]; then candidates="$root/$spec_ref
-"; fi
-      candidates="$candidates$(dirname "$plan")/$spec_ref
-$spec_ref"
-      ;;
+#
+# Paths stay in shell variables from here on and are split by parameter
+# expansion: a here-document or line list would split one holding a newline,
+# and command substitution strips a trailing one.
+nl='
+'
+
+# Directory and file name of path $1 into the variables named $2 and $3.
+split_path() {
+  local _sp_d _sp_f
+  case "$1" in
+    */*) _sp_d=${1%/*}; _sp_f=${1##*/}; if [ -z "$_sp_d" ]; then _sp_d=/; fi ;;
+    *) _sp_d=.; _sp_f=$1 ;;
   esac
-  while IFS= read -r candidate; do
-    if [ -n "$candidate" ] && [ -f "$candidate" ] && [ -r "$candidate" ]; then
-      spec_file=$candidate
-      break
-    fi
-  done <<EOF
-$candidates
-EOF
-fi
+  printf -v "$2" '%s' "$_sp_d"
+  printf -v "$3" '%s' "$_sp_f"
+}
 
-# Every path the Spec line may mean, readable or not, existing or not: the
-# output guards compare against all of them, not only the one read.
-if [ "$mode" = spec ]; then
-  if [ -n "$candidates" ]; then printf '%s\n' "$candidates"; fi
-  exit 0
-fi
-
-# Physical spelling of path $1, its directory resolved; fails when the
-# directory does not exist.
+# Physical spelling of path $1 into the variable named $2, its directory
+# resolved; fails when the directory does not exist.
 norm_path() {
-  local d
-  d=$(CDPATH='' cd -- "$(dirname "$1")" 2>/dev/null && pwd -P) || return 1
-  printf '%s/%s\n' "$d" "$(basename "$1")"
+  local _np_d _np_f _np_p
+  split_path "$1" _np_d _np_f
+  _np_p=$(CDPATH='' cd -- "$_np_d" 2>/dev/null && pwd -P && printf x) || return 1
+  _np_p=${_np_p%x}
+  printf -v "$2" '%s/%s' "${_np_p%"$nl"}" "$_np_f"
 }
 
 # True when writing $1 would write input $2: the same file when $2 exists
 # (-ef needs no read permission), the same normalised path when it does not.
 same_target() {
-  local a b
+  local _st_a _st_b
   if [ -e "$2" ]; then
     [ -e "$1" ] && [ "$1" -ef "$2" ]
     return
   fi
   [ ! -e "$1" ] || return 1
-  a=$(norm_path "$1") || return 1
-  b=$(norm_path "$2") || return 1
-  [ "$a" = "$b" ]
+  norm_path "$1" _st_a || return 1
+  norm_path "$2" _st_b || return 1
+  [ "$_st_a" = "$_st_b" ]
 }
+
+spec_file=/dev/null
+spec_c1=
+spec_c2=
+spec_c3=
+if [ -n "$spec_ref" ]; then
+  case "$spec_ref" in
+    /*) spec_c1=$spec_ref ;;
+    *)
+      # The x keeps a trailing newline of the root from command substitution.
+      root=$("${BASH:-bash}" "$here/repo" 2>/dev/null && printf x) || root=
+      root=${root%x}
+      root=${root%"$nl"}
+      if [ -n "$root" ]; then spec_c1="$root/$spec_ref"; fi
+      split_path "$plan" plan_d plan_f
+      spec_c2="$plan_d/$spec_ref"
+      spec_c3=$spec_ref
+      ;;
+  esac
+  for candidate in "$spec_c1" "$spec_c2" "$spec_c3"; do
+    if [ -n "$candidate" ] && [ -f "$candidate" ] && [ -r "$candidate" ]; then
+      spec_file=$candidate
+      break
+    fi
+  done
+fi
+
+# Every path the Spec line may mean, readable or not, existing or not, one
+# per line; a path with a newline cannot be carried, so it is refused.
+if [ "$mode" = spec ]; then
+  for candidate in "$spec_c1" "$spec_c2" "$spec_c3"; do
+    case "$candidate" in
+      *"$nl"*)
+        echo "task-brief: a path the Spec line may mean contains a newline, which --spec-path cannot list" >&2
+        exit 2
+        ;;
+    esac
+  done
+  for candidate in "$spec_c1" "$spec_c2" "$spec_c3"; do
+    if [ -n "$candidate" ]; then printf '%s\n' "$candidate"; fi
+  done
+  exit 0
+fi
+
+# True when OUTFILE $1 is the plan or any path its Spec line may mean.
+is_input() {
+  local c
+  if same_target "$1" "$plan"; then return 0; fi
+  for c in "$spec_c1" "$spec_c2" "$spec_c3"; do
+    if [ -n "$c" ] && same_target "$1" "$c"; then return 0; fi
+  done
+  return 1
+}
+
+if [ "$mode" = input ]; then
+  if is_input "$2"; then exit 0; fi
+  input_out=$2
+  shift 2
+  for extra in "$@"; do
+    if [ -n "$extra" ] && same_target "$input_out" "$extra"; then exit 0; fi
+  done
+  exit 1
+fi
 
 tmp=
 cleanup() { if [ -n "$tmp" ]; then rm -rf "$tmp"; fi; }
@@ -314,14 +379,7 @@ else
     # -ef compares the files themselves, so ./plan.md, an absolute path, a
     # symlink or a hard link to an input are all caught. The spec is checked
     # at every path its Spec line may mean, whether or not it can be read.
-    refuse=false
-    if same_target "$out" "$plan"; then refuse=true; fi
-    while IFS= read -r candidate; do
-      if [ -n "$candidate" ] && same_target "$out" "$candidate"; then refuse=true; fi
-    done <<EOF
-$candidates
-EOF
-    if [ "$refuse" = true ]; then
+    if is_input "$out"; then
       echo "task-brief: OUTFILE $out is the plan or its spec file; name another file" >&2
       exit 2
     fi
@@ -334,7 +392,8 @@ EOF
   fi
   # Every pass writes into a temporary directory next to the brief, and the
   # brief appears only by a rename once all of them succeed.
-  tmp=$(mktemp -d "$(dirname "$out")/.task-brief.XXXXXX")
+  split_path "$out" out_d out_f
+  tmp=$(mktemp -d "$out_d/.task-brief.XXXXXX")
 fi
 task_tmp="$tmp/task"
 
