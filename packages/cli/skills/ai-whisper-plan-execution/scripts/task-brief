@@ -359,7 +359,7 @@ TASK_BRIEF_PLAN="$plan" awk -v n="$n" "$awk_lib"'
   END {
     where = "the code fence opened at line " fence_line " of " ENVIRON["TASK_BRIEF_PLAN"] " never closes"
     if (infence && hidden && (intask || !found)) {
-      print "task-brief: " where ", so no Task heading after it can be seen; close that fence in the plan and rerun" | "cat >&2"
+      print "task-brief: " where ", so no Task heading after it can be seen. Look for a code fence that is never closed; a fence nested inside another needs a longer outer fence (four backticks around three). Fix the plan and rerun" | "cat >&2"
       if (intask) exit 4
     } else if (infence && intask) {
       print "task-brief: warning: " where "; it hides no Task heading, so this brief is complete" | "cat >&2"

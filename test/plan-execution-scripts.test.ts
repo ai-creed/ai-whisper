@@ -504,6 +504,22 @@ describe("task-brief script", () => {
 		expect(existsSync(out)).toBe(false);
 	});
 
+	it("a same-length nested fence is refused with a hint; a longer outer fence is briefed", () => {
+		const nested = (outer: string) =>
+			`### Task 1\n\nB1\n\n${outer}md\n\`\`\`ts\nx\n\`\`\`\n${outer}\n\nAFTER\n${T2}`;
+		const bad = brief(planRepo(nested("```")), "1");
+		expect(bad.r.status).toBe(4);
+		expect(bad.r.stderr).toContain("a code fence that is never closed");
+		expect(bad.r.stderr).toContain(
+			"a fence nested inside another needs a longer outer fence",
+		);
+		const good = nested("````");
+		const ok = brief(planRepo(good), "1");
+		expect(ok.r.status).toBe(0);
+		expect(ok.text).toContain(good.slice(0, good.indexOf(T2) + 1));
+		expect(ok.text).not.toContain("B2");
+	});
+
 	it.each([
 		["indented four spaces", "    ```\n"],
 		["a backtick info string with a backtick", "``` a`b\n"],
@@ -608,6 +624,28 @@ describe("task-brief script", () => {
 		expect(r.stdout).toBe(
 			"## Global Constraints\n\n- Indent with tabs.\n- GC-MARKER-LAST: run the typecheck before every commit.\n\n",
 		);
+	});
+
+	it("--spec-path prints the resolved spec file, or nothing", () => {
+		const repo = makeRepo();
+		const spec = (r: string) =>
+			run("task-brief", ["-C", r, "--spec-path", "docs/plan.md"]);
+		expect(spec(repo)).toEqual({
+			status: 0,
+			stdout: `${join(repo, "docs/spec.md")}\n`,
+			stderr: "",
+		});
+		// a Spec line whose file is missing, and a plan with no Spec line
+		rmSync(join(repo, "docs/spec.md"));
+		expect(spec(repo)).toEqual({ status: 0, stdout: "", stderr: "" });
+		expect(spec(makeRepo("old-format-plan.md"))).toEqual({
+			status: 0,
+			stdout: "",
+			stderr: "",
+		});
+		const usage = run("task-brief", ["-C", repo, "--spec-path"]);
+		expect(usage.status).toBe(2);
+		expect(usage.stderr).toContain("--spec-path PLAN_FILE");
 	});
 });
 
@@ -754,23 +792,27 @@ describe("run-check script", () => {
 		expect(existsSync(join(repo, "RAN"))).toBe(true);
 	});
 
-	it("a workspace with no room for a temporary file is a setup error", () => {
-		const { repo, ws } = taskRepo();
-		chmodSync(ws, 0o555);
-		try {
-			const r = run("run-check", [
-				"-C",
-				repo,
-				"docs/plan.md",
-				"3",
-				"touch RAN",
-			]);
-			expect(r.status).toBe(125);
-			expect(existsSync(join(repo, "RAN"))).toBe(false);
-		} finally {
-			chmodSync(ws, 0o755);
-		}
-	});
+	// File modes do not bind root, so the workspace stays writable there.
+	it.skipIf(process.getuid?.() === 0)(
+		"a workspace with no room for a temporary file is a setup error",
+		() => {
+			const { repo, ws } = taskRepo();
+			chmodSync(ws, 0o555);
+			try {
+				const r = run("run-check", [
+					"-C",
+					repo,
+					"docs/plan.md",
+					"3",
+					"touch RAN",
+				]);
+				expect(r.status).toBe(125);
+				expect(existsSync(join(repo, "RAN"))).toBe(false);
+			} finally {
+				chmodSync(ws, 0o755);
+			}
+		},
+	);
 });
 
 describe("review-package script", () => {
