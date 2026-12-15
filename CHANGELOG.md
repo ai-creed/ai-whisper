@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The bundled `ai-whisper-plan-execution` skill is rewritten (version 1.0.0) and no longer needs the superpowers plugin.** Its task loop, prompts and scripts are ported from that project under the MIT licence (the notice ships in the skill) and now live in the skill itself. A builder that runs an approved plan now works differently: the briefs and review packages it hands to subagents carry the plan's constraints, coverage rows and spec references; it runs each task's checks itself instead of trusting the report; reviewers judge against the spec first, and a result that breaks the spec is blocking even when the plan prescribes it; departures from the plan are listed in the handback; and the path is chosen by whether the session has a subagent tool, not by the harness's name.
+- **The SDD code-review `fix` prompt points at the skill's fix-round procedure, and a findings round sends that prompt.** A fix round now has the builder check each finding against the code, add new commits on top of the reviewed ones (no amend, no rebase), and have the whole fix diff reviewed; the prompt names the plan and the spec, so the fix round can find the plan's workspace. Because the SDD code-review phase now renders its `fix` template on findings, a findings round no longer gets the generic findings wrapper.
+
 ### Fixed
 
 - **`whisper auto-run start` no longer fails with `posix_spawnp failed.` on a fresh install.** The auto-run host now restores the execute bit on node-pty's `spawn-helper` before it spawns a mount, as the agent adapters already do.

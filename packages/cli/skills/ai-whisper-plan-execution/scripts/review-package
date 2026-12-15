@@ -1,0 +1,258 @@
+#!/usr/bin/env bash
+# Ported from the superpowers project (subagent-driven-development v7.0.2, MIT). See LICENSE-superpowers.
+# Generate a review package: commit list, stat summary, the plan context, the
+# controller's check output, the implementer's report and the net diff with
+# extended context, written to a file the reviewer reads in one call. Using
+# the recorded per-task BASE (not HEAD~1) keeps multi-commit tasks intact.
+#
+# Usage: review-package [-C DIR] [--task N | --checks LABEL] PLAN_FILE BASE HEAD [OUTFILE]
+# LABEL is final (whole-branch review) or fix (fix-diff review).
+# Default OUTFILE: <workspace>/review-<base7>..<head7>.diff
+# (named per range, so a re-review after fixes gets a distinct fresh file).
+# The repository is the one the repo script names and the workspace is the one
+# the workspace script names; -C DIR runs as if started in DIR, as in the
+# workspace script.
+#
+# Package layout, in this order:
+#   - the notice line of task-brief (only with --task, only when the plan lacks
+#     sections), then "# Review package: BASE..HEAD" (" -- Task N" under --task)
+#   - ## Commits, ## Files changed
+#   - the plan context: with --task the whole task-brief --context-only output
+#     minus its notice line (it holds the Global Constraints); without --task
+#     the task-brief --constraints-only output, so every package carries the
+#     Global Constraints once when the plan has them
+#   - with --task or --checks, ## Gates red before task 1 (only when the ledger
+#     progress.md has matching lines, copied unchanged) and
+#     ## Checks run by the controller (every check and exit line of the log,
+#     its path, then the log whole when it has 200 lines or fewer, otherwise
+#     its last 200 lines); the log is task-<N>-checks.log or <LABEL>-checks.log
+#   - with --task, ## Implementer report (task-<N>-report.md, whole)
+#   - ## Diff
+# --checks needs no report: it is how the whole-branch review and the fix-diff
+# review get the full-suite output and its excused failures.
+#
+# Exit codes: 2 bad arguments or refs (including --task with --checks, and
+# an OUTFILE that is the plan, its spec, the check log, the report or the
+# ledger, a failed repository lookup, and a workspace failure, both of which
+# include a path containing a newline; nothing is written); 3 HEAD
+# is not a descendant of BASE, or the range is empty; 5 required evidence is
+# missing (with --task, the check log or the report; with --checks, its log).
+# Every refusal happens before the package is written, which is built in a
+# temporary file and moved into place at the end, so a failure leaves no file.
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+if [ "${1:-}" = "-C" ]; then
+  [ -d "${2:-}" ] || { echo "bad -C directory: ${2:-}" >&2; exit 2; }
+  cd "$2"
+  shift 2
+fi
+
+usage() {
+  echo "usage: review-package [-C DIR] [--task N | --checks LABEL] PLAN_FILE BASE HEAD [OUTFILE]" >&2
+  exit 2
+}
+
+task=
+checks=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --task)
+      [ $# -ge 2 ] && [ -n "$2" ] && [ -z "$task" ] || usage
+      task=$2
+      shift 2
+      ;;
+    --checks)
+      [ $# -ge 2 ] && [ -n "$2" ] && [ -z "$checks" ] || usage
+      checks=$2
+      shift 2
+      ;;
+    *) break ;;
+  esac
+done
+{ [ -z "$task" ] || [ -z "$checks" ]; } || { echo "--task and --checks cannot be combined" >&2; exit 2; }
+case "$checks" in
+  "" | final | fix) ;;
+  *) echo "bad --checks label: $checks (final or fix)" >&2; exit 2 ;;
+esac
+
+if [ $# -lt 3 ] || [ $# -gt 4 ]; then
+  usage
+fi
+
+plan=$1
+base=$2
+head=$3
+[ -f "$plan" ] || { echo "no such plan file: $plan" >&2; exit 2; }
+# A bare file name gains ./, so no script or tool it reaches takes it for an
+# option (-x.md) or an awk assignment (a=b.md).
+case "$plan" in */*) ;; *) plan="./$plan" ;; esac
+
+# Invoke via bash rather than direct exec: some extractors strip Unix exec
+# bits when unpacking packages.
+repo=$("${BASH:-bash}" "$here/repo" --with-commit)
+
+git -C "$repo" rev-parse --verify --quiet "$base" >/dev/null || { echo "bad BASE: $base" >&2; exit 2; }
+git -C "$repo" rev-parse --verify --quiet "$head" >/dev/null || { echo "bad HEAD: $head" >&2; exit 2; }
+
+# Range guards (exit 3): a wrong-branch HEAD yields a range that is empty or
+# not rooted at BASE; either would silently produce a bogus review package.
+git -C "$repo" merge-base --is-ancestor "$base" "$head" || { echo "HEAD is not a descendant of BASE: ${base}..${head}" >&2; exit 3; }
+[ "$(git -C "$repo" rev-list --count "${base}..${head}")" -gt 0 ] || { echo "empty commit range: ${base}..${head}" >&2; exit 3; }
+
+dir=$("${BASH:-bash}" "$here/workspace" "$plan") || exit 2
+
+# Evidence guards (exit 5): a package without the controller's output or the
+# implementer's report would let the reviewer judge on assertions.
+log=
+report=
+if [ -n "$task" ]; then
+  log="$dir/task-${task}-checks.log"
+  report="$dir/task-${task}-report.md"
+elif [ -n "$checks" ]; then
+  log="$dir/${checks}-checks.log"
+fi
+if [ -n "$log" ] && [ ! -f "$log" ]; then
+  echo "missing check log: $log" >&2
+  exit 5
+fi
+if [ -n "$report" ] && [ ! -f "$report" ]; then
+  echo "missing implementer report: $report" >&2
+  exit 5
+fi
+
+if [ $# -eq 4 ]; then
+  out=$4
+  # An explicit OUTFILE must not be one of the package's inputs. task-brief
+  # --is-input decides, by the rule its own OUTFILE guard uses: the plan,
+  # every path its Spec line may mean (readable or not), and the paths given
+  # here, each passed as its own argument so no character in a path (a
+  # newline included) can split it.
+  rc=0
+  "${BASH:-bash}" "$here/task-brief" --is-input "$plan" "$out" \
+    "$log" "$report" "$dir/progress.md" || rc=$?
+  case "$rc" in
+    0)
+      echo "review-package: OUTFILE $out is one of the package's inputs (the plan, its spec, the check log, the report or the ledger); name another file" >&2
+      exit 2
+      ;;
+    1) ;;
+    *) exit 2 ;;
+  esac
+else
+  out="$dir/review-$(git -C "$repo" rev-parse --short "$base")..$(git -C "$repo" rev-parse --short "$head").diff"
+fi
+
+tmp=$(mktemp -d "$dir/.review-package.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+
+# The plan context comes from task-brief, so a brief and a package cannot
+# extract differently. A refusal there (unknown task, hiding fence) ends the
+# script with the same code, before anything is written to the output path.
+notice=
+if [ -n "$task" ]; then
+  rc=0
+  "${BASH:-bash}" "$here/task-brief" --context-only "$plan" "$task" > "$tmp/context" || rc=$?
+  [ "$rc" -eq 0 ] || exit "$rc"
+  case "$(head -n 1 "$tmp/context")" in
+    "> Plan sections not found:"*)
+      notice=$(head -n 1 "$tmp/context")
+      tail -n +2 "$tmp/context" > "$tmp/context.rest"
+      mv -f "$tmp/context.rest" "$tmp/context"
+      ;;
+  esac
+else
+  "${BASH:-bash}" "$here/task-brief" --constraints-only "$plan" > "$tmp/context"
+fi
+
+# The ledger's gate-red lines for this package: "Task <N>: gate red" under
+# --task, "Final: gate red" or "Fix: gate red" under --checks.
+gates="$tmp/gates"
+: > "$gates"
+if [ -n "$task" ]; then
+  prefix="Task ${task}: gate red"
+elif [ -n "$checks" ]; then
+  case "$checks" in
+    final) prefix="Final: gate red" ;;
+    *) prefix="Fix: gate red" ;;
+  esac
+else
+  prefix=
+fi
+
+# The workspace script never hands out a workspace whose ledger names another
+# plan; should one turn up anyway, its exemptions are not this plan's. The
+# workspace script judges the ledger, so the two cannot disagree.
+if [ -n "$prefix" ] && [ -f "$dir/progress.md" ]; then
+  owner=$("${BASH:-bash}" "$here/workspace" --ledger-owner "$plan" "$dir/progress.md") || exit 2
+  case "$owner" in
+    foreign*) foreign=${owner#foreign } ;;
+    *) foreign= ;;
+  esac
+  if [ -n "$foreign" ]; then
+    echo "review-package: warning: $dir/progress.md names another plan ($foreign); its gate-red lines are left out" >&2
+  else
+    awk -v p="$prefix" 'index($0, p) == 1' "$dir/progress.md" > "$gates"
+  fi
+fi
+
+{
+  if [ -n "$notice" ]; then
+    printf '%s\n\n' "$notice"
+  fi
+  if [ -n "$task" ]; then
+    echo "# Review package: ${base}..${head} — Task ${task}"
+  else
+    echo "# Review package: ${base}..${head}"
+  fi
+  echo
+  echo "## Commits"
+  echo
+  git -C "$repo" log --oneline "${base}..${head}"
+  echo
+  echo "## Files changed"
+  echo
+  git -C "$repo" diff --stat "${base}..${head}"
+  echo
+  if [ -s "$tmp/context" ]; then
+    cat "$tmp/context"
+    echo
+  fi
+  if [ -s "$gates" ]; then
+    echo "## Gates red before task 1"
+    echo
+    cat "$gates"
+    echo
+  fi
+  if [ -n "$log" ]; then
+    echo "## Checks run by the controller"
+    echo
+    grep -E '^=== (check|exit): ' "$log" || true
+    echo
+    echo "Log: $log"
+    echo
+    if [ "$(wc -l < "$log")" -le 200 ]; then
+      cat "$log"
+    else
+      echo "Last 200 lines:"
+      tail -n 200 "$log"
+    fi
+    echo
+  fi
+  if [ -n "$report" ]; then
+    echo "## Implementer report"
+    echo
+    cat "$report"
+    # A report without a final newline would run into the next heading.
+    if [ -s "$report" ] && [ -n "$(tail -c 1 "$report")" ]; then echo; fi
+    echo
+  fi
+  echo "## Diff"
+  echo
+  git -C "$repo" diff -U10 "${base}..${head}"
+} > "$tmp/package"
+
+mv -f "$tmp/package" "$out"
+
+commits=$(git -C "$repo" rev-list --count "${base}..${head}")
+echo "wrote ${out}: ${commits} commit(s), $(wc -c < "$out" | tr -d ' ') bytes"

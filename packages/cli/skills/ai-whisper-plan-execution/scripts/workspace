@@ -1,0 +1,402 @@
+#!/usr/bin/env bash
+# Ported from the superpowers project (subagent-driven-development v7.0.2, MIT). See LICENSE-superpowers.
+# Resolve and ensure the working-tree directory used for one plan's
+# short-lived artifacts: task briefs, implementer reports, review packages,
+# and the progress ledger. Print the plan directory's absolute path.
+#
+# One directory per plan (.ai-whisper/plan-execution/<plan-basename>/) so a
+# follow-up plan in the same working tree can never read or overwrite another
+# plan's artifacts. A stale ledger misread as current progress makes
+# controllers skip whole task sequences; plan-scoping removes that failure
+# structurally.
+#
+# Basename slugs collide when two plans share a filename (docs/alpha/plan.md
+# vs docs/beta/plan.md), so each workspace records its owning plan's path in
+# a plan-path marker (repo-relative in-repo, absolute outside). A workspace
+# owned by a different plan is skipped and the slug disambiguated with the
+# plan's parent-directory name, then a counter. A workspace is also another
+# plan's when its ledger's first line names a different plan, whatever its
+# marker says, so a foreign ledger is never adopted; each skip because of a
+# ledger is one line on stderr (a skip because the marker names another plan
+# is the ordinary basename collision and stays silent). A ledger's path is
+# resolved literally (under the repository root, ./ and ../ as the
+# filesystem resolves them). In a directory whose marker names this plan it
+# is also resolved under the current directory and read speculatively (./
+# and ../ dropped, and under each directory between the plan and the
+# repository root). Without a marker the current directory is never used,
+# so the verdict is the same wherever the caller stands. A
+# workspace with no marker is adopted for the current plan, so pre-marker
+# workspaces keep resolving, only when its ledger, if it has one, names a
+# file that exists and every existing literal resolution of it is this plan:
+# a name that also resolves to another file, or to nothing, is not adopted.
+# The full rule is at ledger_owner below.
+#
+# The workspace lives in the working tree (not under .git/) because some
+# agent harnesses treat .git/ as a protected path and deny agent writes there,
+# which blocks an implementer subagent from writing its report file. A
+# self-ignoring .gitignore at .ai-whisper/plan-execution/ keeps every plan's
+# workspace out of `git status` and out of accidental commits without
+# modifying any tracked file.
+#
+# Single source of truth for the workspace location, so the other
+# plan-execution scripts cannot drift to different directories.
+#
+# The repository is the current directory's (see the repo script). -C DIR runs
+# as if started in DIR, the way git -C does: a caller working on another
+# checkout or worktree needs no `cd DIR ;` prefix, a compound that harnesses
+# cannot allowlist because DIR differs on every run.
+#
+# Usage: workspace [-C DIR] PLAN_FILE
+#        workspace [-C DIR] --ledger-owner PLAN_FILE LEDGER_FILE
+# --ledger-owner creates nothing and prints whose ledger LEDGER_FILE is, by
+# the rule this script picks workspaces with: "own", "foreign <path>" or
+# "none" (see ledger_owner below). review-package asks it, so the two
+# scripts cannot judge a ledger differently.
+# Exit codes: 2 usage, a missing plan, no git working tree, or a newline in
+# the plan path, the current directory, the repository path or the plan's
+# directory (as typed or physically, through symlinks); 1 a filesystem
+# failure (a workspace directory or marker that cannot be created or read)
+# or no free workspace name, with one message and no retry.
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+if [ "${1:-}" = "-C" ]; then
+  [ -d "${2:-}" ] || { echo "bad -C directory: ${2:-}" >&2; exit 2; }
+  cd "$2"
+  shift 2
+fi
+
+mode=dir
+if [ "${1:-}" = "--ledger-owner" ]; then
+  mode=owner
+  shift
+fi
+if { [ "$mode" = dir ] && [ $# -ne 1 ]; } || { [ "$mode" = owner ] && [ $# -ne 2 ]; }; then
+  echo "usage: workspace [-C DIR] PLAN_FILE" >&2
+  echo "       workspace [-C DIR] --ledger-owner PLAN_FILE LEDGER_FILE" >&2
+  exit 2
+fi
+
+plan=$1
+[ -f "$plan" ] || { echo "no such plan file: $plan" >&2; exit 2; }
+# A bare file name gains ./, so basename, dirname and awk never take it for
+# an option (-x.md) or an assignment (a=b.md).
+case "$plan" in */*) ;; *) plan="./$plan" ;; esac
+
+# The ledger rule below passes paths through line lists, and the marker and
+# the printed workspace path through command substitution, which strips a
+# trailing newline. Rather than misjudge such a path, refuse it up front,
+# before anything is written.
+nl='
+'
+no_newline() {
+  case "$2" in
+    *"$nl"*)
+      echo "workspace: paths containing a newline are not supported ($1)" >&2
+      exit 2
+      ;;
+  esac
+}
+# Physical directory $2 (pwd -P after cd) into the variable named $1,
+# byte-exact: the x keeps a trailing newline from command substitution.
+# Fails when the directory cannot be entered.
+physical_dir() {
+  local _pd
+  _pd=$(CDPATH='' cd -- "$2" && pwd -P && printf x) || return 1
+  _pd=${_pd%x}
+  printf -v "$1" '%s' "${_pd%"$nl"}"
+}
+no_newline "the plan path" "$plan"
+no_newline "the current directory" "$PWD"
+physical_dir cwd_phys . || exit 2
+no_newline "the current directory" "$cwd_phys"
+
+slug=$(basename "$plan" .md)
+[ -n "$slug" ] && [ "$slug" != "." ] && [ "$slug" != ".." ] \
+  || { echo "cannot derive a workspace name from: $plan" >&2; exit 2; }
+
+# Physical path, spelled the way pwd -P spells the plan path below: on Git
+# Bash, rev-parse prints a drive-letter path while pwd prints /c/..., and the
+# repo-relative marker check needs both in the same form. Two steps, so a
+# failing repo script stops this one instead of handing cd an empty path.
+# Invoke via bash rather than direct exec: some extractors strip Unix exec
+# bits when unpacking packages.
+# repo refuses a root containing a newline; the x keeps the capture
+# byte-exact all the same, and the physical root is checked again.
+toplevel=$("${BASH:-bash}" "$here/repo" && printf x)
+toplevel=${toplevel%x}
+toplevel=${toplevel%"$nl"}
+no_newline "the repository path" "$toplevel"
+physical_dir root "$toplevel" || exit 2
+no_newline "the repository path" "$root"
+base="$root/.ai-whisper/plan-execution"
+
+# Normalize the plan path (physical directory, so relative/absolute/../
+# spellings of one plan compare equal) and express it as the marker value:
+# repo-relative when the plan lives under the repo root, absolute otherwise.
+# Fails when the path's directory does not exist.
+plan_id_of() {
+  local d
+  d=$(CDPATH='' cd -- "$(dirname "$1")" 2>/dev/null && pwd -P) || return 1
+  d="$d/$(basename "$1")"
+  case "$d" in
+    "$root"/*) printf '%s\n' "${d#"$root"/}" ;;
+    *)         printf '%s\n' "$d" ;;
+  esac
+}
+# The plan path itself is newline-free (checked above), so dirname's answer
+# is too; its physical target (through a symlink) may not be, so it is
+# captured byte-exactly and checked. plan_id_of then works only on
+# newline-free values.
+physical_dir plan_dir "$(dirname "$plan")" || exit 2
+no_newline "the plan's directory" "$plan_dir"
+plan_abs="$plan_dir/$(basename "$plan")"
+plan_id=$(plan_id_of "$plan")
+
+# Ledger ownership. Every comparison below is on fixed strings: quoted
+# patterns and -ef, never a regex or glob built from a path.
+
+# $1 with surrounding backticks or quotes removed, or a Markdown link's
+# target; printed only when something is left.
+unwrap() {
+  local c=$1 q
+  case "$c" in
+    "["*"]("*")") c=${c#*"]("}; c=${c%")"} ;;
+    \`*\` | \"*\" | \'*\')
+      q=${c%"${c#?}"}
+      if [ "${#c}" -ge 2 ] && [ "${c#"${c%?}"}" = "$q" ]; then c=${c#?}; c=${c%?}; fi
+      ;;
+  esac
+  if [ -n "$c" ]; then printf '%s\n' "$c"; fi
+}
+
+# The paths a ledger's first line may name ("# Plan-execution ledger — plan:
+# <path>"), one per line: the text after "plan:" trimmed, that text without
+# one trailing " (...)" note, and its first whitespace-delimited word, each
+# unwrapped. Nothing when there is no ledger or no ledger title; fails when
+# the ledger exists but cannot be read.
+ledger_candidates() {
+  local first= r
+  [ -f "$1" ] || return 0
+  [ -r "$1" ] || return 1
+  IFS= read -r first < "$1" || true
+  first=${first%$'\r'}
+  case "$first" in
+    "#"*"plan:"*) r=${first#*plan:} ;;
+    *) return 0 ;;
+  esac
+  r=${r#"${r%%[![:space:]]*}"}
+  r=${r%"${r##*[![:space:]]}"}
+  if [ -z "$r" ]; then return 0; fi
+  unwrap "$r"
+  case "$r" in *" ("*")") unwrap "${r%" ("*}" ;; esac
+  unwrap "${r%%[[:space:]]*}"
+}
+
+# $1 with its leading ./ and ../ segments dropped.
+strip_dots() {
+  local s=$1
+  while :; do
+    case "$s" in
+      ./*) s=${s#./} ;;
+      ../*) s=${s#../} ;;
+      *) break ;;
+    esac
+  done
+  printf '%s\n' "$s"
+}
+
+# The literal resolutions of candidate $1, one per line: ~/ expanded under
+# $HOME (nothing when HOME is unset or empty); an absolute path itself;
+# otherwise under the repository root and, only when $2 is non-empty (a
+# marker names this plan), under the current directory, with ./ and ../
+# resolved as the filesystem resolves them. Without a marker the current
+# directory is never used, so the verdict cannot depend on where the caller
+# stands.
+literal_paths() {
+  case "$1" in
+    "~/"*)
+      # A HOME holding a newline would split in the line list: no resolution.
+      case "${HOME:-}" in "" | *"$nl"*) ;; *) printf '%s\n' "$HOME/${1#"~/"}" ;; esac
+      ;;
+    /*) printf '%s\n' "$1" ;;
+    *)
+      printf '%s\n' "$root/$1"
+      if [ -n "${2:-}" ]; then printf '%s\n' "$PWD/$1"; fi
+      ;;
+  esac
+}
+
+# The speculative resolutions of relative candidate $1, one per line, used
+# only under a marker naming this plan and only to find the plan itself:
+# the candidate under the root with leading ./ and ../ dropped, and, for a
+# path of at least two components (./ and ../ dropped), the candidate under
+# every directory from the plan file's own up to the repository root (a
+# ledger written from a subdirectory). A bare file name under the plan's own
+# directory would be the plan whatever the ledger meant, so it is not tried.
+speculative_paths() {
+  local d=$plan_dir
+  case "$1" in "~/"* | /*) return 0 ;; esac
+  printf '%s\n' "$root/$(strip_dots "$1")"
+  case "$(strip_dots "$1")" in */*) ;; *) return 0 ;; esac
+  while :; do
+    printf '%s\n' "$d/$1"
+    case "$d" in
+      "$root"/*) d=$(dirname "$d") ;;
+      *) break ;;
+    esac
+  done
+}
+
+# True when directory $1 holds a plan-path marker naming this plan. The
+# script writes markers itself, so a matching one is trusted.
+marker_matches() {
+  local m
+  [ -f "$1/plan-path" ] || return 1
+  m=$(cat "$1/plan-path" 2>/dev/null) || return 1
+  [ "$m" = "$plan_id" ]
+}
+
+# Whose ledger $1 is: "own", "foreign <path>" or "none" (no ledger title);
+# fails, with one message, when the ledger cannot be read. The ledger's
+# directory's marker is read here, for both the workspace pick and
+# --ledger-owner, so the two cannot judge one ledger differently. An existing
+# literal resolution (see literal_paths) is a file, never a directory.
+# With a marker naming this plan (written by this script, so trusted):
+#  1. Some literal or speculative resolution is the plan file (-ef): own.
+#  2. Otherwise some literal resolution exists: another plan's, foreign.
+#  3. Otherwise nothing it names exists, as when the ledger was written from
+#     the repository's parent directory: own only when the plan's physical
+#     path ends with "/" plus a relative candidate (./ and ../ dropped) of at
+#     least two whole components. Never the other way round, and a missing
+#     absolute or ~/ path is foreign.
+# With no marker nothing vouches for the directory: own only when at least
+# one literal resolution exists and every one that exists is the plan file.
+# One that is another file makes it foreign even when another is the plan
+# (ambiguous, so refused), and so does no existing literal resolution.
+# Speculative resolutions and the current directory are never used without
+# a marker, so a ledger written from a subdirectory with a path relative to
+# it is not adopted.
+ledger_owner() {
+  local cands c p s marked= found= other=
+  cands=$(ledger_candidates "$1") \
+    || { echo "workspace: cannot read $1" >&2; return 1; }
+  cands=$(printf '%s\n' "$cands" | awk '!seen[$0]++') || return 1
+  if [ -z "$cands" ]; then echo none; return 0; fi
+  if marker_matches "$(dirname "$1")"; then marked=1; fi
+  while IFS= read -r c; do
+    while IFS= read -r p; do
+      [ -n "$p" ] && [ -f "$p" ] || continue
+      if [ "$p" -ef "$plan" ]; then found=1; elif [ -z "$other" ]; then other=$c; fi
+    done <<EOF
+$(literal_paths "$c" "$marked")
+EOF
+  done <<EOF
+$cands
+EOF
+  if [ -z "$marked" ]; then
+    if [ -n "$found" ] && [ -z "$other" ]; then echo own; return 0; fi
+    echo "foreign ${other:-$(printf '%s\n' "$cands" | head -n 1)}"
+    return 0
+  fi
+  if [ -n "$found" ]; then echo own; return 0; fi
+  while IFS= read -r c; do
+    while IFS= read -r p; do
+      if [ -n "$p" ] && [ -e "$p" ] && [ "$p" -ef "$plan" ]; then echo own; return 0; fi
+    done <<EOF
+$(speculative_paths "$c")
+EOF
+  done <<EOF
+$cands
+EOF
+  if [ -n "$other" ]; then echo "foreign $other"; return 0; fi
+  while IFS= read -r c; do
+    case "$c" in "~/"* | /*) continue ;; esac
+    s=$(strip_dots "$c")
+    case "$s" in */*) ;; *) continue ;; esac
+    case "$plan_abs" in *"/$s") echo own; return 0 ;; esac
+  done <<EOF
+$cands
+EOF
+  echo "foreign $(printf '%s\n' "$cands" | head -n 1)"
+}
+
+if [ "$mode" = owner ]; then
+  verdict=$(ledger_owner "$2") || exit 1
+  printf '%s\n' "$verdict"
+  exit 0
+fi
+
+# A filesystem failure is not a collision: trying the next name could only
+# fail the same way, so stop at once.
+die() {
+  echo "workspace: $1" >&2
+  exit 1
+}
+
+# True when the workspace at $1 is (or becomes) this plan's: an existing
+# marker must name this plan, and so must the first line of a ledger
+# (progress.md) already there; a missing marker means a new workspace or a
+# pre-marker legacy one, and either way the plan claims it by writing one.
+# False only when the directory belongs to another plan, which is then left
+# untouched. Called as an if condition, where set -e is off, so every
+# failure exits by hand.
+owns() {
+  local marker owner
+  if [ -e "$1/plan-path" ]; then
+    marker=$(cat "$1/plan-path" 2>/dev/null) || die "cannot read $1/plan-path"
+    [ "$marker" = "$plan_id" ] || return 1
+  fi
+  if [ -e "$1/progress.md" ]; then
+    # owns runs as a condition, where set -e is off: every outcome is
+    # checked by hand, so a failure can never read as "own".
+    owner=$(ledger_owner "$1/progress.md") || exit 1
+    case "$owner" in
+      own) ;;
+      foreign*)
+        echo "workspace: skipping $1: its ledger names another plan (${owner#foreign })" >&2
+        return 1
+        ;;
+      none)
+        # Under a matching marker a ledger with no title is still this
+        # plan's; with no marker there is no sign whose files these are.
+        if [ ! -e "$1/plan-path" ]; then
+          echo "workspace: skipping $1: it has no plan-path marker and its ledger names no plan" >&2
+          return 1
+        fi
+        ;;
+      *) die "unexpected ledger verdict for $1/progress.md: $owner" ;;
+    esac
+  fi
+  if [ ! -e "$1/plan-path" ]; then
+    mkdir -p "$1" 2>/dev/null || die "cannot create the workspace directory $1"
+    printf '%s\n' "$plan_id" 2>/dev/null > "$1/plan-path" \
+      || die "cannot write $1/plan-path"
+  fi
+}
+
+dir="$base/$slug"
+if ! owns "$dir"; then
+  parent=$(basename "$plan_dir")
+  dir="$base/$slug-$parent"
+  if ! owns "$dir"; then
+    n=2
+    while ! owns "$base/$slug-$parent-$n"; do
+      n=$((n + 1))
+      [ "$n" -le 99 ] || die "no free workspace name for $plan_id under $base"
+    done
+    dir="$base/$slug-$parent-$n"
+  fi
+fi
+
+# Create-only: a repo may commit its own .gitignore here (e.g. to version
+# progress.md ledgers); overwriting it would revert that on every run.
+[ -e "$base/.gitignore" ] || printf '*\n' > "$base/.gitignore"
+
+# On Windows (Git Bash, MSYS2, Cygwin) print a drive-letter path (C:/...)
+# rather than /c/... or /tmp/...: the caller may be PowerShell or another native
+# tool, which can't resolve MSYS paths, and bash accepts this form too.
+# Only the printed path changes; the plan-path markers above keep pwd -P's
+# spelling, so existing workspaces still match their plans.
+CDPATH='' cd -- "$dir"
+if command -v cygpath >/dev/null 2>&1; then cygpath -m "$PWD"; else pwd; fi

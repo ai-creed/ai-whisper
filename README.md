@@ -85,7 +85,7 @@ pnpm install
 pnpm build
 ```
 
-Install the bundled agent skills once (they let the agents verify, kick off, and report on workflows). This also installs `ai-whisper-code-review`, the skill workflow code-review handoffs use to evaluate agent-written code, `ai-whisper-plan-execution`, the skill plan-execution handoffs use to structure how the implementer executes an approved plan, and `writing-implementation-plans`, the skill plan-writing handoffs use to write and review an implementation plan against its spec:
+Install the bundled agent skills once (they let the agents verify, kick off, and report on workflows). This also installs `ai-whisper-code-review`, the skill workflow code-review handoffs use to evaluate agent-written code, `ai-whisper-plan-execution`, the skill plan-execution handoffs use to run an approved plan task by task, with checks run by the builder itself, a review of every task against the spec, and a whole-branch review before the hand-over, and `writing-implementation-plans`, the skill plan-writing handoffs use to write and review an implementation plan against its spec:
 
 ```bash
 whisper skill install

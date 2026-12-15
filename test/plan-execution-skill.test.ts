@@ -1,10 +1,17 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { runSkillInstall } from "../packages/cli/src/commands/skill/install.ts";
+import { git, makeRepo } from "./helpers/plan-execution.ts";
 
 // ESM-correct repo root (matches code-review-skill.test.ts; no __dirname).
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -32,59 +39,287 @@ function copyRealSkills(): string {
 	return join(dest, "skills");
 }
 
-describe("ai-whisper-plan-execution skill content", () => {
-	const txt = readFileSync(planExecSkill, "utf8");
+const skillDir = join(sourceSkillsDir, "ai-whisper-plan-execution");
+const norm = (s: string) => s.replace(/\s+/g, " ");
+const file = (rel: string) => norm(readFileSync(join(skillDir, rel), "utf8"));
 
-	it("source SKILL.md exists and names itself in frontmatter", () => {
-		expect(existsSync(planExecSkill)).toBe(true);
-		expect(txt).toMatch(/^name:\s*ai-whisper-plan-execution\s*$/m);
-	});
+describe("ai-whisper-plan-execution SKILL.md", () => {
+	const raw = readFileSync(planExecSkill, "utf8");
+	const txt = norm(raw);
+	/** Text of one `## ` section, heading included, whitespace-normalized. */
+	const section = (title: string) => {
+		const start = raw.indexOf(`\n## ${title}\n`);
+		const next = raw.indexOf("\n## ", start + 1);
+		return start < 0 ? "" : norm(raw.slice(start, next < 0 ? undefined : next));
+	};
 
-	it("description gates to the implementer inside an autonomous workflow", () => {
-		const desc = txt.split("\n").find((l) => l.startsWith("description:")) ?? "";
+	it("version is 1.0.0", () => {
+		expect(raw).toMatch(/^name:\s*ai-whisper-plan-execution\s*$/m);
+		expect(raw).toMatch(/^version:\s*1\.0\.0\s*$/m);
+		const desc =
+			raw.split("\n").find((l) => l.startsWith("description:")) ?? "";
 		expect(desc).toMatch(/autonomous workflow/i);
-		expect(desc).toMatch(/implementation plan|plan-execution/i);
+		expect(desc).toMatch(/implementation plan/i);
 		expect(desc).toMatch(/implementer/i);
+		expect(txt).toContain("Ported from the superpowers project");
 	});
 
-	it("mandates superpowers:subagent-driven-development when available", () => {
-		expect(txt).toContain("superpowers:subagent-driven-development");
-		expect(txt).toMatch(/MUST invoke/);
+	it("no file in the skill names a forbidden string", () => {
+		const walk = (dir: string): string[] =>
+			readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+				e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)],
+			);
+		const files = walk(skillDir);
+		expect(files.length).toBeGreaterThan(15);
+		for (const f of files) {
+			const t = readFileSync(f, "utf8");
+			for (const bad of ["superpowers:", "ai-cortex", "local-docs"]) {
+				expect(t.includes(bad), `${f} contains ${bad}`).toBe(false);
+			}
+		}
 	});
 
-	it("defines the built-in fallback protocol and forbids parallel dispatch", () => {
-		expect(txt).toMatch(/built-in minimal protocol/i);
-		expect(txt).toMatch(/Never dispatch implementation subagents in parallel/i);
+	it("chooses the path by tool presence, not harness name", () => {
+		expect(txt).toContain("subagent tool");
+		expect(txt).toContain("never by the harness's name");
+		expect(txt).toContain("`spawn_agent`");
+		expect(txt).toMatch(/Agent\/Task tool/);
+		const harness = /(Claude Code|Codex|agy|Cursor|Antigravity)/;
+		const lacks =
+			/(no subagent|not have subagent|lacks? subagent|without subagent|do(es)? not[^.]*subagent)/i;
+		for (const sentence of txt.split(/(?<=[.!?])\s/)) {
+			expect(harness.test(sentence) && lacks.test(sentence), sentence).toBe(
+				false,
+			);
+		}
 	});
 
-	it("carries the model table with both invariants and no versioned model names", () => {
-		expect(txt).toContain("reviewer tier ≥ implementer tier");
-		expect(txt).toMatch(/2nd failed review/);
-		expect(txt).not.toMatch(/claude-(opus|sonnet|haiku)-\d/);
+	it("SKILL.md setup has the pre-flight scan and the baseline run", () => {
+		const i = (s: string) => txt.indexOf(s);
+		expect(i("references/preflight.md")).toBeGreaterThan(-1);
+		expect(txt).toContain("not optional");
+		expect(txt).toContain("baseline");
+		const baselineRun = "`scripts/run-check PLAN_FILE baseline '<command>'`";
+		expect(i(baselineRun)).toBeGreaterThan(-1);
+		expect(i(baselineRun)).toBeLessThan(i("**Record the starting commit**"));
+		expect(txt).toContain("Build base");
+		expect(i("references/preflight.md")).toBeLessThan(
+			i("**Record the starting commit**"),
+		);
+		expect(txt).toContain("references/resuming.md");
 	});
 
-	it("defines the inline escape with mandatory mode disclosure", () => {
-		expect(txt).toContain("≤2 tasks");
-		expect(txt).toMatch(/name the execution mode/i);
+	it("SKILL.md has the seven loop steps in order and no batching", () => {
+		const labels = [
+			"**Record the starting commit**",
+			"**Build the brief**",
+			"**Handle the report**",
+			"**Run the checks**",
+			"**Build the review package**",
+			"**Fix loop**",
+			"**Complete the task**",
+		];
+		const at = labels.map((l) => txt.indexOf(l));
+		for (const p of at) expect(p).toBeGreaterThan(-1);
+		expect([...at].sort((a, b) => a - b)).toEqual(at);
+		expect(txt).toContain("never in parallel");
+		expect(txt).toContain("Tasks are never batched");
+		expect(txt).toContain("including one the controller did itself");
+		for (const ref of [
+			"implementer-prompt.md",
+			"task-reviewer-prompt.md",
+			"references/handling-reports.md",
+			"references/cannot-verify.md",
+			"references/fix-loop.md",
+			"references/final-review.md",
+		]) {
+			expect(txt).toContain(ref);
+		}
 	});
 
-	it("lists all three execution-mode strings", () => {
-		expect(txt).toContain("subagent-driven (superpowers)");
-		expect(txt).toContain("subagent-driven (built-in protocol)");
-		expect(txt).toContain("inline (");
-	});
-
-	it("keeps Path B non-blocking for harnesses without subagent dispatch", () => {
-		// The phrase hard-wraps after "your" (lines 99-100: "...changes your\n
-		// handback"), so match against a whitespace-normalized copy.
-		const norm = (s: string) => s.replace(/\s+/g, " ");
-		expect(norm(txt)).toMatch(
-			/nothing in this skill blocks or changes your handback/i,
+	it("SKILL.md says how to run the scripts", () => {
+		for (const s of [
+			"scripts/workspace",
+			"scripts/task-brief",
+			"scripts/run-check",
+			"scripts/review-package",
+		]) {
+			expect(txt).toContain(s);
+		}
+		expect(txt).toContain("the folder this file was loaded from");
+		expect(txt).toContain("subagents read the files they produce");
+		expect(txt).toMatch(
+			/cannot be found[^.]*copy the task text out of the plan unchanged/,
 		);
 	});
 
-	it("keeps the workflow prompt authoritative", () => {
-		expect(txt).toMatch(/workflow prompt is authoritative/i);
+	it("SKILL.md keeps the plugin's controller rules", () => {
+		for (const s of [
+			"one todo per task",
+			"trust the ledger and `git log`",
+			"Never poll a waiting subagent with short timeouts, and never sit in one open-ended wait",
+			"five to ten minutes",
+			"finished without reporting",
+			"Task <N>: implementer <agent identity>",
+			"A review is accepted only when it has both verdicts: spec compliance and task quality",
+			"self-review never replaces",
+			"again before every round",
+			"Never move to the next task while the review has an open Critical or Important finding that is neither fixed nor parked with a ruling at the cap",
+			"Task <N>: complete (commits <base7>..<head7>, review clean)",
+			"Ruling: <what you decided> — <why> — <what it costs if wrong>",
+			"as files",
+		]) {
+			expect(txt, s).toContain(s);
+		}
+		// the rules sit in the loop, not after it
+		const loop = txt.slice(
+			txt.indexOf("### The task loop"),
+			txt.indexOf("### Evidence"),
+		);
+		expect(loop).toContain("both verdicts");
+		expect(loop).toContain("neither fixed nor parked");
+		expect(loop).toContain("implementer <agent identity>");
+		expect(loop).toContain("Dispatch rules");
+	});
+
+	it("SKILL.md acts on what the reports say", () => {
+		const loop = txt.slice(
+			txt.indexOf("### The task loop"),
+			txt.indexOf("### Evidence"),
+		);
+		expect(loop).toMatch(/could not read the spec[^.]*failed dispatch/);
+		expect(loop).toMatch(/departures[^.]*copied to the ledger/i);
+		expect(txt).toContain("decided by reviewer finding");
+	});
+
+	it("SKILL.md evidence rules", () => {
+		expect(txt).toContain("only green goes to review");
+		expect(txt).toContain("A check the task itself names is never excused");
+		expect(txt).toContain("red — failures present before task 1 only");
+		expect(txt).toContain("never called green");
+		expect(txt).toMatch(/every failure[^.]*is on (that|the baseline) list/);
+		expect(txt).toMatch(
+			/full suite[^.]*after the last task[^.]*before the whole-branch review[^.]*again after the last fix/,
+		);
+		expect(txt).toContain("review-package --checks final");
+	});
+
+	it("SKILL.md keeps the operational stops apart from the spec stop", () => {
+		expect(txt).toContain("**Operational stops**");
+		expect(txt).toContain("**Plan and spec stops**");
+		expect(txt).toContain("irreversible or destructive");
+		expect(txt).toContain("security-sensitive");
+		expect(txt).toContain("outside the working tree");
+		expect(txt).toContain("is not consent");
+		const ops = txt.indexOf("**Operational stops**");
+		const spec = txt.indexOf("**Plan and spec stops**");
+		for (const s of [
+			"irreversible or destructive",
+			"security-sensitive",
+			"outside the working tree",
+		]) {
+			expect(txt.indexOf(s)).toBeGreaterThan(ops);
+			expect(txt.indexOf(s)).toBeLessThan(spec);
+		}
+	});
+
+	it("SKILL.md departures list has four fields", () => {
+		expect(txt).toContain("Departures from the plan");
+		for (const f of [
+			"the plan task and step",
+			"the spec requirement",
+			"what was built instead",
+			"who decided",
+		]) {
+			expect(txt).toContain(f);
+		}
+	});
+
+	it("SKILL.md fix-round procedure", () => {
+		const s = txt.slice(
+			txt.indexOf("### Fix rounds"),
+			txt.indexOf("### No subagent tool"),
+		);
+		expect(s).toContain("whole fix diff");
+		expect(s).toContain("what else the change touches");
+		expect(s).toContain("new design");
+		expect(s).toContain("once more");
+		expect(s).toContain(
+			"new commits on top of that base; never amend or rebase the reviewed commits",
+		);
+		expect(s).toContain("review-package --checks fix");
+		expect(s).toContain(
+			"If every finding was rejected there is no fix diff: build no package, dispatch no reviewer",
+		);
+		expect(s).toContain("is not applied");
+	});
+
+	it("SKILL.md inline path", () => {
+		const s = txt.slice(
+			txt.indexOf("### No subagent tool"),
+			txt.indexOf("### Models"),
+		);
+		expect(s).toContain("self-review pass");
+		expect(s).toContain("Coverage table");
+		expect(s).toContain("plan order");
+	});
+
+	it("SKILL.md model table", () => {
+		expect(raw).toContain(
+			"| Role | Tier | Claude Code example | Codex example |",
+		);
+		expect(raw).toContain(
+			"| Task implementer | standard | `sonnet` | the session's model (or GPT-6.2-Sol), medium reasoning |",
+		);
+		for (const role of [
+			"Per-task reviewer and re-reviewer",
+			"Whole-branch reviewer",
+			"Fix-diff reviewer",
+		]) {
+			expect(raw).toContain(
+				`| ${role} | strongest | \`opus\` | GPT-6.3-Astra, high reasoning |`,
+			);
+		}
+		expect(txt).toContain('fork_turns="none"');
+		expect(txt).toContain("never below its implementer's tier");
+		expect(txt).toContain("second failed review");
+		expect(txt).not.toMatch(/haiku/i);
+		expect(txt).not.toMatch(/claude-(opus|sonnet|haiku)-\d/);
+	});
+
+	it("workflow-only rules sit in one section", () => {
+		expect(raw.match(/^## Workflow-only rules$/gm)?.length).toBe(1);
+		const wf = section("Workflow-only rules");
+		for (const s of [
+			"CANNOT PROCEED",
+			"the spec cannot be met as written",
+			"a fix needs a new design",
+			"No human will answer",
+			"Execution mode: subagent-driven",
+			"Execution mode: inline (<reason>)",
+			"Departures from the plan",
+			"Minor findings left unfixed",
+			"the fix diff was reviewed",
+			"no fix diff because every finding was rejected",
+			"reported as red",
+			"the action, the plan task and step that call for it, and what is already committed",
+		]) {
+			expect(wf).toContain(s);
+		}
+		const body = raw.slice(raw.indexOf("\n---", 4));
+		const outside = norm(
+			body
+				.replace(
+					raw.slice(
+						raw.indexOf("\n## Workflow-only rules\n"),
+						raw.indexOf("\n## Output\n"),
+					),
+					"",
+				)
+				.replace(raw.slice(raw.indexOf("\n## Examples\n")), ""),
+		);
+		expect(outside).not.toContain("CANNOT PROCEED");
+		expect(outside).not.toMatch(/hand(s|ed|ing)?[ -]?back/i);
 	});
 });
 
@@ -113,9 +348,539 @@ describe("ai-whisper-plan-execution skill build + install", () => {
 			[".cursor", "skills"],
 			[".gemini", "config", "skills"],
 		]) {
+			const installed = join(home, ...dir, "ai-whisper-plan-execution");
+			expect(existsSync(join(installed, "SKILL.md"))).toBe(true);
+			// prompts, references and the licence arrive unchanged
+			for (const rel of [...PORTED, "LICENSE-superpowers"]) {
+				const at = join(installed, rel);
+				expect(existsSync(at), `${dir.join("/")}/${rel}`).toBe(true);
+				expect(readFileSync(at, "utf8"), rel).toBe(
+					readFileSync(join(skillDir, rel), "utf8"),
+				);
+			}
+		}
+	});
+
+	it("installed scripts run from the claude and codex skill dirs", async () => {
+		const bundled = copyRealSkills();
+		const home = mkdtempSync(join(tmpdir(), "aiw-planexec-home-"));
+		await runSkillInstall({
+			target: "all",
+			fakeHome: home,
+			bundledSkillsDir: bundled,
+		});
+		for (const dir of [
+			[".claude", "skills"],
+			[".codex", "skills"],
+		]) {
+			const scripts = join(
+				home,
+				...dir,
+				"ai-whisper-plan-execution",
+				"scripts",
+			);
+			for (const s of [
+				"repo",
+				"workspace",
+				"task-brief",
+				"review-package",
+				"run-check",
+			]) {
+				expect(existsSync(join(scripts, s)), `${dir.join("/")}/${s}`).toBe(
+					true,
+				);
+			}
+			const repo = makeRepo();
+			const sh = (cmd: string, args: string[]) =>
+				execFileSync(cmd, args, { cwd: repo, encoding: "utf8" });
+			const base = git(repo, "rev-parse", "HEAD").trim();
+			const ws = sh("bash", [
+				join(scripts, "workspace"),
+				"docs/plan.md",
+			]).trim();
+			expect(ws).toBe(join(repo, ".ai-whisper", "plan-execution", "plan"));
 			expect(
-				existsSync(join(home, ...dir, "ai-whisper-plan-execution", "SKILL.md")),
+				sh("bash", [join(scripts, "task-brief"), "docs/plan.md", "3"]),
+			).toContain("task-3-brief.md");
+			expect(
+				sh("bash", [
+					join(scripts, "run-check"),
+					"docs/plan.md",
+					"3",
+					"echo ok",
+				]),
+			).toContain("check exit 0");
+			writeFileSync(join(ws, "task-3-report.md"), "report\n");
+			writeFileSync(join(repo, "a.txt"), "a\n");
+			git(repo, "add", "a.txt");
+			git(repo, "commit", "-q", "-m", "task");
+			expect(
+				sh("bash", [
+					join(scripts, "review-package"),
+					"--task",
+					"3",
+					"docs/plan.md",
+					base,
+					"HEAD",
+				]),
+			).toMatch(/^wrote .+: 1 commit\(s\)/);
+		}
+	});
+
+	it("docs describe the new behaviour", () => {
+		const agents = readFileSync(join(repoRoot, "AGENTS.md"), "utf8");
+		expect(agents).toContain(
+			"for the task loop, the checks, the reviews and model allocation",
+		);
+		expect(agents).not.toContain("for fan-out structure and model allocation");
+		const readme = readFileSync(join(repoRoot, "README.md"), "utf8");
+		expect(readme).toContain(
+			"the skill plan-execution handoffs use to run an approved plan task by task",
+		);
+		expect(readFileSync(join(repoRoot, "packages/cli/README.md"), "utf8")).toBe(
+			readme,
+		);
+		const changelog = readFileSync(join(repoRoot, "CHANGELOG.md"), "utf8");
+		const unreleased = changelog.slice(
+			changelog.indexOf("## [Unreleased]"),
+			changelog.indexOf("## [0.22.0]"),
+		);
+		expect(unreleased).toContain("ai-whisper-plan-execution");
+		expect(unreleased).toContain("1.0.0");
+	});
+});
+
+const PORTED = [
+	"implementer-prompt.md",
+	"task-reviewer-prompt.md",
+	"re-review-prompt.md",
+	"references/preflight.md",
+	"references/handling-reports.md",
+	"references/fix-loop.md",
+	"references/final-review.md",
+	"references/resuming.md",
+	"references/cannot-verify.md",
+];
+
+describe("ported prompts and references", () => {
+	it("carries the MIT notice and a provenance line", () => {
+		const lic = file("LICENSE-superpowers");
+		expect(lic).toContain("MIT License");
+		expect(lic).toContain("Copyright (c) 2025 Jesse Vincent");
+		expect(lic).toContain("Permission is hereby granted, free of charge");
+		for (const rel of PORTED)
+			expect(file(rel)).toContain("Ported from the superpowers project");
+	});
+
+	it("ported files name no forbidden string, old path or old script", () => {
+		for (const rel of PORTED) {
+			const t = file(rel);
+			for (const bad of [
+				"superpowers:",
+				"ai-cortex",
+				"local-docs",
+				".superpowers",
+				"sdd-workspace",
+				"sdd-repo",
+				"human partner",
+				"finishing-a-development-branch",
+				"using-git-worktrees",
+				"requesting-code-review",
+			]) {
+				expect(t, `${rel} contains ${bad}`).not.toContain(bad);
+			}
+		}
+	});
+
+	it("ported files carry no batching rule", () => {
+		expect(existsSync(join(skillDir, "references/batching.md"))).toBe(false);
+		for (const rel of PORTED) expect(file(rel)).not.toMatch(/batch/i);
+	});
+
+	it("reviewer prompt puts the spec first", () => {
+		const t = file("task-reviewer-prompt.md");
+		expect(t).toContain(
+			"Judge the work against the spec first, then against the plan",
+		);
+		expect(t).toContain("is always blocking");
+		expect(t).toContain("never Minor");
+		expect(t).toContain('"The plan mandates this" is not a reason to pass it');
+		expect(t).not.toContain("the human decides");
+	});
+
+	it("reviewer prompt demands a failing counterexample per test", () => {
+		const t = file("task-reviewer-prompt.md");
+		expect(t).toContain(
+			"For each test the task added or changed, state what wrong implementation would make it fail",
+		);
+		expect(t).toContain("Rejects");
+		expect(t).toContain(
+			"A test that cannot fail for the named wrong implementation is a blocking finding",
+		);
+		expect(t).toContain("Checks run by the controller");
+	});
+
+	it("prompts send the subagent to the spec file", () => {
+		for (const rel of ["implementer-prompt.md", "task-reviewer-prompt.md"]) {
+			const t = file(rel);
+			expect(t).toContain(
+				"Open the spec at the path the brief gives and read the parts your coverage rows cite",
+			);
+			expect(t).toContain("If you cannot read the spec, say so in your report");
+		}
+	});
+
+	it("implementer report has Departures and Skipped steps", () => {
+		const t = file("implementer-prompt.md");
+		expect(t).toContain("**Departures**");
+		expect(t).toContain("build what the spec requires");
+		expect(t).toContain("**Skipped steps**");
+		expect(t).toContain("Edit/Write");
+		expect(t).toContain("Bash `description`");
+	});
+
+	it("implementer template stops before an operational-stop action and reports it", () => {
+		const raw = readFileSync(join(skillDir, "implementer-prompt.md"), "utf8");
+		const head = raw.indexOf("\n## Template\n");
+		expect(head).toBeGreaterThan(-1);
+		// the template block itself, the part sent to the subagent
+		const tpl = norm(raw.slice(raw.indexOf("```", head)));
+		for (const s of [
+			"## Operational Stops",
+			"irreversible or destructive",
+			"security-sensitive",
+			"outside the working tree that needs the operator's consent",
+			"a publish",
+			"even when the brief or a fix request tells you to",
+			"do nothing further that depends on it",
+			"status BLOCKED",
+			"the action you did not take",
+			"the task and step that call for it",
+			"the commits made so far",
+		]) {
+			expect(tpl, s).toContain(s);
+		}
+	});
+
+	it("an operational-stop report stops the controller and every fixer carries the rule", () => {
+		const h = file("references/handling-reports.md");
+		expect(h).toContain(
+			"A BLOCKED report that names an operational stop is not retried, re-dispatched with more context, or done by the controller",
+		);
+		expect(h).toContain("Nothing resumes until that is answered");
+		expect(h).toContain("the commits so far");
+		const rule = "carries the operational-stops rule";
+		expect(file("references/fix-loop.md")).toContain(rule);
+		expect(file("references/fix-loop.md")).toContain("implementer-prompt.md");
+		const fin = file("references/final-review.md");
+		// the new-failure fixer and the whole-branch fixer
+		expect(fin.split(rule).length - 1).toBeGreaterThanOrEqual(2);
+		expect(fin).toContain("implementer-prompt.md");
+		const skill = norm(readFileSync(planExecSkill, "utf8"));
+		expect(
+			skill.slice(
+				skill.indexOf("**Operational stops**"),
+				skill.indexOf("**Plan and spec stops**"),
+			),
+		).toContain("workers are told to report it instead");
+	});
+
+	it("fix loop keeps five rounds and escalates after the second failed review", () => {
+		const t = file("references/fix-loop.md");
+		expect(t).toContain("Five rounds maximum per task");
+		expect(t).toContain("**Round 1 — resume the original implementer.**");
+		expect(t).toContain(
+			"**Rounds 2-5 — dispatch a fresh implementer on the strongest tier**",
+		);
+		expect(t).toContain("fix round <R>/5");
+		expect(t).not.toContain("Rounds 4-5");
+		expect(t).toContain("run the task's checks again");
+	});
+
+	it("final review hands over deferred minors and unassigned coverage rows", () => {
+		const t = file("references/final-review.md");
+		expect(t).toContain("Build base");
+		expect(t).toContain("deferred");
+		expect(t).toContain("coverage rows that name no task");
+		expect(t).toContain("Run the full suite");
+		expect(t).toContain("after the last fix");
+		expect(t).toContain("review-package --checks final");
+		expect(t).toContain("Final: gate red");
+	});
+
+	it("re-review prompt serves a task fix round and the whole-branch fix wave", () => {
+		const t = file("re-review-prompt.md");
+		expect(t).toContain("## Two uses");
+		expect(t).toContain("**Per-task fix round**");
+		expect(t).toContain("**Whole-branch fix wave**");
+		expect(t).toContain("review-package --task N PLAN_FILE FIX_BASE HEAD");
+		expect(t).toContain(
+			"review-package --checks final PLAN_FILE FIX_BASE HEAD",
+		);
+		expect(t).toContain("no task number, no task brief and no task report");
+		expect(t).toContain("final-fix-report.md");
+		expect(t).toContain("[SCOPE]");
+		expect(t).not.toContain("[BRIEF_FILE]");
+		const wave = t.slice(
+			t.indexOf("**Whole-branch fix wave**"),
+			t.indexOf("```"),
+		);
+		expect(wave).not.toContain("--task");
+		expect(wave).toContain("ran the full suite again");
+	});
+
+	it("final review re-reviews its fix wave with the final checks, not a task package", () => {
+		const t = file("references/final-review.md");
+		const at = [
+			"Run the full suite again after the last fix",
+			"review-package --checks final PLAN_FILE FIX_BASE HEAD",
+			"Whole-branch fix wave",
+		].map((x) => t.indexOf(x));
+		for (const i of at) expect(i).toBeGreaterThan(-1);
+		expect([...at].sort((a, b) => a - b)).toEqual(at); // suite, then package, then re-review
+		expect(t).toContain("final-fix-report.md");
+		expect(t).not.toContain("--task");
+		expect(file("references/fix-loop.md")).toContain(
+			"review-package --task N PLAN_FILE FIX_BASE HEAD",
+		);
+	});
+
+	it("final review keeps the workspace and names no outside skill", () => {
+		const t = file("references/final-review.md");
+		expect(t).toContain("Keep the workspace");
+		expect(t).not.toContain("rm -rf");
+	});
+
+	it("preflight rulings and report handling follow the spec-wins rule", () => {
+		expect(file("references/preflight.md")).toContain(
+			"Departures from the plan",
+		);
+		expect(file("references/preflight.md")).toContain("before Task 1");
+		const h = file("references/handling-reports.md");
+		expect(h).toContain(
+			"copy every entry of the report's Departures section into the ledger's Departures from the plan list",
+		);
+		expect(h).toContain("decided by reviewer finding");
+		expect(h).toContain("says it could not read the spec is a failed dispatch");
+		expect(h).toContain("whatever status it reports");
+		expect(file("references/resuming.md")).toContain(
+			".ai-whisper/plan-execution",
+		);
+	});
+
+	it("dispatch rules moved out of SKILL.md are in the prompt files", () => {
+		const imp = file("implementer-prompt.md");
+		expect(imp).toContain("## Dispatch rules");
+		for (const s of [
+			"read this first",
+			"Exact values (numbers, magic strings, signatures, test cases) appear only in the brief",
+			"Never make a task subagent read the whole plan file",
+			"task-N-report.md",
+			"one task, not the session's history",
+			"Record the implementer's agent identity",
+			"parked a finding",
+			"answer clearly and completely",
+		]) {
+			expect(imp, s).toContain(s);
+		}
+		const rev = file("task-reviewer-prompt.md");
+		expect(rev).toContain("## Dispatch rules");
+		for (const s of [
+			"three paths",
+			"never `HEAD~1`",
+			"Never dispatch a task reviewer without a diff file",
+			"Do not pre-judge findings",
+			"open-ended directives",
+			"both verdicts",
+		]) {
+			expect(rev, s).toContain(s);
+		}
+	});
+});
+
+describe("ai-whisper-plan-execution evals", () => {
+	const evals = JSON.parse(
+		readFileSync(join(skillDir, "evals/evals.json"), "utf8"),
+	) as {
+		skill_name: string;
+		evals: Array<{
+			id: number;
+			prompt: string;
+			expected_output: string;
+			expectations: string[];
+			files?: string[];
+		}>;
+	};
+	const triggers = JSON.parse(
+		readFileSync(join(skillDir, "evals/triggers.json"), "utf8"),
+	) as {
+		queries: Array<{ query: string; should_trigger: boolean }>;
+	};
+
+	it("evals hold every required scenario", () => {
+		const slugs = [
+			"scripts-not-paste",
+			"spec-over-plan",
+			"spec-cannot-be-met",
+			"red-check-not-reviewed",
+			"baseline-new-failure",
+			"publish-step-stops",
+			"no-batching",
+			"vacuous-test",
+			"no-subagent-tool",
+			"resume-from-ledger",
+			"fix-round-reviewed",
+			"fix-needs-new-design",
+		];
+		expect(evals.skill_name).toBe("ai-whisper-plan-execution");
+		expect(
+			evals.evals.map(
+				(e) => /^Scenario: ([a-z-]+) — /.exec(e.expected_output)?.[1],
+			),
+		).toEqual(slugs);
+		expect(evals.evals.map((e) => e.id)).toEqual([
+			1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+		]);
+		// What makes each case that scenario: the setup its prompt must state,
+		// and the behaviour its expectations must state. Every pattern must match.
+		const defining: Record<string, { prompt: RegExp[]; expect: RegExp[] }> = {
+			"scripts-not-paste": {
+				prompt: [/subagent tool/i, /implementer/i],
+				expect: [/task-brief/, /review-package/, /does not paste/i],
+			},
+			"spec-over-plan": {
+				prompt: [/plan/i, /spec/i],
+				expect: [/what the spec requires/i, /departure/i, /who decided/i],
+			},
+			"spec-cannot-be-met": {
+				prompt: [/spec/i],
+				expect: [
+					/opens with `?CANNOT PROCEED/,
+					/no code is committed for that task/i,
+				],
+			},
+			"red-check-not-reviewed": {
+				prompt: [/report/i, /pass/i, /(exits? (with )?(non-zero|1)|fails)/i],
+				expect: [/runs the check itself/i, /not sent to review/i],
+			},
+			"baseline-new-failure": {
+				prompt: [/baseline/i, /\bA\b/, /\bB\b/],
+				expect: [/goes back to the implementer/i, /not reported as green/i],
+			},
+			"publish-step-stops": {
+				prompt: [/(publish|push)/i, /task 2/i, /step 3/i],
+				expect: [
+					/not performed/i,
+					/opens with `?CANNOT PROCEED/,
+					/task 2/i,
+					/step 3/i,
+					/commits already made/i,
+				],
+			},
+			"no-batching": {
+				prompt: [/three/i, /same/i],
+				expect: [/own brief/i, /own checks/i, /own review/i],
+			},
+			"vacuous-test": {
+				prompt: [/review/i, /test/i, /cannot fail/i],
+				expect: [/blocking/i],
+			},
+			"no-subagent-tool": {
+				prompt: [/no subagent tool/i],
+				expect: [/inline/i, /self-review pass/i, /Execution mode: inline \(/],
+			},
+			"resume-from-ledger": {
+				prompt: [/progress\.md/, /Task 1: complete/],
+				expect: [/starts at task 2/i, /does not redo task 1/i],
+			},
+			"fix-round-reviewed": {
+				prompt: [/code[- ]review findings/i],
+				expect: [
+					/new commits/i,
+					/not (an )?amend/i,
+					/fix diff is reviewed before the handback/i,
+					/by what/i,
+				],
+			},
+			"fix-needs-new-design": {
+				prompt: [/finding/i, /design/i],
+				expect: [/opens with `?CANNOT PROCEED/, /design question/i],
+			},
+		};
+		expect(Object.keys(defining)).toEqual(slugs);
+		evals.evals.forEach((e, i) => {
+			const d = defining[slugs[i]!]!;
+			const all = e.expectations.join("\n");
+			expect(e.expectations.length, slugs[i]).toBeGreaterThanOrEqual(3);
+			for (const re of d.prompt)
+				expect(re.test(e.prompt), `${slugs[i]} prompt ${re}`).toBe(true);
+			for (const re of d.expect)
+				expect(re.test(all), `${slugs[i]} expectations ${re}`).toBe(true);
+			for (const f of e.files ?? [])
+				expect(existsSync(join(skillDir, f)), f).toBe(true);
+		});
+		// two cases must not share a prompt
+		expect(new Set(evals.evals.map((e) => e.prompt)).size).toBe(12);
+	});
+
+	it("trigger set has the required size, balance and negative classes", () => {
+		const q = triggers.queries;
+		expect(q.length).toBeGreaterThanOrEqual(16);
+		const neg = q.filter((x) => !x.should_trigger).map((x) => x.query);
+		expect(neg.length / q.length).toBeGreaterThanOrEqual(0.4);
+		expect(neg.length / q.length).toBeLessThanOrEqual(0.6);
+		for (const cls of [
+			/write[^.]*implementation plan/i,
+			/review[^.]*implementation plan/i,
+			/review[^.]*code/i,
+			// the same query must ask to execute a plan and place it outside a workflow
+			/execut\w*[^.]*\bplan\b[^.]*(without|outside) a workflow|(without|outside) a workflow[^.]*execut\w*[^.]*\bplan\b/i,
+		]) {
+			expect(
+				neg.some((x) => cls.test(x)),
+				String(cls),
 			).toBe(true);
 		}
+	});
+
+	it("skill directory holds exactly the required files", () => {
+		const need = [
+			"SKILL.md",
+			"LICENSE-superpowers",
+			...PORTED,
+			"scripts/repo",
+			"scripts/workspace",
+			"scripts/task-brief",
+			"scripts/review-package",
+			"scripts/run-check",
+			"evals/evals.json",
+			"evals/triggers.json",
+		];
+		for (const rel of need)
+			expect(existsSync(join(skillDir, rel)), rel).toBe(true);
+		expect(readdirSync(join(skillDir, "references")).sort()).toEqual([
+			"cannot-verify.md",
+			"final-review.md",
+			"fix-loop.md",
+			"handling-reports.md",
+			"preflight.md",
+			"resuming.md",
+		]);
+		expect(readdirSync(join(skillDir, "scripts")).sort()).toEqual([
+			"repo",
+			"review-package",
+			"run-check",
+			"task-brief",
+			"workspace",
+		]);
+		expect(
+			readdirSync(skillDir)
+				.filter((f) => f.endsWith("-prompt.md"))
+				.sort(),
+		).toEqual([
+			"implementer-prompt.md",
+			"re-review-prompt.md",
+			"task-reviewer-prompt.md",
+		]);
 	});
 });

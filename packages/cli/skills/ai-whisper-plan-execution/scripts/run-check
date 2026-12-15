@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Run one check command and append its output and exit code to a check log in
+# the plan's workspace, so the controller's evidence reaches the reviewer as
+# saved text instead of a recollection. The script exits with the command's
+# own exit code, so a red check cannot look green to the caller.
+#
+# Usage: run-check [-C DIR] PLAN_FILE LABEL COMMAND_LINE
+# LABEL is a task ID (log task-<ID>-checks.log) or baseline, final or fix
+# (log <word>-checks.log), in the workspace the workspace script names.
+# COMMAND_LINE runs with bash -c in the current directory (after -C).
+#
+# Appended to the log, in this order: a line "=== check: <COMMAND_LINE> ===",
+# the command's standard output and error together, a line "=== exit: <code> ===".
+# The check line is written before the command starts, so a check line with no
+# exit line after it marks a run that did not finish. The command's standard
+# input is /dev/null.
+# Prints one line: check exit <code>: <COMMAND_LINE> (log: <path>)
+#
+# Exit codes: the command's exit code, once its output and exit line are in
+# the log; 125 for a usage error, a missing plan, a bad label or a workspace
+# failure, including a path containing a newline (nothing appended), and for a failure of this script's own steps:
+# a temporary file or a check line it cannot write (the command is not run),
+# or output and exit line it cannot append after the command ran. In that
+# last case the command's code is in the message, not the exit code: its
+# result was not saved as evidence. -C DIR runs as if started in DIR, as in
+# the workspace script.
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+if [ "${1:-}" = "-C" ]; then
+  [ -d "${2:-}" ] || { echo "bad -C directory: ${2:-}" >&2; exit 125; }
+  cd "$2"
+  shift 2
+fi
+
+if [ $# -ne 3 ]; then
+  echo "usage: run-check [-C DIR] PLAN_FILE LABEL COMMAND_LINE" >&2
+  exit 125
+fi
+
+plan=$1
+label=$2
+cmd=$3
+[ -f "$plan" ] || { echo "no such plan file: $plan" >&2; exit 125; }
+
+# A task ID has the task-heading shape: letters and digits, optionally
+# dot-separated, with at least one digit.
+case "$label" in
+  baseline | final | fix) ;;
+  *)
+    if ! printf '%s\n' "$label" | grep -Eq '^[A-Za-z0-9]+(\.[A-Za-z0-9]+)*$' \
+      || ! printf '%s\n' "$label" | grep -q '[0-9]'; then
+      echo "bad label: $label (a task ID, baseline, final or fix)" >&2
+      exit 125
+    fi
+    ;;
+esac
+
+# Invoke via bash rather than direct exec: some extractors strip Unix exec
+# bits when unpacking packages.
+dir=$("${BASH:-bash}" "$here/workspace" "$plan") || exit 125
+case "$label" in
+  baseline | final | fix) log="$dir/$label-checks.log" ;;
+  *) log="$dir/task-$label-checks.log" ;;
+esac
+
+# The check line goes to the log before the command runs, so a run that is
+# interrupted leaves it with no exit line. The output goes to a temporary file
+# first and is appended with the exit line once the command ends.
+setup_error() {
+  echo "run-check: $1" >&2
+  exit 125
+}
+tmp=$(mktemp "$dir/.run-check.XXXXXX" 2>/dev/null) \
+  || setup_error "cannot create a temporary file in $dir; the command was not run"
+trap 'rm -f "$tmp"' EXIT
+printf '=== check: %s ===\n' "$cmd" 2>/dev/null >> "$log" \
+  || setup_error "cannot append to $log; the command was not run"
+
+# Standard input is closed, so a command that prompts cannot hang the run.
+# The status is taken without set -e ending the script on a red check.
+code=0
+bash -c "$cmd" < /dev/null > "$tmp" 2>&1 || code=$?
+
+# Each step is checked on its own: errexit is off on the left of ||, so a
+# group there would let a failed copy pass when a later step succeeds. No
+# exit line is written unless the output is in the log.
+not_saved() {
+  setup_error "the command exited $code, but its result could not be appended to $log, so it is not saved"
+}
+cat "$tmp" 2>/dev/null >> "$log" || not_saved
+# tail -c 1 prints a newline only when the output ended with one, and
+# command substitution drops it, so a non-empty result means no final newline.
+last=$(tail -c 1 "$tmp" 2>/dev/null) || not_saved
+if [ -n "$last" ]; then
+  echo 2>/dev/null >> "$log" || not_saved
+fi
+printf '=== exit: %s ===\n' "$code" 2>/dev/null >> "$log" || not_saved
+
+echo "check exit $code: $cmd (log: $log)"
+exit "$code"

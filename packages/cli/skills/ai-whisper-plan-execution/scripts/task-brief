@@ -1,0 +1,715 @@
+#!/usr/bin/env bash
+# Ported from the superpowers project (subagent-driven-development v7.0.2, MIT). See LICENSE-superpowers.
+# Extract one task's full text from an implementation plan into a file the
+# implementer reads in one call, so the task text never has to be pasted
+# through the controller's context. After the task text comes the context
+# the plan holds for that task: the spec path and the spec text its coverage
+# rows cite, the Global Constraints, the coverage rows naming the task, and
+# the plan decisions that apply to it.
+#
+# Usage: task-brief [-C DIR] [--context-only] PLAN_FILE TASK_NUMBER [OUTFILE]
+#        task-brief [-C DIR] --constraints-only PLAN_FILE
+#        task-brief [-C DIR] --spec-path PLAN_FILE
+#        task-brief [-C DIR] --is-input PLAN_FILE OUTFILE [INPUT...]
+# Default OUTFILE: <repo-root>/.ai-whisper/plan-execution/<plan-basename>/task-<N>-brief.md
+# (per plan and per worktree; concurrent runs of the same plan in the same
+# working tree share it). -C DIR runs as if started in DIR, as in the
+# workspace script.
+#
+# Brief layout: when the plan lacks any of the sections Global Constraints,
+# Coverage, Plan decisions or a **Spec:** line, line 1 names the missing ones.
+# Then the task text exactly as the plan has it, then a line ---, then
+# "# Plan context for Task <N>" and the context sections the plan has.
+#
+# --context-only prints the notice line and the context (everything but the
+# task text) to standard output and writes no file; it still refuses an
+# unknown task or a hiding fence with the same exit codes. --constraints-only
+# prints "## Global Constraints" and that section's body as the plan has it,
+# or nothing when the plan has no such section. --spec-path prints every path
+# the plan's Spec line may mean, one per line (under the repository root,
+# under the plan's directory, as written), whether or not it exists or can be
+# read, or nothing when the plan has no Spec line; the brief reads the first
+# readable one. A path holding a newline cannot be carried in that list, so
+# it is refused (exit 2). --is-input exits 0 when OUTFILE is the plan, its
+# spec file or one of the INPUT paths by the rule below, 1 when it is not,
+# writing nothing; review-package asks it, so the two guards agree.
+# Other scripts call these modes, so the brief and a review package cannot
+# extract differently.
+#
+# An explicit OUTFILE that is the plan or its spec file (by any path,
+# symlink or hard link, readable or not, or the spec's path when the spec
+# does not exist) is refused before anything is written. The comparison
+# keeps every path in its own shell variable, so any character in a path,
+# a newline included, is compared whole.
+#
+# Exit codes: 2 usage, missing plan, an OUTFILE that is an input, a failed
+# repository lookup (no working tree, or a repository path containing a
+# newline) for a plan whose Spec line is relative, or a workspace failure; 3 task not found; 4 an unclosed fence hides a task
+# heading while the task is being captured. On any failure no brief is
+# written; a brief an earlier run left at the default path is removed, while
+# an explicit OUTFILE is never removed.
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+if [ "${1:-}" = "-C" ]; then
+  [ -d "${2:-}" ] || { echo "bad -C directory: ${2:-}" >&2; exit 2; }
+  cd "$2"
+  shift 2
+fi
+
+mode=brief
+case "${1:-}" in
+  --context-only) mode=context; shift ;;
+  --constraints-only) mode=constraints; shift ;;
+  --spec-path) mode=spec; shift ;;
+  --is-input) mode=input; shift ;;
+esac
+
+usage() {
+  echo "usage: task-brief [-C DIR] [--context-only] PLAN_FILE TASK_NUMBER [OUTFILE]" >&2
+  echo "       task-brief [-C DIR] --constraints-only PLAN_FILE" >&2
+  echo "       task-brief [-C DIR] --spec-path PLAN_FILE" >&2
+  echo "       task-brief [-C DIR] --is-input PLAN_FILE OUTFILE [INPUT...]" >&2
+  exit 2
+}
+
+case "${1:-}" in
+  --context-only | --constraints-only | --spec-path | --is-input) usage ;;
+esac
+case "$mode" in
+  brief) { [ $# -ge 2 ] && [ $# -le 3 ]; } || usage ;;
+  context) [ $# -eq 2 ] || usage ;;
+  input) [ $# -ge 2 ] || usage ;;
+  constraints | spec) [ $# -eq 1 ] || usage ;;
+esac
+
+plan=$1
+n=${2:-}
+[ -f "$plan" ] || { echo "no such plan file: $plan" >&2; exit 2; }
+# A bare file name gains ./, so neither awk (which reads -x.md as an option
+# and a=b.md as an assignment) nor dirname takes it for anything but a file.
+case "$plan" in */*) ;; *) plan="./$plan" ;; esac
+
+# Shared awk functions, prepended to every pass over the plan so that all of
+# them agree on what a task heading is and on which task a text names.
+#
+# is_task_heading: the extraction's own test below, as a function.
+#
+# names_task(text, n): true when text holds a task list that includes n. A
+# list starts at the word Task or Tasks followed by IDs separated by ",",
+# "and", "&" or a range dash ("-" or an en dash); an ID may be re-prefixed
+# with Task. An ID has the task-heading shape and is compared as a whole
+# string, so Task 3b and Task 30 never name 3. A range of two whole numbers
+# names every number in it (Tasks 2-5 names 3). Any other word ends the
+# list, so "Task 5 retries 3 times" names only 5. Sets task_seen when the
+# text names any task at all.
+#
+# fence_step(line): code-fence tracking as Markdown defines it, for every
+# pass. Call it on each line in order; it returns 1 when the line opens or
+# closes a fence and keeps infence set while inside one. A fence opens on up
+# to three spaces, then three or more backticks or tildes (a backtick fence's
+# info string has no backtick); it closes only on up to three spaces, the
+# same character at least as many times, and nothing else but whitespace.
+awk_lib='
+function fence_step(line,  s, i, c, k, rest) {
+  s = line
+  sub(/\r$/, "", s)
+  i = 1
+  while (i <= 4 && substr(s, i, 1) == " ") i++
+  if (i > 4) return 0
+  c = substr(s, i, 1)
+  if (c != "`" && c != "~") return 0
+  k = i
+  while (substr(s, k, 1) == c) k++
+  rest = substr(s, k)
+  k -= i
+  if (k < 3) return 0
+  if (infence) {
+    if (c != fence_char || k < fence_len || rest !~ /^[ \t]*$/) return 0
+    infence = 0
+    return 1
+  }
+  if (c == "`" && index(rest, "`")) return 0
+  infence = 1
+  fence_char = c
+  fence_len = k
+  return 1
+}
+function is_task_heading(line,  id) {
+  if (line !~ /^#+[ \t]+Task[ \t]/) return 0
+  id = line
+  sub(/^#+[ \t]+Task[ \t]+/, "", id)
+  return match(id, /^[A-Za-z0-9]+(\.[A-Za-z0-9]+)*/) && substr(id, 1, RLENGTH) ~ /[0-9]/
+}
+function heading_title(line,  t) {
+  t = line
+  sub(/\r$/, "", t)
+  sub(/^#+[ \t]+/, "", t)
+  sub(/[ \t]+#+[ \t]*$/, "", t)
+  sub(/[ \t]+$/, "", t)
+  return t
+}
+function trim(s) {
+  sub(/^[ \t\r]+/, "", s)
+  sub(/[ \t\r]+$/, "", s)
+  return s
+}
+function names_task(text, n,  i, k, pos, prev, rest, id, last, range, hit) {
+  task_seen = 0
+  hit = 0
+  i = 1
+  while ((k = index(substr(text, i), "Task")) > 0) {
+    pos = i + k - 1
+    i = pos + 4
+    prev = pos > 1 ? substr(text, pos - 1, 1) : ""
+    if (prev ~ /[A-Za-z0-9_]/) continue
+    rest = substr(text, i)
+    if (substr(rest, 1, 1) == "s") rest = substr(rest, 2)
+    if (rest !~ /^[ \t]/) continue
+    range = 0
+    last = ""
+    while (1) {
+      sub(/^[ \t]+/, "", rest)
+      if (!match(rest, /^[A-Za-z0-9]+(\.[A-Za-z0-9]+)*/)) break
+      id = substr(rest, 1, RLENGTH)
+      if (id !~ /[0-9]/) break
+      rest = substr(rest, RLENGTH + 1)
+      task_seen = 1
+      if (id == n) hit = 1
+      if (range && last ~ /^[0-9]+$/ && id ~ /^[0-9]+$/ && n ~ /^[0-9]+$/ \
+        && last + 0 <= n + 0 && n + 0 <= id + 0) hit = 1
+      range = 0
+      last = id
+      sub(/^[ \t]+/, "", rest)
+      if (substr(rest, 1, 1) == "-") {
+        range = 1
+        rest = substr(rest, 2)
+      } else if (substr(rest, 1, length(endash)) == endash) {
+        range = 1
+        rest = substr(rest, length(endash) + 1)
+      } else if (substr(rest, 1, 1) == "," || substr(rest, 1, 1) == "&") {
+        rest = substr(rest, 2)
+        sub(/^[ \t]+/, "", rest)
+        if (rest ~ /^and[ \t]/) rest = substr(rest, 4)
+      } else if (rest ~ /^and[ \t]/) {
+        rest = substr(rest, 4)
+      } else {
+        break
+      }
+      sub(/^[ \t]+/, "", rest)
+      sub(/^Tasks?[ \t]+/, "", rest)
+    }
+  }
+  return hit
+}
+'
+endash=$'\xe2\x80\x93'
+ldquo=$'\xe2\x80\x9c'
+rdquo=$'\xe2\x80\x9d'
+
+# Print the body of the plan section whose heading title is exactly $1, and
+# fail when the plan has no such heading outside a code fence. The body ends
+# at the next heading of the same or a higher level, a --- line, or the first
+# task heading at any depth, so a plan-header section never runs on into the
+# tasks even when they are nested deeper than the section heading. The search
+# stops at the first task heading outside a fence, as the spec lookup does, so
+# a same-titled heading inside a task body is never taken for the section.
+# In this and every other pass a line's trailing carriage return (a CRLF
+# plan) is ignored for matching, and lines are printed as the plan has them.
+section_body() {
+  TASK_BRIEF_TITLE="$1" awk "$awk_lib"'
+    {
+      fence = fence_step($0)
+      if (!infence && !fence && is_task_heading($0)) exit
+      if (state == 1 && !infence && !fence) {
+        if (/^#+[ \t]/) { match($0, /^#+/); if (RLENGTH <= level) exit }
+        if (/^---[ \t\r]*$/) exit
+      }
+      if (state == 1) print
+      else if (!infence && !fence && /^#+[ \t]/ && heading_title($0) == ENVIRON["TASK_BRIEF_TITLE"]) {
+        state = 1
+        match($0, /^#+/)
+        level = RLENGTH
+      }
+    }
+    END { exit state == 1 ? 0 : 1 }
+  ' "$plan"
+}
+
+if [ "$mode" = constraints ]; then
+  # The x keeps the body's trailing blank lines from command substitution.
+  if body=$(section_body "Global Constraints" && printf x); then
+    printf '## Global Constraints\n%s' "${body%x}"
+  fi
+  exit 0
+fi
+
+# The spec path from the plan's **Spec:** line, backticks stripped, looked
+# for before the first task heading only.
+spec_ref=$(awk "$awk_lib"'
+  fence_step($0) || infence { next }
+  is_task_heading($0) { exit }
+  /^\*\*Spec:\*\*/ {
+    s = $0
+    sub(/^\*\*Spec:\*\*/, "", s)
+    gsub(/`/, "", s)
+    print trim(s)
+    exit
+  }
+' "$plan")
+
+# The spec path is resolved against the repository root, then the plan's
+# directory, then as written. A spec that cannot be read still gets its path
+# and the requirement labels, never a failed brief.
+#
+# Paths stay in shell variables from here on and are split by parameter
+# expansion: a here-document or line list would split one holding a newline,
+# and command substitution strips a trailing one.
+nl='
+'
+
+# Directory and file name of path $1 into the variables named $2 and $3.
+split_path() {
+  local _sp_d _sp_f
+  case "$1" in
+    */*) _sp_d=${1%/*}; _sp_f=${1##*/}; if [ -z "$_sp_d" ]; then _sp_d=/; fi ;;
+    *) _sp_d=.; _sp_f=$1 ;;
+  esac
+  printf -v "$2" '%s' "$_sp_d"
+  printf -v "$3" '%s' "$_sp_f"
+}
+
+# Physical spelling of path $1 into the variable named $2, its directory
+# resolved; fails when the directory does not exist.
+norm_path() {
+  local _np_d _np_f _np_p
+  split_path "$1" _np_d _np_f
+  _np_p=$(CDPATH='' cd -- "$_np_d" 2>/dev/null && pwd -P && printf x) || return 1
+  _np_p=${_np_p%x}
+  printf -v "$2" '%s/%s' "${_np_p%"$nl"}" "$_np_f"
+}
+
+# True when writing $1 would write input $2: the same file when $2 exists
+# (-ef needs no read permission), the same normalised path when it does not.
+same_target() {
+  local _st_a _st_b
+  if [ -e "$2" ]; then
+    [ -e "$1" ] && [ "$1" -ef "$2" ]
+    return
+  fi
+  [ ! -e "$1" ] || return 1
+  norm_path "$1" _st_a || return 1
+  norm_path "$2" _st_b || return 1
+  [ "$_st_a" = "$_st_b" ]
+}
+
+spec_file=/dev/null
+spec_c1=
+spec_c2=
+spec_c3=
+if [ -n "$spec_ref" ]; then
+  case "$spec_ref" in
+    /*) spec_c1=$spec_ref ;;
+    *)
+      # A failed root lookup is fatal: an empty root would drop the
+      # root-relative spec path from the OUTFILE guard. repo prints a
+      # newline-free root or fails; the x keeps the capture byte-exact.
+      root=$("${BASH:-bash}" "$here/repo" && printf x) || exit 2
+      root=${root%x}
+      root=${root%"$nl"}
+      spec_c1="$root/$spec_ref"
+      split_path "$plan" plan_d plan_f
+      spec_c2="$plan_d/$spec_ref"
+      spec_c3=$spec_ref
+      ;;
+  esac
+  for candidate in "$spec_c1" "$spec_c2" "$spec_c3"; do
+    if [ -n "$candidate" ] && [ -f "$candidate" ] && [ -r "$candidate" ]; then
+      spec_file=$candidate
+      break
+    fi
+  done
+fi
+
+# Every path the Spec line may mean, readable or not, existing or not, one
+# per line; a path with a newline cannot be carried, so it is refused.
+if [ "$mode" = spec ]; then
+  for candidate in "$spec_c1" "$spec_c2" "$spec_c3"; do
+    case "$candidate" in
+      *"$nl"*)
+        echo "task-brief: a path the Spec line may mean contains a newline, which --spec-path cannot list" >&2
+        exit 2
+        ;;
+    esac
+  done
+  for candidate in "$spec_c1" "$spec_c2" "$spec_c3"; do
+    if [ -n "$candidate" ]; then printf '%s\n' "$candidate"; fi
+  done
+  exit 0
+fi
+
+# True when OUTFILE $1 is the plan or any path its Spec line may mean.
+is_input() {
+  local c
+  if same_target "$1" "$plan"; then return 0; fi
+  for c in "$spec_c1" "$spec_c2" "$spec_c3"; do
+    if [ -n "$c" ] && same_target "$1" "$c"; then return 0; fi
+  done
+  return 1
+}
+
+if [ "$mode" = input ]; then
+  if is_input "$2"; then exit 0; fi
+  input_out=$2
+  shift 2
+  for extra in "$@"; do
+    if [ -n "$extra" ] && same_target "$input_out" "$extra"; then exit 0; fi
+  done
+  exit 1
+fi
+
+tmp=
+cleanup() { if [ -n "$tmp" ]; then rm -rf "$tmp"; fi; }
+trap cleanup EXIT
+
+default_out=false
+if [ "$mode" = context ]; then
+  out=
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/task-brief.XXXXXX")
+else
+  if [ $# -eq 3 ]; then
+    out=$3
+    # -ef compares the files themselves, so ./plan.md, an absolute path, a
+    # symlink or a hard link to an input are all caught. The spec is checked
+    # at every path its Spec line may mean, whether or not it can be read.
+    if is_input "$out"; then
+      echo "task-brief: OUTFILE $out is the plan or its spec file; name another file" >&2
+      exit 2
+    fi
+  else
+    # Invoke via bash rather than direct exec: some extractors strip Unix
+    # exec bits when unpacking packages.
+    dir=$("${BASH:-bash}" "$here/workspace" "$plan") || exit 2
+    out="$dir/task-${n}-brief.md"
+    default_out=true
+  fi
+  # Every pass writes into a temporary directory next to the brief, and the
+  # brief appears only by a rename once all of them succeed.
+  split_path "$out" out_d out_f
+  tmp=$(mktemp -d "$out_d/.task-brief.XXXXXX")
+fi
+task_tmp="$tmp/task"
+
+# A failed run also removes a brief an earlier run left at the default path,
+# so a stale brief can never pass for this run's result. A file the caller
+# named is the caller's, and is never removed.
+fail() {
+  if [ "$default_out" = true ] && [ -f "$out" ]; then rm -f "$out"; fi
+  exit "$1"
+}
+
+# A task heading is `Task` followed by an ID: letters and digits, optionally
+# dot-separated, containing at least one digit (3, 6b, A1, 2.1). The digit
+# keeps headings like "## Task Overview" or "#### Task notes" from becoming
+# task boundaries. The ID is compared to TASK_NUMBER as a whole string, so
+# Task 6 never matches Task 6b, Task 1 never matches Task 1.1, and
+# TASK_NUMBER never reaches awk as a regex. A deeper Task heading whose ID
+# extends the requested one with a letter or dot is a sub-task and stays in
+# its brief (### Task 7 keeps #### Task 7a).
+# Depth alone is not enough: plans drift from "## Task 1" to "### Task 2".
+#
+# The word stays the English literal "Task", whatever language the rest of
+# the plan is in. A plan with no Task headings at all usually translated it
+# ("## Tarea 1"), so list the headings shaped like tasks before the
+# not-found error instead of implying the plan has no task 1.
+#
+# A fence that never closes hides every Task heading after it. When it hides
+# one while the requested task is being captured, that task's end can't be
+# found and the brief would run on through every later task: refuse (exit 4)
+# rather than hand an implementer several tasks as its requirements. When it
+# hides the requested heading itself, say so before the not-found error. A
+# stray fence that hides no Task heading (real plans end with a lone ```
+# line) leaves the brief complete, so brief it with a warning.
+# The plan path goes through ENVIRON, not -v, which would mangle the
+# backslashes of a Windows path.
+rc=0
+TASK_BRIEF_PLAN="$plan" awk -v n="$n" "$awk_lib"'
+  fence_step($0) && infence { fence_line = NR; hidden = 0 }
+  infence && /^#+[ \t]+Task[ \t]/ { hidden = 1 }
+  !infence && /^#+[ \t]+Task[ \t]/ {
+    id = $0
+    sub(/^#+[ \t]+Task[ \t]+/, "", id)
+    if (match(id, /^[A-Za-z0-9]+(\.[A-Za-z0-9]+)*/) && substr(id, 1, RLENGTH) ~ /[0-9]/) {
+      tasks++
+      id = substr(id, 1, RLENGTH)
+      match($0, /^#+/)
+      subtask = intask && RLENGTH > level && substr(id, 1, length(n)) == n \
+        && substr(id, length(n) + 1, 1) ~ /[A-Za-z.]/
+      if (!subtask) {
+        intask = (id == n)
+        level = RLENGTH
+      }
+    }
+  }
+  !infence && /^#+[ \t]+[^ \t]+[ \t]+[A-Za-z0-9.]*[0-9]/ && shaped < 5 { shaped_heading[++shaped] = $0 }
+  intask { print; found = 1 }
+  END {
+    where = "the code fence opened at line " fence_line " of " ENVIRON["TASK_BRIEF_PLAN"] " never closes"
+    if (infence && hidden && (intask || !found)) {
+      print "task-brief: " where ", so no Task heading after it can be seen. Look for a code fence that is never closed; a fence nested inside another needs a longer outer fence (four backticks around three). Fix the plan and rerun" | "cat >&2"
+      if (intask) exit 4
+    } else if (infence && intask) {
+      print "task-brief: warning: " where "; it hides no Task heading, so this brief is complete" | "cat >&2"
+    }
+    # An open fence that hid Task headings already explains why none were
+    # seen; the English-word hint would contradict it.
+    if (!tasks && shaped && !(infence && hidden)) {
+      print "task-brief: no task headings found. Task headings must use the English word \"Task\" (\"### Task 1: ...\"), even when the rest of the plan is in another language. Headings shaped like tasks:" | "cat >&2"
+      for (i = 1; i <= shaped; i++) print "  " shaped_heading[i] | "cat >&2"
+    }
+  }
+' "$plan" > "$task_tmp" || rc=$?
+if [ "$rc" -ne 0 ]; then
+  fail "$rc"
+fi
+
+if [ ! -s "$task_tmp" ]; then
+  echo "task ${n} not found in ${plan} (no heading matching 'Task ${n}')" >&2
+  fail 3
+fi
+
+# Drop blank lines at both ends of standard input.
+trim_blank_edges() {
+  awk '
+    { line[++count] = $0 }
+    END {
+      first = 1
+      while (first <= count && line[first] ~ /^[ \t\r]*$/) first++
+      last = count
+      while (last >= first && line[last] ~ /^[ \t\r]*$/) last--
+      for (i = first; i <= last; i++) print line[i]
+    }
+  '
+}
+
+# Coverage rows naming the task, read from the Coverage section body on
+# standard input. The first table there is the coverage table: its header
+# row, its delimiter row, then rows up to the first line that is not a row.
+# The Task column is the header cell whose trimmed text is Task, the
+# Requirement column the one whose text is Requirement (else the first).
+# $1 = rows: print the header, the delimiter and the matching rows unchanged.
+# $1 = requirements: print the Requirement cell of each matching row.
+coverage() {
+  awk -v n="$n" -v what="$1" -v endash="$endash" "$awk_lib"'
+    function cells(line, cell,  s, k, i) {
+      s = line
+      sub(/\r$/, "", s)
+      gsub(/\\\|/, SUBSEP, s)
+      sub(/^[ \t]*\|/, "", s)
+      sub(/\|[ \t]*$/, "", s)
+      k = split(s, cell, "|")
+      for (i = 1; i <= k; i++) {
+        gsub(SUBSEP, "|", cell[i])
+        cell[i] = trim(cell[i])
+      }
+      return k
+    }
+    state == 3 { next }
+    state == 2 {
+      if ($0 !~ /^[ \t]*\|/) { state = 3; next }
+      cells($0, cell)
+      if (taskcol && names_task(cell[taskcol], n)) {
+        if (what == "rows") print
+        else print cell[reqcol]
+      }
+      next
+    }
+    state == 1 {
+      if ($0 ~ /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t\r]*$/) {
+        state = 2
+        if (what == "rows") { print header; print }
+        next
+      }
+      state = 0
+    }
+    state == 0 && /^[ \t]*\|/ {
+      header = $0
+      k = cells($0, cell)
+      taskcol = 0
+      reqcol = 1
+      for (i = 1; i <= k; i++) {
+        if (cell[i] == "Task") taskcol = i
+        if (cell[i] == "Requirement") reqcol = i
+      }
+      state = 1
+    }
+    END {
+      if (what == "rows" && state >= 2 && !taskcol)
+        print "task-brief: the Coverage table has no Task column, so no row can be matched to a task" | "cat >&2"
+    }
+  '
+}
+
+# Plan decisions for the task, read from the section body on standard input.
+# When the body is a list (top-level lines starting "- ", "* " or a number
+# and a dot), an entry is one top-level item with its continuation lines:
+# entries naming the task and entries naming no task are kept, entries
+# naming only other tasks are left out, and lines before the first item
+# are kept. A body that is not a list is copied whole, since its entries
+# cannot be told apart. Kept entries are printed with their original lines.
+decisions() {
+  awk -v n="$n" -v endash="$endash" "$awk_lib"'
+    {
+      line[++count] = $0
+      fence = fence_step($0)
+      start[count] = !infence && !fence && /^([-*]|[0-9]+\.)[ \t]/
+      if (start[count]) items++
+    }
+    function flush(  keep, i) {
+      if (from > to) return
+      keep = 1
+      if (start[from]) keep = names_task(text, n) || !task_seen
+      if (keep) for (i = from; i <= to; i++) print line[i]
+    }
+    END {
+      if (!items) { for (i = 1; i <= count; i++) print line[i]; exit }
+      from = 1
+      text = ""
+      for (i = 1; i <= count; i++) {
+        if (start[i] && i > from) { to = i - 1; flush(); from = i; text = "" }
+        # An entry is matched as one line: its line breaks (and the carriage
+        # returns of a CRLF plan) count as spaces, so a task list wrapped
+        # onto the next line still names every task in it.
+        t = line[i]
+        sub(/\r$/, "", t)
+        text = text t " "
+      }
+      to = count
+      flush()
+    }
+  '
+}
+
+# Spec text for the requirement cells in TASK_BRIEF_REQS (one per line), read
+# from the spec file given as the argument. For each cell, in order: the first
+# phrase in straight or curly double quotes, searched in the spec as a fixed
+# string; failing that, the longest spec heading title that appears verbatim
+# in the cell. A hit yields the spec section around it, from the nearest
+# heading above it to the line before the next heading of the same or a
+# higher level, each section once (a section inside one already taken is not
+# repeated). Cells with no hit are listed under
+# "Spec text was not extracted for:".
+spec_text() {
+  awk -v ldquo="$ldquo" -v rdquo="$rdquo" "$awk_lib"'
+    function quoted(s,  p, q, rest, e) {
+      p = index(s, "\"")
+      q = index(s, ldquo)
+      if (p && (!q || p < q)) {
+        rest = substr(s, p + 1)
+        e = index(rest, "\"")
+      } else if (q) {
+        rest = substr(s, q + length(ldquo))
+        e = index(rest, rdquo)
+      } else return ""
+      return e ? substr(rest, 1, e - 1) : ""
+    }
+    {
+      line[NR] = $0
+      fence = fence_step($0)
+      if (!infence && !fence && /^#+[ \t]/) {
+        heads++
+        head[heads] = NR
+        match($0, /^#+/)
+        hlevel[NR] = RLENGTH
+        htitle[NR] = heading_title($0)
+      }
+    }
+    END {
+      reqs = split(ENVIRON["TASK_BRIEF_REQS"], req, "\n")
+      for (r = 1; r <= reqs; r++) {
+        cell = req[r]
+        if (cell == "") continue
+        hit = 0
+        phrase = quoted(cell)
+        if (phrase != "") for (i = 1; i <= NR; i++) if (index(line[i], phrase)) { hit = i; break }
+        if (!hit) {
+          best = 0
+          for (h = 1; h <= heads; h++) {
+            t = htitle[head[h]]
+            if (t != "" && length(t) > best && index(cell, t)) { best = length(t); hit = head[h] }
+          }
+        }
+        if (!hit) { missed[++misses] = cell; continue }
+        from = 1
+        level = 99
+        after = 1
+        for (h = heads; h >= 1; h--) if (head[h] <= hit) { from = head[h]; level = hlevel[from]; after = h + 1; break }
+        to = NR
+        for (h = after; h <= heads; h++) if (head[h] > from && hlevel[head[h]] <= level) { to = head[h] - 1; break }
+        inside = 0
+        for (s = 1; s <= sections; s++) if (sfrom[s] <= from && to <= sto[s]) inside = 1
+        if (inside) continue
+        sections++
+        sfrom[sections] = from
+        sto[sections] = to
+      }
+      for (s = 1; s <= sections; s++) {
+        to = sto[s]
+        while (to >= sfrom[s] && line[to] ~ /^[ \t]*$/) to--
+        print ""
+        for (i = sfrom[s]; i <= to; i++) print line[i]
+      }
+      if (misses) {
+        print ""
+        print "Spec text was not extracted for:"
+        for (m = 1; m <= misses; m++) print "- " missed[m]
+      }
+    }
+  ' "$1"
+}
+
+has_constraints=false
+has_coverage=false
+has_decisions=false
+missing=
+if section_body "Global Constraints" >/dev/null; then has_constraints=true; else missing="$missing, Global Constraints"; fi
+if section_body "Coverage" >/dev/null; then has_coverage=true; else missing="$missing, Coverage"; fi
+if section_body "Plan decisions" >/dev/null; then has_decisions=true; else missing="$missing, Plan decisions"; fi
+if [ -z "$spec_ref" ]; then missing="$missing, Spec"; fi
+
+build_context() {
+  printf -- '---\n# Plan context for Task %s\n' "$n"
+  if [ -n "$spec_ref" ]; then
+    printf '\n## Spec\n\nPath: %s\n' "$spec_ref"
+    if [ "$has_coverage" = true ]; then
+      reqs=$(section_body "Coverage" | coverage requirements)
+      TASK_BRIEF_REQS="$reqs" spec_text "$spec_file"
+    fi
+  fi
+  if [ "$has_constraints" = true ]; then
+    printf '\n## Global Constraints\n\n'
+    section_body "Global Constraints" | trim_blank_edges
+  fi
+  if [ "$has_coverage" = true ]; then
+    printf '\n## Coverage rows for Task %s\n\n' "$n"
+    section_body "Coverage" | coverage rows
+  fi
+  if [ "$has_decisions" = true ]; then
+    printf '\n## Plan decisions for Task %s\n\n' "$n"
+    section_body "Plan decisions" | decisions | trim_blank_edges
+  fi
+}
+
+{
+  if [ -n "$missing" ]; then printf '> Plan sections not found: %s\n' "${missing#, }"; fi
+  if [ "$mode" = brief ]; then cat "$task_tmp"; fi
+  build_context
+} > "$tmp/brief"
+
+if [ "$mode" = context ]; then
+  cat "$tmp/brief"
+  exit 0
+fi
+
+mv -f "$tmp/brief" "$out"
+echo "wrote ${out}: $(wc -l < "$out" | tr -d ' ') lines"

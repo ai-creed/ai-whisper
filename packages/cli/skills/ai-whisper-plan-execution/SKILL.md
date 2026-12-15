@@ -1,112 +1,215 @@
 ---
 name: ai-whisper-plan-execution
-description: Use when executing an approved implementation plan as the implementer inside an active ai-whisper autonomous workflow (e.g. the SDD or quick-task plan-execution phase), never as the reviewer or for ad-hoc edits outside a workflow — subagent fan-out with model allocation where the harness supports it, disciplined inline execution otherwise; the workflow handoff prompt stays authoritative for WHAT to deliver and the handback contract.
-version: 0.2.1
+description: Use when executing an approved implementation plan as the implementer inside an active ai-whisper autonomous workflow (the SDD plan-execution phase, or a fix round after its code review), never as the reviewer or outside a workflow. Runs a per-task loop of scripted briefs, fresh implementer subagents, controller-run checks, spec-first reviews and a ledger, or the same rules inline when the session has no subagent tool.
+version: 1.0.0
 ---
 
 # ai-whisper-plan-execution
 
+Ported from the superpowers project (subagent-driven-development v7.0.2, MIT; see LICENSE-superpowers).
+
 ## Intent
 
-Structure HOW you execute an approved implementation plan inside an
-ai-whisper autonomous workflow, as the implementer. The workflow's handoff
-prompt stays authoritative for WHAT to deliver and the handback contract;
-this skill only governs execution structure — the fan-out decision, the
-model allocation across dispatched subagents, and the two execution paths
-(subagent-driven vs inline).
+Build an approved plan task by task inside an ai-whisper
+workflow. The controller is this session; implementers and reviewers are its
+subagents.
 
 ## Inputs
 
-- The approved implementation plan, with every task's full text (path or
-  already-supplied text).
-- The workflow's handoff prompt — authoritative for WHAT to deliver and the
-  handback contract this skill's Output section must satisfy.
-- Whether the current harness supports subagent dispatch (e.g. Claude Code
-  does; Codex, agy do not) — determines Path A vs Path B.
-- Whether `superpowers:subagent-driven-development` is available in the
-  session (checked only on Path A).
+- The plan file and the spec its `**Spec:**` line names.
+- The scripts, run as `bash <skill directory>/scripts/<name>` from the working
+  tree, where the skill directory is the folder this file was loaded from.
+  Only the controller runs them; subagents read the files they produce. If the
+  scripts cannot be found, copy the task text out of the plan unchanged, build
+  each package from `git log --oneline`, `git diff --stat` and `git diff -U10`
+  for the range into one file, and say so in the ledger and the report.
 
 ## Preconditions
 
-- Implementer role only, inside an ai-whisper autonomous workflow (e.g. the
-  SDD plan-execution phase).
-- Never as the reviewer; never for ad-hoc edits outside a workflow.
+- The implementer role in an active ai-whisper workflow, with an approved plan.
 
 ## Procedure
 
-### Step 0 — fan-out decision
+### Choose the path
 
-Read the plan once; extract every task with its full text. Then:
+Choose by whether this session has a subagent tool, never by the harness's
+name: look for the Agent/Task tool in Claude Code and `spawn_agent` in Codex.
+With none, see "No subagent tool". The escape: a plan of one or two tasks, or
+purely mechanical single-concern work, may be executed inline with per-task
+checks; with a subagent tool, the whole-branch review still goes to a
+subagent.
 
-- **Default: fan out** (Path A below, or its built-in fallback).
-- **Inline escape — only if** the plan has ≤2 tasks, OR is purely mechanical
-  single-concern work (one repetitive transformation, e.g. a rename or
-  codemod sweep). Inline execution still follows the plan task-by-task with
-  per-task verification.
-- Whichever branch you take, your handback MUST name the execution mode (see
-  Output).
+### Setup
 
-### Path A — your harness supports subagent dispatch (e.g. Claude Code)
+1. Run `scripts/workspace PLAN_FILE`.
+2. If `<workspace>/progress.md` exists, read
+   [references/resuming.md](references/resuming.md) first. Otherwise create
+   it: first line `# Plan-execution ledger — plan: <plan file path>`,
+   then `## Departures from the plan`, then `## Log` with
+   `Build base: <sha>` for `HEAD`. Log lines are not list items.
+3. Read the plan once and keep one todo per task; read the spec. A plan with
+   no reachable spec gets a ledger note, and its rulings are provisional.
+4. Run the scan in [references/preflight.md](references/preflight.md). It is
+   not optional.
+5. Baseline: run every project gate (commands the plan's Global Constraints or
+   the project instructions name) with
+   `scripts/run-check PLAN_FILE baseline '<command>'`, and write
+   `Baseline: <command> — green` or
+   `Baseline: <command> — red: <failure>; <failure>`, failures one by one.
 
-1. **If `superpowers:subagent-driven-development` is available in your
-   session, you MUST invoke it** and follow its per-task loop: fresh
-   implementer subagent per task → spec-compliance review → code-quality
-   review, with fix-and-re-review loops. Skipping it to "just execute
-   directly" is a contract violation, not a judgment call. Known
-   rationalizations, pre-refuted:
-   - "It pauses for humans" — false: continuous execution between tasks is
-     built into that skill.
-   - "Its endgame doesn't fit the workflow" — the workflow overrides below
-     resolve every misfit.
-2. **Workflow overrides** (apply while inside an ai-whisper workflow):
-   - "Escalate to the human" (BLOCKED because the plan itself is wrong) →
-     hand back that you CANNOT PROCEED and why; the workflow escalation path
-     handles it.
-   - `superpowers:finishing-a-development-branch` → do not use; the workflow
-     handback replaces it. Merging is the operator's decision.
-   - "Never start implementation on main/master without consent" → the
-     collab-mounted workspace/branch is operator-provided; mounting is that
-     consent.
-3. **Fallback — built-in minimal protocol** (ONLY when
-   subagent-driven-development is not available; it mimics the same loop).
-   For each task, sequentially:
-   1. Dispatch a fresh implementer subagent carrying the full task text plus
-      scene-setting context. Never make a subagent read the plan file.
-   2. Dispatch a spec-compliance reviewer subagent, then a code-quality
-      reviewer subagent; loop fixes until both approve.
-   3. Never dispatch implementation subagents in parallel.
-4. **Model allocation** (applies to subagent dispatch under either protocol;
-   your own model is fixed by the mount). Use model aliases (haiku / sonnet
-   / opus), never versioned model names:
+After a lost context, trust the ledger and `git log` over memory. A
+`git clean -fdx` deletes the workspace; recover from `git log`.
 
-| Subagent role | Default | Flip condition |
-| --- | --- | --- |
-| Task implementer | sonnet | ↑ strongest tier if ambiguous / novel / cross-cutting / security-sensitive |
-| Reviewer (spec or quality) | strongest available (opus or better) | never below the task implementer's tier |
-| Mechanical / codemod | haiku | ↑ sonnet if it touches shared types or public API |
-| Test-writer | sonnet | ↑ strongest tier for adversarial/repro tests; never haiku |
-| Verification runner | haiku | ↑ sonnet if it must diagnose failures, not just report them |
+### The task loop
 
-Invariants: **reviewer tier ≥ implementer tier, always.** On the **2nd
-failed review of the same task**, bump the task implementer one tier and
-pass the failure history into the new dispatch.
+Per task, in plan order, never in parallel. Tasks are never batched. Do not
+pause between tasks or ask whether to continue; between tool calls narrate at
+most one short line. Hand subagents artifacts as files, never pasted.
 
-### Path B — no subagent dispatch (e.g. Codex, agy)
+Never poll a waiting subagent with short timeouts, and never sit in one
+open-ended wait. Wait in bounded stretches of five to ten minutes; between
+them, list the live subagents and chase any that finished without reporting.
 
-Execute the plan inline: task-by-task in plan order, run per-task
-verification, commit as the plan specifies, and hand back per the workflow
-prompt with the mode line `Execution mode: inline (no subagent dispatch)`.
-Path A does not apply to you — nothing in this skill blocks or changes your
-handback.
+1. **Record the starting commit**: `Task <N>: base <sha>`, before dispatching.
+2. **Build the brief** with `scripts/task-brief PLAN_FILE <N>`, then dispatch
+   a fresh implementer with [implementer-prompt.md](implementer-prompt.md),
+   following its Dispatch rules. Write `Task <N>: implementer <agent identity>`;
+   fix round 1 resumes it.
+3. **Handle the report** as
+   [references/handling-reports.md](references/handling-reports.md) says, for
+   every status. A report that says it could not read the spec is a failed
+   dispatch and is not acted on. Its departures and skipped steps are copied
+   to the ledger.
+4. **Run the checks** the task names and the project gates with
+   `scripts/run-check PLAN_FILE <N> '<command>'`.
+5. **Build the review package** with
+   `scripts/review-package --task <N> PLAN_FILE <base> HEAD` and dispatch a
+   fresh reviewer with [task-reviewer-prompt.md](task-reviewer-prompt.md),
+   following its Dispatch rules. A review that says it could not read the spec
+   is a failed dispatch too. A review is accepted only when it has both
+   verdicts: spec compliance and task quality. The implementer's self-review
+   never replaces it. Settle cannot-verify items with
+   [references/cannot-verify.md](references/cannot-verify.md). A departure the
+   reviewer finds that the report omits is ledgered as decided by reviewer
+   finding.
+6. **Fix loop**: on a failed spec verdict, a Critical or Important finding, or
+   a cannot-verify item confirmed as a real gap, follow
+   [references/fix-loop.md](references/fix-loop.md); read it again before
+   every round. The controller does not fix a task's findings itself.
+7. **Complete the task**: Never move to the next task while the review has an
+   open Critical or Important finding that is neither fixed nor parked with a
+   ruling at the cap. Append
+   `Task <N>: complete (commits <base7>..<head7>, review clean)` or
+   `… <K> parked)`, and mark the todo done.
+
+Every task gets a review, including one the controller did itself (it then
+writes the report file).
+
+### Evidence
+
+The controller runs the commands the task names plus the project gates. A red
+result goes back to the implementer (resume it with the failing output; not a
+fix round); only green goes to review.
+
+The baseline rule: a red gate is excused only when every failure in its
+output is on the baseline list. A failure not on the list, or one that cannot
+be matched, goes back. A check the task itself names is never excused. An
+excused gate is never called green: it is recorded as
+`red — failures present before task 1 only`, in the ledger line
+`Task <N>: gate red — failures present before task 1 only — <command> — <failures>`,
+written before step 5.
+
+An implementer's skipped "watch the test fail" step gets a
+`Task <N>: skipped — <what>` line and is not redone.
+
+### The spec wins over the plan
+
+If doing a task as the plan says would break the spec, build what the spec
+requires. Each goes in the ledger's "Departures from the plan" list: the plan
+task and step, the spec requirement, what was built instead,
+and who decided (reviewer finding or controller ruling). Controller rulings
+against the plan's text go there too. What the spec leaves open is decided,
+not escalated, as a ledger line
+`Ruling: <what you decided> — <why> — <what it costs if wrong>`.
+
+### Stops
+
+**Operational stops**, whatever the plan says: an irreversible or destructive
+operation; a security-sensitive action; a side effect outside the working
+tree that needs the operator's consent, such as a merge, a push to a shared
+branch, a publish or a deploy. Stop there without performing it; workers are
+told to report it instead. A plan or spec that asks for it is not consent.
+
+**Plan and spec stops**: only when the spec contradicts itself or the code
+makes a requirement impossible. That "only" lifts neither the operational
+stops nor the new-design stop under "Fix rounds".
+
+### End of the build
+
+Read [references/final-review.md](references/final-review.md). The full suite
+runs once after the last task and before the whole-branch review, and again
+after the last fix. The whole-branch package is built with
+`review-package --checks final`, so the reviewer sees the suite output and any
+`Final: gate red` line.
+
+### Fix rounds
+
+When the workflow returns code-review findings:
+
+1. Record `Fix round <K>: base <sha>`, the head the workflow reviewed, before
+   changing anything.
+2. Check each finding against the code. A finding judged wrong is not applied;
+   the report says so with the evidence.
+3. Fix inline, in new commits on top of that base; never amend or rebase the
+   reviewed commits. The whole fix diff runs from that base to the new head.
+4. Run the affected checks and the full suite with
+   `scripts/run-check PLAN_FILE fix '<command>'`. An excused gate gets a
+   `Fix: gate red` line.
+5. Run `scripts/review-package --checks fix PLAN_FILE <base> HEAD` and
+   dispatch one strongest-tier reviewer over the whole fix diff with the
+   package, the findings, the spec and the plan, told to look at what else
+   the change touches, not only at the findings.
+6. If it finds a problem, fix it and have the diff reviewed once more, then
+   report anything still open.
+
+If every finding was rejected there is no fix diff: build no package,
+dispatch no reviewer, and report each rejected finding. A fix that needs a new design neither the plan nor the spec covers is a stop.
+
+### No subagent tool
+
+Execute inline, task by task in plan order, keeping the workspace, ledger,
+per-task checks and gates, the spec-wins rule with its departures list, and
+the full suite at the end. Then do one self-review pass over the whole diff
+against the plan's Coverage table and the spec, as a separate step, and fix
+what it finds. In a fix round, it is a separate pass over the fix diff.
+
+### Models
+
+Tiers are the rule; names are examples.
+
+| Role | Tier | Claude Code example | Codex example |
+| --- | --- | --- | --- |
+| Task implementer | standard | `sonnet` | the session's model (or GPT-6.2-Sol), medium reasoning |
+| Per-task reviewer and re-reviewer | strongest | `opus` | GPT-6.3-Astra, high reasoning |
+| Whole-branch reviewer | strongest | `opus` | GPT-6.3-Astra, high reasoning |
+| Fix-diff reviewer | strongest | `opus` | GPT-6.3-Astra, high reasoning |
+
+- A reviewer is never below its implementer's tier.
+- After a second failed review of the same task, the implementer moves to the
+  strongest tier with the failure history.
+- A harness that cannot pick a model per subagent inherits the session's.
+- There is no lower tier.
+- On Codex, spawn every subagent with `fork_turns="none"` and give it its
+  context explicitly; `spawn_agent` takes optional `model` and
+  `reasoning_effort`.
 
 ### Commands an unattended run can run
 
-An auto-run denies every permission prompt, and nobody is there to approve
-one. Follow these rules yourself and repeat them in the brief you give each
-subagent:
+An auto-run denies every permission prompt. Follow these rules and pass them
+on:
 
-- Make file edits with the Edit/Write tools. Never edit through python, sed or
-  perl, or a heredoc.
+- Make file edits with the Edit/Write tools, never through python, sed, perl
+  or a heredoc.
 - Put any script longer than one line in a file and run that file.
 - Keep each Bash command short and single-purpose.
 - Always set the Bash `description`.
@@ -115,69 +218,56 @@ If a command is denied, do not retry it as written. Redo it within these rules.
 
 ### Failure handling
 
-- A subagent dies or hangs → retry once; then do that task inline at your
-  own tier and disclose it in the handback.
-- 2nd failed review of the same task → tier escalation per the model table.
-- Plan unreadable or not task-shaped → execute inline with disclosure; never
-  block the workflow on skill-internal structure.
-- Verification red after all tasks → fix before handing back; never hand
-  back red.
+- A subagent that dies or hangs is retried once, then done by the controller;
+  the task still gets its review.
+- A plan with no task headings is executed inline, and the report says so.
+
+## Workflow-only rules
+
+- No human will answer. The workflow prompt is authoritative for what to
+  deliver.
+- A stop is a handback that opens with `CANNOT PROCEED`, has at least two
+  sentences and lists the commits already made. Its two plan cases are: the
+  spec cannot be met as written (quote the requirement, say what the evidence
+  shows), and a fix needs a new design (name the open question). For an
+  operational stop, name the action, the plan task and step that call for it,
+  and what is already committed.
+- Fix rounds arrive from the workflow's code review; the workflow's reviewer
+  follows the handback.
+- The handback adds: `Execution mode: subagent-driven` or
+  `Execution mode: inline (<reason>)`; the Departures from the plan list, or a
+  line saying there are none; the `Ruling:` lines; known skipped steps; Minor
+  findings left unfixed, one line each; each gate that ended red with only
+  failures present before task 1, with the command and failures, reported as
+  red; and after a fix round, that the fix diff was reviewed and by what, or
+  that there was no fix diff because every finding was rejected.
 
 ## Output
 
-The workflow prompt is authoritative. Before handing back: all subagents
-settled, verification green, work committed. Include the commit SHAs, the
-verification output, the 1-2 sentence summary the workflow prompt demands,
-and one line naming the execution mode:
-
-- `Execution mode: subagent-driven (superpowers)`
-- `Execution mode: subagent-driven (built-in protocol)`
-- `Execution mode: inline (<reason>)`
+Commits on the branch, the workspace record, and the report items listed
+under "Workflow-only rules".
 
 ## Examples
 
-Input: the ai-whisper SDD workflow hands the implementer an approved 5-task
-plan (migration, repository method, service method, API route, integration
-tests) inside Claude Code, where `superpowers:subagent-driven-development`
-is available.
+Input: a three-task plan whose Task 2 stores tokens in plain text; the spec
+says "Tokens are stored hashed"; the session has a subagent tool.
 
-The agent reads the plan once — 5 tasks, not ≤2, not purely mechanical — so
-Step 0 selects fan-out. It invokes `subagent-driven-development`, dispatching
-a fresh sonnet implementer subagent per task, then an opus-tier
-spec-compliance reviewer and an opus-tier code-quality reviewer per task,
-looping fixes until both approve. Task 3's review fails twice, so the agent
-escalates that task's implementer to opus for the retry and carries the
-failure history into the new dispatch.
+Output: "3/3 tasks complete, commits a1b2c3d..9f8e7d6. Execution mode:
+subagent-driven. Departures from the plan: Task 2 step 3 — Tokens are stored
+hashed — built hashed storage — decided by reviewer finding."
 
-Output: "5/5 tasks complete. Commits a1b2c3d..f9e8d7c. Verification:
-`npm test` — 61 passed. Execution mode: subagent-driven (superpowers)."
+Input: a two-task plan; the session has no subagent tool.
 
-Input: the same workflow hands the implementer an approved 3-task plan, but
-the session is running in Codex, which has no subagent dispatch.
-
-The agent reads the plan; Path A does not apply, so it executes Path B:
-task-by-task in plan order, running per-task verification and committing
-after each task, per the plan.
-
-Output: "3/3 tasks complete inline. Commit 4c5d6e7. Verification: `pytest`
-— 24 passed. Execution mode: inline (no subagent dispatch)."
+Output: "2/2 tasks complete, commits 4c5d6e7..8a9b0c1. Self-review pass added
+one missing test. Departures from the plan: none. Execution mode: inline (no
+subagent tool)."
 
 ## Anti-patterns
 
-- Skipping `superpowers:subagent-driven-development` to "just execute
-  directly" when it's available and the plan doesn't qualify for the inline
-  escape — a contract violation, not a judgment call ("it pauses for
-  humans" and "its endgame doesn't fit the workflow" are pre-refuted
-  rationalizations, not outs).
-- Using this skill outside the implementer role — as the reviewer, or for
-  ad-hoc edits with no ai-whisper workflow behind them.
-- Making a subagent read the plan file directly instead of carrying it the
-  full task text plus scene-setting context.
-- Dispatching implementation subagents in parallel.
-- Assigning a reviewer a model tier below the task implementer's tier.
-- Invoking `superpowers:finishing-a-development-branch` inside the
-  workflow — the workflow handback replaces it; merging is the operator's
-  decision.
-- Blocking the workflow on skill-internal structure (an unreadable or
-  non-task-shaped plan) instead of executing inline with disclosure.
-- Handing back with verification red.
+- Pasting task text by hand when the scripts exist.
+- Sending a red or unrun check to review.
+- Passing a spec-breaking result because the plan says so.
+- Calling an excused gate green.
+- Performing a publish or push because the plan lists it.
+- Batching tasks.
+- Fixing workflow findings without the fix-diff review.

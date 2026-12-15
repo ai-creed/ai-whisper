@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Ported from the superpowers project (subagent-driven-development v7.0.2, MIT). See LICENSE-superpowers.
+# Print the top-level directory of the git working tree the plan-execution
+# scripts use: the current directory's, exactly as git itself picks one. A
+# caller that means a different working tree says so with the scripts' -C DIR,
+# which they apply (cd) before calling this.
+#
+# The plan file's location never picks the repository. An executor working
+# in a linked worktree commonly holds an absolute path to the plan in the
+# main checkout, and its workspace and commits belong to the worktree it is
+# working in. And a caller standing outside any repository, such as the
+# skill's own directory once installed, is in the wrong place: guessing a
+# repository from the plan would silently act on whichever checkout the path
+# points into.
+#
+# Outside any working tree, stop. --with-commit also stops on a repository
+# with no commit yet, for callers that need HEAD as a BASE or a review
+# range. The message covers both ways to get here: running from the wrong
+# directory (where 'git init' would be the wrong fix) and a new project
+# that has no repository or commit yet.
+#
+# Single source of truth for which repository the plan-execution scripts work
+# in, so no two of them can disagree.
+#
+# A repository path containing a newline is refused (exit 2, no root
+# printed): the callers pass paths through lines, and a truncated root would
+# name another directory.
+#
+# Usage: repo [--with-commit]
+# Exit codes: 2 usage, no working tree, no commit (with --with-commit), or a
+# repository path containing a newline.
+set -euo pipefail
+
+with_commit=false
+if [ "${1:-}" = "--with-commit" ]; then
+  with_commit=true
+  shift
+fi
+
+if [ $# -ne 0 ]; then
+  echo "usage: repo [--with-commit]" >&2
+  exit 2
+fi
+
+nl='
+'
+# The x keeps the root byte-exact: command substitution strips every
+# trailing newline, which would truncate a directory name ending in one and
+# point the caller at another directory. Only git's own record terminator is
+# removed.
+if root=$(git rev-parse --show-toplevel 2>/dev/null && printf x); then
+  root=${root%x}
+  root=${root%"$nl"}
+  case "$root" in
+    *"$nl"*)
+      echo "repo: paths containing a newline are not supported (the repository path)" >&2
+      exit 2
+      ;;
+  esac
+  if [ "$with_commit" = false ] || git -C "$root" rev-parse --verify --quiet HEAD >/dev/null; then
+    printf '%s\n' "$root"
+    exit 0
+  fi
+  said=$(git -C "$root" rev-parse --verify HEAD 2>&1 >/dev/null) || true
+else
+  said=$(git rev-parse --show-toplevel 2>&1 >/dev/null) || true
+fi
+
+# git's own first line always follows the shared message: where git refuses
+# a working tree the caller is inside (dubious ownership, git missing from
+# PATH, the cwd inside .git), the shared message alone would be wrong, and
+# git's line names the real fix.
+echo "plan-execution scripts must run from inside the git working tree you're executing in, with at least one commit (current directory: $PWD). If this is a new project, run 'git init' and make a first commit, then rerun." >&2
+echo "git said: ${said%%$'\n'*}" >&2
+exit 2

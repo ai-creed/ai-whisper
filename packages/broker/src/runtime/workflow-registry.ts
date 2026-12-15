@@ -59,7 +59,9 @@ export interface PhaseConfig {
 	 *  (with the bugfix placeholders + appended reviewer findings) instead of the
 	 *  generic findings wrapper. Without it, non-ralph fix steps use the generic
 	 *  wrapper and the phase's fix template would be dead code. Opt-in and additive
-	 *  — SDD/ralph never set it, so their findings→fix behavior is unchanged. */
+	 *  — the SDD code-review phase sets it (so its fix template reaches the
+	 *  implementer); SDD's spec-refining and plan-writing phases do not and keep
+	 *  the generic wrapper. */
 	renderFixTemplateOnFindings?: boolean;
 }
 
@@ -214,12 +216,19 @@ export const CODE_REVIEW_SKILL_GUIDANCE =
 
 // Plan-execution skill guidance appended to the SDD plan-execution handoffs.
 // It tells the implementer to use the ai-whisper-plan-execution skill for HOW
-// to execute the plan (subagent fan-out + model allocation where the harness
-// supports it), while the task statement before it stays authoritative for
-// WHAT to deliver and the handback contract. Keep it AFTER the task statement,
-// mirroring the SDD_CODE_REVIEW composition order.
+// to execute the plan (its task loop, with subagents when the session has a
+// subagent tool and inline otherwise), while the task statement before it
+// stays authoritative for WHAT to deliver and the handback contract. Keep it
+// AFTER the task statement, mirroring the SDD_CODE_REVIEW composition order.
 export const PLAN_EXECUTION_SKILL_GUIDANCE =
-	"Use the ai-whisper-plan-execution skill to structure HOW you execute this plan: subagent fan-out with model allocation where your harness supports it, disciplined inline execution otherwise. The handback contract above remains authoritative — settle all delegated work before handing back, and state which execution mode you used.";
+	"Use the ai-whisper-plan-execution skill for HOW you execute this plan: its task loop, its checks and its reviews, with subagents when your session has a subagent tool and inline when it does not. The handback contract above remains authoritative — settle all delegated work before handing back, state which execution mode you used, and list every departure from the plan, or say there were none.";
+
+// Appended to the SDD code-review `fix` handoff only. It points the
+// implementer at the plan-execution skill's fix-round section for HOW to
+// handle reviewer findings; the task statement before it stays authoritative
+// for WHAT to deliver and the handback contract.
+export const PLAN_EXECUTION_FIX_ROUND_GUIDANCE =
+	"Use the ai-whisper-plan-execution skill's fix-round section for HOW to handle these findings: check each one against the code, fix it in new commits on top of the reviewed head, run the affected checks and the full suite, and have the whole fix diff reviewed before you hand back. If a fix needs a new design that neither the plan nor the spec covers, hand back that you CANNOT PROCEED and say what design question is open. The handback contract above remains authoritative.";
 
 // Deliberation craft-skill guidance, prepended to the Explorer's per-layer
 // kickoff/fix handoffs and the Challenger's review handoff. It names the
@@ -341,11 +350,14 @@ export const SPEC_DRIVEN_DEVELOPMENT: WorkflowDefinition = {
 			kickoffTemplate: SDD_CODE_REVIEW,
 			stepTemplates: {
 				review: SDD_CODE_REVIEW,
-				fix: "Apply the reviewer's findings to commits {commitRange} now (amend or add commits as needed). This is an autonomous workflow — no human will respond. Do the work yourself and hand back the updated commit SHAs and verification output; never ask for confirmation, permission, or clarification. End your handback with a 1-2 sentence summary of what you changed; your reply must be at least two sentences, well over 100 characters — never hand back only a single word.",
+				fix:
+					"Apply the reviewer's findings to commits {commitRange} now (add new commits on top; do not amend or rebase the reviewed commits). The plan is {planPath}; the spec is {specPath}. This is an autonomous workflow — no human will respond. Do the work yourself and hand back the updated commit SHAs and verification output; never ask for confirmation, permission, or clarification. End your handback with a 1-2 sentence summary of what you changed; your reply must be at least two sentences, well over 100 characters — never hand back only a single word.\n\n" +
+					PLAN_EXECUTION_FIX_ROUND_GUIDANCE,
 			},
 			reviewMode: "acceptance-review",
 			evaluatorPromptKey: "review-loop",
 			artifactOut: { kind: "commit-range" },
+			renderFixTemplateOnFindings: true,
 		},
 	],
 };
