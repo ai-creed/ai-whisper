@@ -16,10 +16,12 @@
 # owned by a different plan is skipped and the slug disambiguated with the
 # plan's parent-directory name, then a counter. A workspace is also another
 # plan's when its ledger's first line names a different plan, whatever its
-# marker says, so a foreign ledger is never adopted; each such skip is one
-# line on stderr. A workspace with no marker whose ledger, if it has one,
-# names this plan predates the marker scheme and is adopted for the current
-# plan so in-flight workspaces keep resolving.
+# marker says, so a foreign ledger is never adopted; each skip because of a
+# ledger is one line on stderr (a skip because the marker names another plan
+# is the ordinary basename collision and stays silent). A workspace with no
+# marker whose ledger, if it has one, names this plan predates the marker
+# scheme and is adopted for the current plan so in-flight workspaces keep
+# resolving.
 #
 # The workspace lives in the working tree (not under .git/) because some
 # agent harnesses treat .git/ as a protected path and deny agent writes there,
@@ -150,20 +152,43 @@ strip_dots() {
   printf '%s\n' "$s"
 }
 
-# The files candidate $1 may mean, one per line: ~/ expanded under $HOME; an
-# absolute path itself; otherwise under the repository root, under the
-# current directory, and under the root with leading ./ and ../ dropped.
+# The files candidate $1 may mean, one per line: ~/ expanded under $HOME
+# (nothing when HOME is unset or empty); an absolute path itself; otherwise
+# under the repository root, under the current directory, and under the root
+# with leading ./ and ../ dropped.
 candidate_paths() {
   case "$1" in
-    "~/"*) printf '%s\n' "$HOME/${1#"~/"}" ;;
+    "~/"*) if [ -n "${HOME:-}" ]; then printf '%s\n' "$HOME/${1#"~/"}"; fi ;;
     /*) printf '%s\n' "$1" ;;
     *) printf '%s\n' "$root/$1" "$PWD/$1" "$root/$(strip_dots "$1")" ;;
   esac
 }
 
+# Relative candidate $1 under every directory from the plan file's own up to
+# the repository root, one per line, so a ledger written from a subdirectory
+# names its plan whichever directory the script runs from. Only for a path
+# of at least two components (./ and ../ dropped): a bare file name under the
+# plan's own directory is the plan whatever the ledger meant. Used only to
+# find the plan itself (-ef), never to call a ledger foreign.
+plan_dir_paths() {
+  local d=$plan_dir
+  case "$1" in "~/"* | /*) return 0 ;; esac
+  case "$(strip_dots "$1")" in */*) ;; *) return 0 ;; esac
+  while :; do
+    printf '%s\n' "$d/$1"
+    case "$d" in
+      "$root"/*) d=$(dirname "$d") ;;
+      *) break ;;
+    esac
+  done
+}
+
 # Whose ledger $1 is: "own", "foreign <path>" or "none" (no ledger title).
-#  1. Some path a candidate may mean is the plan file itself (-ef): own.
-#  2. Otherwise some such path is an existing file: another plan's, foreign.
+#  1. Some path a candidate may mean, or a candidate of two or more
+#     components under a directory from the plan's own up to the repository
+#     root, is the plan file itself (-ef): own.
+#  2. Otherwise some path a candidate may mean is an existing file: another
+#     plan's, foreign.
 #  3. Otherwise nothing it names exists, as when the ledger was written from
 #     the repository's parent directory: own only when the plan's physical
 #     path ends with "/" plus a relative candidate (./ and ../ dropped) of at
@@ -177,7 +202,7 @@ ledger_owner() {
     while IFS= read -r p; do
       if [ -e "$p" ] && [ "$p" -ef "$plan" ]; then echo own; return 0; fi
     done <<EOF
-$(candidate_paths "$c")
+$(candidate_paths "$c"; plan_dir_paths "$c")
 EOF
   done <<EOF
 $cands
