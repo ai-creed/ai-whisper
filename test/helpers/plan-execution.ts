@@ -108,6 +108,19 @@ export function run(
 	};
 }
 
+/**
+ * The workspace of docs/plan.md in the repo. Throws when the script fails,
+ * so a test never writes its fixture to a relative path in the cwd.
+ */
+export function workspaceOf(repo: string): string {
+	const r = run("workspace", ["-C", repo, "docs/plan.md"]);
+	const ws = r.stdout.trim();
+	if (r.status !== 0 || ws === "") {
+		throw new Error(`workspace failed (${r.status}): ${r.stderr}`);
+	}
+	return ws;
+}
+
 /** A repo whose docs/plan.md holds the given text. */
 export function planRepo(text: string): string {
 	const repo = makeRepo();
@@ -125,8 +138,7 @@ export function taskRepo(planFixture?: string) {
 	writeFileSync(join(repo, "b.txt"), "DIFF-MARKER-TWO\n");
 	git(repo, "add", "b.txt");
 	git(repo, "commit", "-q", "-m", "second task commit");
-	const ws = run("workspace", ["-C", repo, "docs/plan.md"]).stdout.trim();
-	return { repo, base, ws };
+	return { repo, base, ws: workspaceOf(repo) };
 }
 
 /** The package path from review-package's "wrote <path>: ..." line. */

@@ -20,6 +20,7 @@ import {
 	run,
 	spell,
 	taskRepo,
+	workspaceOf,
 } from "./helpers/plan-execution.ts";
 
 describe("review-package script", () => {
@@ -381,7 +382,7 @@ describe("review-package script", () => {
 		(s, own) => {
 			const repo = makeRepo();
 			git(repo, "commit", "-q", "--allow-empty", "-m", "task");
-			const ws = run("workspace", ["-C", repo, "docs/plan.md"]).stdout.trim();
+			const ws = workspaceOf(repo);
 			const gate = "Final: gate red — x — y — LEDGER-GATE";
 			writeFileSync(
 				join(ws, "progress.md"),

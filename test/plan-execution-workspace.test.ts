@@ -22,6 +22,7 @@ import {
 	read,
 	run,
 	spell,
+	workspaceOf,
 } from "./helpers/plan-execution.ts";
 
 describe("workspace script", () => {
@@ -68,7 +69,7 @@ describe("workspace script", () => {
 		const repo = makeRepo(undefined, undefined, {
 			"sub/docs/plan.md": "# a different file\n",
 		});
-		const ws = run("workspace", ["-C", repo, "docs/plan.md"]).stdout.trim();
+		const ws = workspaceOf(repo);
 		const ledger = `${title(repo)}\nTask 1: complete\n`;
 		writeFileSync(join(ws, "progress.md"), ledger);
 		return { repo, ws, ledger, base: join(ws, "..") };
@@ -129,7 +130,7 @@ describe("workspace script", () => {
 		"a CRLF ledger naming this plan as %s keeps its workspace",
 		(named) => {
 			const repo = makeRepo();
-			const ws = run("workspace", ["-C", repo, "docs/plan.md"]).stdout.trim();
+			const ws = workspaceOf(repo);
 			const title = named.replace("ABS", join(repo, "docs/plan.md"));
 			writeFileSync(join(ws, "progress.md"), `${LEDGER_TITLE}${title}\r\n`);
 			expect(run("workspace", ["-C", repo, "docs/plan.md"]).stdout.trim()).toBe(
