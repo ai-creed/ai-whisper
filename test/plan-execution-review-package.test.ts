@@ -1,8 +1,10 @@
 import {
+	chmodSync,
 	existsSync,
 	mkdirSync,
 	readdirSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -471,6 +473,55 @@ describe("review-package script", () => {
 		expect(r.status).toBe(2);
 		expect(r.stderr).toMatch(/OUTFILE .* is one of the package's inputs/);
 		expect(read(path)).toBe(before);
+	});
+
+	// File modes do not bind root, so the spec stays readable there.
+	it.skipIf(process.getuid?.() === 0).each([
+		["the spec's path", "docs/spec.md"],
+		["a dotted path to the spec", "./docs/../docs/spec.md"],
+		["a symlink to the spec", "spec-link.md"],
+	])(
+		"refuses an OUTFILE that is %s when the spec cannot be read",
+		(_n, outArg) => {
+			const { repo, base } = taskRepo();
+			const spec = join(repo, "docs/spec.md");
+			symlinkSync("docs/spec.md", join(repo, "spec-link.md"));
+			const before = read(spec);
+			chmodSync(spec, 0o000);
+			try {
+				const pkg = (out: string) =>
+					run("review-package", [
+						"-C",
+						repo,
+						"docs/plan.md",
+						base,
+						"HEAD",
+						out,
+					]);
+				const r = pkg(outArg);
+				expect(r.status).toBe(2);
+				expect(r.stderr).toMatch(/OUTFILE .* is one of the package's inputs/);
+				expect(pkg("x.diff").status).toBe(0);
+			} finally {
+				chmodSync(spec, 0o644);
+			}
+			expect(read(spec)).toBe(before);
+		},
+	);
+
+	it("refuses an OUTFILE at the path of a spec that does not exist", () => {
+		const { repo, base } = taskRepo();
+		rmSync(join(repo, "docs/spec.md"));
+		const r = run("review-package", [
+			"-C",
+			repo,
+			"docs/plan.md",
+			base,
+			"HEAD",
+			"docs/spec.md",
+		]);
+		expect(r.status).toBe(2);
+		expect(existsSync(join(repo, "docs/spec.md"))).toBe(false);
 	});
 
 	it("refuses a checks package when its log is missing, and --checks with --task", () => {

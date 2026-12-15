@@ -1,4 +1,5 @@
 import {
+	chmodSync,
 	existsSync,
 	lstatSync,
 	rmSync,
@@ -364,18 +365,61 @@ describe("task-brief script", () => {
 		);
 	});
 
-	it("--spec-path prints the resolved spec file, or nothing", () => {
+	// File modes do not bind root, so the spec stays readable there.
+	it.skipIf(process.getuid?.() === 0).each([
+		["the spec's path", "docs/spec.md"],
+		["a dotted path to the spec", "./docs/../docs/spec.md"],
+		["a symlink to the spec", "spec-link.md"],
+	])(
+		"refuses an OUTFILE that is %s when the spec cannot be read",
+		(_n, outArg) => {
+			const repo = makeRepo();
+			const spec = join(repo, "docs/spec.md");
+			symlinkSync("docs/spec.md", join(repo, "spec-link.md"));
+			const before = read(spec);
+			chmodSync(spec, 0o000);
+			try {
+				const r = run("task-brief", ["-C", repo, "docs/plan.md", "3", outArg]);
+				expect(r.status).toBe(2);
+				expect(r.stderr).toMatch(/OUTFILE .* is the plan or its spec/);
+				// an unrelated OUTFILE still gets the path-and-labels fallback
+				const ok = run("task-brief", ["-C", repo, "docs/plan.md", "3", "x.md"]);
+				expect(ok.status).toBe(0);
+				expect(read(join(repo, "x.md"))).toContain(
+					"Spec text was not extracted for:",
+				);
+			} finally {
+				chmodSync(spec, 0o644);
+			}
+			expect(read(spec)).toBe(before);
+		},
+	);
+
+	it("refuses an OUTFILE at the path of a spec that does not exist", () => {
+		const repo = makeRepo();
+		rmSync(join(repo, "docs/spec.md"));
+		for (const outArg of ["docs/spec.md", "./docs/../docs/spec.md"]) {
+			const r = run("task-brief", ["-C", repo, "docs/plan.md", "3", outArg]);
+			expect(r.status, outArg).toBe(2);
+			expect(existsSync(join(repo, "docs/spec.md"))).toBe(false);
+		}
+	});
+
+	it("--spec-path prints every path the Spec line may mean, or nothing", () => {
 		const repo = makeRepo();
 		const spec = (r: string) =>
 			run("task-brief", ["-C", r, "--spec-path", "docs/plan.md"]);
-		expect(spec(repo)).toEqual({
+		const all = {
 			status: 0,
-			stdout: `${join(repo, "docs/spec.md")}\n`,
+			// repo-root-relative, plan-directory-relative, as written
+			stdout: `${join(repo, "docs/spec.md")}\ndocs/docs/spec.md\ndocs/spec.md\n`,
 			stderr: "",
-		});
-		// a Spec line whose file is missing, and a plan with no Spec line
+		};
+		expect(spec(repo)).toEqual(all);
+		// a Spec line whose file is missing still names its paths
 		rmSync(join(repo, "docs/spec.md"));
-		expect(spec(repo)).toEqual({ status: 0, stdout: "", stderr: "" });
+		expect(spec(repo)).toEqual(all);
+		// a plan with no Spec line
 		expect(spec(makeRepo("old-format-plan.md"))).toEqual({
 			status: 0,
 			stdout: "",

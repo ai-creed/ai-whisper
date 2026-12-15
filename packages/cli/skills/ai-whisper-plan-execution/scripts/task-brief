@@ -24,13 +24,17 @@
 # task text) to standard output and writes no file; it still refuses an
 # unknown task or a hiding fence with the same exit codes. --constraints-only
 # prints "## Global Constraints" and that section's body as the plan has it,
-# or nothing when the plan has no such section. --spec-path prints the spec
-# file the brief reads its spec text from, or nothing when there is none.
+# or nothing when the plan has no such section. --spec-path prints every path
+# the plan's Spec line may mean, one per line (under the repository root,
+# under the plan's directory, as written), whether or not it exists or can be
+# read, or nothing when the plan has no Spec line; the brief reads the first
+# readable one.
 # Other scripts call these modes, so the brief and a review package cannot
 # extract differently.
 #
 # An explicit OUTFILE that is the plan or its spec file (by any path,
-# symlink or hard link) is refused before anything is written.
+# symlink or hard link, readable or not, or the spec's path when the spec
+# does not exist) is refused before anything is written.
 #
 # Exit codes: 2 usage, missing plan, an OUTFILE that is an input, or a
 # workspace failure; 3 task not found; 4 an unclosed fence hides a task
@@ -245,15 +249,15 @@ spec_ref=$(awk "$awk_lib"'
 # directory, then as written. A spec that cannot be read still gets its path
 # and the requirement labels, never a failed brief.
 spec_file=/dev/null
+candidates=
 if [ -n "$spec_ref" ]; then
   case "$spec_ref" in
     /*) candidates=$spec_ref ;;
     *)
       root=$("${BASH:-bash}" "$here/repo" 2>/dev/null) || root=
-      candidates=
-      if [ -n "$root" ]; then candidates="$root/$spec_ref"; fi
-      candidates="$candidates
-$(dirname "$plan")/$spec_ref
+      if [ -n "$root" ]; then candidates="$root/$spec_ref
+"; fi
+      candidates="$candidates$(dirname "$plan")/$spec_ref
 $spec_ref"
       ;;
   esac
@@ -267,10 +271,34 @@ $candidates
 EOF
 fi
 
+# Every path the Spec line may mean, readable or not, existing or not: the
+# output guards compare against all of them, not only the one read.
 if [ "$mode" = spec ]; then
-  if [ "$spec_file" != /dev/null ]; then printf '%s\n' "$spec_file"; fi
+  if [ -n "$candidates" ]; then printf '%s\n' "$candidates"; fi
   exit 0
 fi
+
+# Physical spelling of path $1, its directory resolved; fails when the
+# directory does not exist.
+norm_path() {
+  local d
+  d=$(CDPATH='' cd -- "$(dirname "$1")" 2>/dev/null && pwd -P) || return 1
+  printf '%s/%s\n' "$d" "$(basename "$1")"
+}
+
+# True when writing $1 would write input $2: the same file when $2 exists
+# (-ef needs no read permission), the same normalised path when it does not.
+same_target() {
+  local a b
+  if [ -e "$2" ]; then
+    [ -e "$1" ] && [ "$1" -ef "$2" ]
+    return
+  fi
+  [ ! -e "$1" ] || return 1
+  a=$(norm_path "$1") || return 1
+  b=$(norm_path "$2") || return 1
+  [ "$a" = "$b" ]
+}
 
 tmp=
 cleanup() { if [ -n "$tmp" ]; then rm -rf "$tmp"; fi; }
@@ -284,9 +312,16 @@ else
   if [ $# -eq 3 ]; then
     out=$3
     # -ef compares the files themselves, so ./plan.md, an absolute path, a
-    # symlink or a hard link to an input are all caught.
-    if [ -e "$out" ] && { [ "$out" -ef "$plan" ] \
-      || { [ "$spec_file" != /dev/null ] && [ "$out" -ef "$spec_file" ]; }; }; then
+    # symlink or a hard link to an input are all caught. The spec is checked
+    # at every path its Spec line may mean, whether or not it can be read.
+    refuse=false
+    if same_target "$out" "$plan"; then refuse=true; fi
+    while IFS= read -r candidate; do
+      if [ -n "$candidate" ] && same_target "$out" "$candidate"; then refuse=true; fi
+    done <<EOF
+$candidates
+EOF
+    if [ "$refuse" = true ]; then
       echo "task-brief: OUTFILE $out is the plan or its spec file; name another file" >&2
       exit 2
     fi

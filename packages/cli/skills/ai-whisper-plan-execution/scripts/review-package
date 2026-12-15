@@ -120,16 +120,39 @@ fi
 if [ $# -eq 4 ]; then
   out=$4
   # An explicit OUTFILE must not be one of the package's inputs. -ef compares
-  # the files themselves, so any path, symlink or hard link to one is caught.
-  if [ -e "$out" ]; then
-    spec=$("${BASH:-bash}" "$here/task-brief" --spec-path "$plan")
-    for input in "$plan" "$spec" "$log" "$report" "$dir/progress.md"; do
-      if [ -n "$input" ] && [ -e "$input" ] && [ "$out" -ef "$input" ]; then
-        echo "review-package: OUTFILE $out is one of the package's inputs ($input); name another file" >&2
-        exit 2
-      fi
-    done
-  fi
+  # the files themselves (no read permission needed), so any path, symlink or
+  # hard link to one is caught; an input that does not exist is compared by
+  # its normalised path. The spec is every path its Spec line may mean, as
+  # task-brief --spec-path lists them, readable or not.
+  norm_path() {
+    local d
+    d=$(CDPATH='' cd -- "$(dirname "$1")" 2>/dev/null && pwd -P) || return 1
+    printf '%s/%s\n' "$d" "$(basename "$1")"
+  }
+  same_target() {
+    local a b
+    if [ -e "$2" ]; then
+      [ -e "$1" ] && [ "$1" -ef "$2" ]
+      return
+    fi
+    [ ! -e "$1" ] || return 1
+    a=$(norm_path "$1") || return 1
+    b=$(norm_path "$2") || return 1
+    [ "$a" = "$b" ]
+  }
+  specs=$("${BASH:-bash}" "$here/task-brief" --spec-path "$plan") || exit 2
+  while IFS= read -r input; do
+    if [ -n "$input" ] && same_target "$out" "$input"; then
+      echo "review-package: OUTFILE $out is one of the package's inputs ($input); name another file" >&2
+      exit 2
+    fi
+  done <<EOF
+$plan
+$specs
+$log
+$report
+$dir/progress.md
+EOF
 else
   out="$dir/review-$(git -C "$repo" rev-parse --short "$base")..$(git -C "$repo" rev-parse --short "$head").diff"
 fi
