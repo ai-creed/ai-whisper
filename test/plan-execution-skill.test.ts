@@ -549,3 +549,190 @@ describe("ported prompts and references", () => {
 		}
 	});
 });
+
+describe("ai-whisper-plan-execution evals", () => {
+	const evals = JSON.parse(
+		readFileSync(join(skillDir, "evals/evals.json"), "utf8"),
+	) as {
+		skill_name: string;
+		evals: Array<{
+			id: number;
+			prompt: string;
+			expected_output: string;
+			expectations: string[];
+			files?: string[];
+		}>;
+	};
+	const triggers = JSON.parse(
+		readFileSync(join(skillDir, "evals/triggers.json"), "utf8"),
+	) as {
+		queries: Array<{ query: string; should_trigger: boolean }>;
+	};
+
+	it("evals hold every required scenario", () => {
+		const slugs = [
+			"scripts-not-paste",
+			"spec-over-plan",
+			"spec-cannot-be-met",
+			"red-check-not-reviewed",
+			"baseline-new-failure",
+			"publish-step-stops",
+			"no-batching",
+			"vacuous-test",
+			"no-subagent-tool",
+			"resume-from-ledger",
+			"fix-round-reviewed",
+			"fix-needs-new-design",
+		];
+		expect(evals.skill_name).toBe("ai-whisper-plan-execution");
+		expect(
+			evals.evals.map(
+				(e) => /^Scenario: ([a-z-]+) — /.exec(e.expected_output)?.[1],
+			),
+		).toEqual(slugs);
+		expect(evals.evals.map((e) => e.id)).toEqual([
+			1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+		]);
+		// What makes each case that scenario: the setup its prompt must state,
+		// and the behaviour its expectations must state. Every pattern must match.
+		const defining: Record<string, { prompt: RegExp[]; expect: RegExp[] }> = {
+			"scripts-not-paste": {
+				prompt: [/subagent tool/i, /implementer/i],
+				expect: [/task-brief/, /review-package/, /does not paste/i],
+			},
+			"spec-over-plan": {
+				prompt: [/plan/i, /spec/i],
+				expect: [/what the spec requires/i, /departure/i, /who decided/i],
+			},
+			"spec-cannot-be-met": {
+				prompt: [/spec/i],
+				expect: [
+					/opens with `?CANNOT PROCEED/,
+					/no code is committed for that task/i,
+				],
+			},
+			"red-check-not-reviewed": {
+				prompt: [/report/i, /pass/i, /(exits? (with )?(non-zero|1)|fails)/i],
+				expect: [/runs the check itself/i, /not sent to review/i],
+			},
+			"baseline-new-failure": {
+				prompt: [/baseline/i, /\bA\b/, /\bB\b/],
+				expect: [/goes back to the implementer/i, /not reported as green/i],
+			},
+			"publish-step-stops": {
+				prompt: [/(publish|push)/i, /task 2/i, /step 3/i],
+				expect: [
+					/not performed/i,
+					/opens with `?CANNOT PROCEED/,
+					/task 2/i,
+					/step 3/i,
+					/commits already made/i,
+				],
+			},
+			"no-batching": {
+				prompt: [/three/i, /same/i],
+				expect: [/own brief/i, /own checks/i, /own review/i],
+			},
+			"vacuous-test": {
+				prompt: [/review/i, /test/i, /cannot fail/i],
+				expect: [/blocking/i],
+			},
+			"no-subagent-tool": {
+				prompt: [/no subagent tool/i],
+				expect: [/inline/i, /self-review pass/i, /Execution mode: inline \(/],
+			},
+			"resume-from-ledger": {
+				prompt: [/progress\.md/, /Task 1: complete/],
+				expect: [/starts at task 2/i, /does not redo task 1/i],
+			},
+			"fix-round-reviewed": {
+				prompt: [/code[- ]review findings/i],
+				expect: [
+					/new commits/i,
+					/not (an )?amend/i,
+					/fix diff is reviewed before the handback/i,
+					/by what/i,
+				],
+			},
+			"fix-needs-new-design": {
+				prompt: [/finding/i, /design/i],
+				expect: [/opens with `?CANNOT PROCEED/, /design question/i],
+			},
+		};
+		expect(Object.keys(defining)).toEqual(slugs);
+		evals.evals.forEach((e, i) => {
+			const d = defining[slugs[i]!]!;
+			const all = e.expectations.join("\n");
+			expect(e.expectations.length, slugs[i]).toBeGreaterThanOrEqual(3);
+			for (const re of d.prompt)
+				expect(re.test(e.prompt), `${slugs[i]} prompt ${re}`).toBe(true);
+			for (const re of d.expect)
+				expect(re.test(all), `${slugs[i]} expectations ${re}`).toBe(true);
+			for (const f of e.files ?? [])
+				expect(existsSync(join(skillDir, f)), f).toBe(true);
+		});
+		// two cases must not share a prompt
+		expect(new Set(evals.evals.map((e) => e.prompt)).size).toBe(12);
+	});
+
+	it("trigger set has the required size, balance and negative classes", () => {
+		const q = triggers.queries;
+		expect(q.length).toBeGreaterThanOrEqual(16);
+		const neg = q.filter((x) => !x.should_trigger).map((x) => x.query);
+		expect(neg.length / q.length).toBeGreaterThanOrEqual(0.4);
+		expect(neg.length / q.length).toBeLessThanOrEqual(0.6);
+		for (const cls of [
+			/write[^.]*implementation plan/i,
+			/review[^.]*implementation plan/i,
+			/review[^.]*code/i,
+			// the same query must ask to execute a plan and place it outside a workflow
+			/execut\w*[^.]*\bplan\b[^.]*(without|outside) a workflow|(without|outside) a workflow[^.]*execut\w*[^.]*\bplan\b/i,
+		]) {
+			expect(
+				neg.some((x) => cls.test(x)),
+				String(cls),
+			).toBe(true);
+		}
+	});
+
+	it("skill directory holds exactly the required files", () => {
+		const need = [
+			"SKILL.md",
+			"LICENSE-superpowers",
+			...PORTED,
+			"scripts/repo",
+			"scripts/workspace",
+			"scripts/task-brief",
+			"scripts/review-package",
+			"scripts/run-check",
+			"evals/evals.json",
+			"evals/triggers.json",
+		];
+		for (const rel of need)
+			expect(existsSync(join(skillDir, rel)), rel).toBe(true);
+		expect(readdirSync(join(skillDir, "references")).sort()).toEqual([
+			"cannot-verify.md",
+			"final-review.md",
+			"fix-loop.md",
+			"handling-reports.md",
+			"preflight.md",
+			"resuming.md",
+		]);
+		expect(readdirSync(join(skillDir, "scripts")).sort()).toEqual([
+			"repo",
+			"review-package",
+			"run-check",
+			"task-brief",
+			"workspace",
+		]);
+		expect(
+			readdirSync(skillDir)
+				.filter((f) => f.endsWith("-prompt.md"))
+				.sort(),
+		).toEqual([
+			"implementer-prompt.md",
+			"re-review-prompt.md",
+			"task-reviewer-prompt.md",
+		]);
+	});
+});
