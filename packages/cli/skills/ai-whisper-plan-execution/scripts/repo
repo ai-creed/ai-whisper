@@ -22,7 +22,13 @@
 # Single source of truth for which repository the plan-execution scripts work
 # in, so no two of them can disagree.
 #
+# A repository path containing a newline is refused (exit 2, no root
+# printed): the callers pass paths through lines, and a truncated root would
+# name another directory.
+#
 # Usage: repo [--with-commit]
+# Exit codes: 2 usage, no working tree, no commit (with --with-commit), or a
+# repository path containing a newline.
 set -euo pipefail
 
 with_commit=false
@@ -36,7 +42,21 @@ if [ $# -ne 0 ]; then
   exit 2
 fi
 
-if root=$(git rev-parse --show-toplevel 2>/dev/null); then
+nl='
+'
+# The x keeps the root byte-exact: command substitution strips every
+# trailing newline, which would truncate a directory name ending in one and
+# point the caller at another directory. Only git's own record terminator is
+# removed.
+if root=$(git rev-parse --show-toplevel 2>/dev/null && printf x); then
+  root=${root%x}
+  root=${root%"$nl"}
+  case "$root" in
+    *"$nl"*)
+      echo "repo: paths containing a newline are not supported (the repository path)" >&2
+      exit 2
+      ;;
+  esac
   if [ "$with_commit" = false ] || git -C "$root" rev-parse --verify --quiet HEAD >/dev/null; then
     printf '%s\n' "$root"
     exit 0

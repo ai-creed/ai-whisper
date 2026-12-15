@@ -18,7 +18,7 @@
 #
 # Exit codes: the command's exit code, once its output and exit line are in
 # the log; 125 for a usage error, a missing plan, a bad label or a workspace
-# failure (nothing appended), and for a failure of this script's own steps:
+# failure, including a path containing a newline (nothing appended), and for a failure of this script's own steps:
 # a temporary file or a check line it cannot write (the command is not run),
 # or output and exit line it cannot append after the command ran. In that
 # last case the command's code is in the message, not the exit code: its

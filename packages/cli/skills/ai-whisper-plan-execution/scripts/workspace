@@ -52,7 +52,9 @@
 # the rule this script picks workspaces with: "own", "foreign <path>" or
 # "none" (see ledger_owner below). review-package asks it, so the two
 # scripts cannot judge a ledger differently.
-# Exit codes: 2 usage, a missing plan or no git working tree; 1 a filesystem
+# Exit codes: 2 usage, a missing plan, no git working tree, or a newline in
+# the plan path, the current directory, the repository path or the plan's
+# directory (as typed or physically, through symlinks); 1 a filesystem
 # failure (a workspace directory or marker that cannot be created or read)
 # or no free workspace name, with one message and no retry.
 set -euo pipefail
@@ -95,8 +97,19 @@ no_newline() {
       ;;
   esac
 }
+# Physical directory $2 (pwd -P after cd) into the variable named $1,
+# byte-exact: the x keeps a trailing newline from command substitution.
+# Fails when the directory cannot be entered.
+physical_dir() {
+  local _pd
+  _pd=$(CDPATH='' cd -- "$2" && pwd -P && printf x) || return 1
+  _pd=${_pd%x}
+  printf -v "$1" '%s' "${_pd%"$nl"}"
+}
 no_newline "the plan path" "$plan"
 no_newline "the current directory" "$PWD"
+physical_dir cwd_phys . || exit 2
+no_newline "the current directory" "$cwd_phys"
 
 slug=$(basename "$plan" .md)
 [ -n "$slug" ] && [ "$slug" != "." ] && [ "$slug" != ".." ] \
@@ -108,13 +121,13 @@ slug=$(basename "$plan" .md)
 # failing repo script stops this one instead of handing cd an empty path.
 # Invoke via bash rather than direct exec: some extractors strip Unix exec
 # bits when unpacking packages.
-# The x keeps a trailing newline of the path from command substitution, so
-# the newline check sees it.
+# repo refuses a root containing a newline; the x keeps the capture
+# byte-exact all the same, and the physical root is checked again.
 toplevel=$("${BASH:-bash}" "$here/repo" && printf x)
 toplevel=${toplevel%x}
 toplevel=${toplevel%"$nl"}
 no_newline "the repository path" "$toplevel"
-root=$(CDPATH='' cd -- "$toplevel" && pwd -P)
+physical_dir root "$toplevel" || exit 2
 no_newline "the repository path" "$root"
 base="$root/.ai-whisper/plan-execution"
 
@@ -131,7 +144,11 @@ plan_id_of() {
     *)         printf '%s\n' "$d" ;;
   esac
 }
-plan_dir=$(CDPATH='' cd -- "$(dirname "$plan")" && pwd -P)
+# The plan path itself is newline-free (checked above), so dirname's answer
+# is too; its physical target (through a symlink) may not be, so it is
+# captured byte-exactly and checked. plan_id_of then works only on
+# newline-free values.
+physical_dir plan_dir "$(dirname "$plan")" || exit 2
 no_newline "the plan's directory" "$plan_dir"
 plan_abs="$plan_dir/$(basename "$plan")"
 plan_id=$(plan_id_of "$plan")

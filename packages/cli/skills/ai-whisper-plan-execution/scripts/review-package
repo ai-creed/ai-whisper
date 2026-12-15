@@ -33,7 +33,8 @@
 #
 # Exit codes: 2 bad arguments or refs (including --task with --checks, and
 # an OUTFILE that is the plan, its spec, the check log, the report or the
-# ledger, and a workspace failure); 3 HEAD
+# ledger, a failed repository lookup, and a workspace failure, both of which
+# include a path containing a newline; nothing is written); 3 HEAD
 # is not a descendant of BASE, or the range is empty; 5 required evidence is
 # missing (with --task, the check log or the report; with --checks, its log).
 # Every refusal happens before the package is written, which is built in a

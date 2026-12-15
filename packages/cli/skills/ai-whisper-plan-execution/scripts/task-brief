@@ -42,8 +42,9 @@
 # keeps every path in its own shell variable, so any character in a path,
 # a newline included, is compared whole.
 #
-# Exit codes: 2 usage, missing plan, an OUTFILE that is an input, or a
-# workspace failure; 3 task not found; 4 an unclosed fence hides a task
+# Exit codes: 2 usage, missing plan, an OUTFILE that is an input, a failed
+# repository lookup (no working tree, or a repository path containing a
+# newline) for a plan whose Spec line is relative, or a workspace failure; 3 task not found; 4 an unclosed fence hides a task
 # heading while the task is being captured. On any failure no brief is
 # written; a brief an earlier run left at the default path is removed, while
 # an explicit OUTFILE is never removed.
@@ -310,11 +311,13 @@ if [ -n "$spec_ref" ]; then
   case "$spec_ref" in
     /*) spec_c1=$spec_ref ;;
     *)
-      # The x keeps a trailing newline of the root from command substitution.
-      root=$("${BASH:-bash}" "$here/repo" 2>/dev/null && printf x) || root=
+      # A failed root lookup is fatal: an empty root would drop the
+      # root-relative spec path from the OUTFILE guard. repo prints a
+      # newline-free root or fails; the x keeps the capture byte-exact.
+      root=$("${BASH:-bash}" "$here/repo" && printf x) || exit 2
       root=${root%x}
       root=${root%"$nl"}
-      if [ -n "$root" ]; then spec_c1="$root/$spec_ref"; fi
+      spec_c1="$root/$spec_ref"
       split_path "$plan" plan_d plan_f
       spec_c2="$plan_d/$spec_ref"
       spec_c3=$spec_ref
