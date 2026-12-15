@@ -43,8 +43,17 @@ export function git(repo: string, ...args: string[]): string {
 	return r.stdout;
 }
 
-export function makeRepo(planFixture = "new-format-plan.md"): string {
-	const repo = realpathSync(mkdtempSync(join(tmpdir(), "aiw-pe-")));
+export function makeRepo(
+	planFixture = "new-format-plan.md",
+	at?: string,
+): string {
+	let repo: string;
+	if (at === undefined) {
+		repo = realpathSync(mkdtempSync(join(tmpdir(), "aiw-pe-")));
+	} else {
+		mkdirSync(at, { recursive: true });
+		repo = realpathSync(at);
+	}
 	git(repo, "init", "-q");
 	git(repo, "config", "user.name", "Test");
 	git(repo, "config", "user.email", "test@example.com");
@@ -63,12 +72,14 @@ export function run(
 	cwd?: string,
 	input?: string,
 	timeout?: number,
+	env?: Record<string, string>,
 ): { status: number; stdout: string; stderr: string } {
 	const r = spawnSync("bash", [join(scriptsDir, script), ...args], {
 		cwd,
 		input,
 		encoding: "utf8",
 		timeout,
+		env: env === undefined ? undefined : { ...process.env, ...env },
 	});
 	return {
 		status: r.status ?? -1,
@@ -297,6 +308,241 @@ function planRepo(text: string): string {
 	writeFileSync(join(repo, "docs/plan.md"), text);
 	return repo;
 }
+
+describe("workspace ledger ownership", () => {
+	const GATE = "Final: gate red — x — y — LEDGER-GATE";
+	// Other plan files that sit next to docs/plan.md in every case's repo.
+	const OTHERS = ["old/docs/plan.md", "sub/docs/plan.md", "plan.md"];
+	type Case = {
+		plan?: string; // repo-relative plan path, default docs/plan.md
+		at?: (parent: string) => string; // where the repo goes
+		title: (repo: string) => string; // the ledger's whole first line
+		cwd?: (repo: string) => [string, string]; // -C dir and plan argument
+		env?: (repo: string) => Record<string, string>;
+		others?: string[]; // other plan files, default OTHERS
+	};
+	/** A repo with the case's plan and its workspace, holding a ledger and (optionally) a marker. */
+	function setup(c: Case, marker: boolean) {
+		const parent = realpathSync(mkdtempSync(join(tmpdir(), "aiw-pe-own-")));
+		const repo = makeRepo(undefined, c.at?.(parent) ?? join(parent, "repo"));
+		const plan = c.plan ?? "docs/plan.md";
+		for (const f of [...(c.others ?? OTHERS), plan]) {
+			if (f === "docs/plan.md") continue;
+			mkdirSync(join(repo, f, ".."), { recursive: true });
+			writeFileSync(join(repo, f), `# a plan at ${f}\n`);
+		}
+		git(repo, "add", "-A");
+		git(repo, "commit", "-q", "-m", "plans");
+		const base = git(repo, "rev-parse", "HEAD").trim();
+		git(repo, "commit", "-q", "--allow-empty", "-m", "task");
+		const slug = plan.slice(plan.lastIndexOf("/") + 1).replace(/\.md$/, "");
+		const ws = join(repo, ".ai-whisper", "plan-execution", slug);
+		mkdirSync(ws, { recursive: true });
+		if (marker) writeFileSync(join(ws, "plan-path"), `${plan}\n`);
+		writeFileSync(join(ws, "progress.md"), `${c.title(repo)}\n${GATE}\n`);
+		const snapshot = () =>
+			readdirSync(ws)
+				.sort()
+				.map((f) => [f, read(join(ws, f))]);
+		const [cwd, planArg] = c.cwd?.(repo) ?? [repo, plan];
+		const env = c.env?.(repo);
+		const call = (script: string, args: string[]) =>
+			run(script, ["-C", cwd, ...args], undefined, undefined, 10000, env);
+		return {
+			repo,
+			plan,
+			planArg,
+			base,
+			ws,
+			snapshot,
+			before: snapshot(),
+			call,
+		};
+	}
+	const title = (p: string) => `# Plan-execution ledger — plan: ${p}`;
+	const named = (p: string): Case => ({ title: () => title(p) });
+
+	const FOREIGN: [string, Case][] = [
+		["old/docs/plan.md", named("old/docs/plan.md")],
+		["sub/docs/plan.md", named("sub/docs/plan.md")],
+		["../../old/docs/plan.md", named("../../old/docs/plan.md")],
+		["/elsewhere/docs/plan.md", named("/elsewhere/docs/plan.md")],
+		["plan.md (a different file)", named("plan.md")],
+		[
+			"docs/plan.md, for plan old/docs/plan.md",
+			{
+				plan: "old/docs/plan.md",
+				title: () => title("docs/plan.md"),
+			},
+		],
+		[
+			"a gone absolute path ending in the plan",
+			{
+				title: (repo) =>
+					title(`/gone/elsewhere/${repo.split("/").pop()}/docs/plan.md`),
+			},
+		],
+		[
+			"a bare file name that exists nowhere",
+			{
+				plan: "docs/x/plan.md",
+				title: () => title("plan.md"),
+				others: [],
+			},
+		],
+	];
+	const OWN: [string, Case][] = [
+		["docs/plan.md", named("docs/plan.md")],
+		[
+			"../docs/plan.md from a subdirectory",
+			{
+				title: () => title("../docs/plan.md"),
+				cwd: (repo) => [join(repo, "sub"), "../docs/plan.md"],
+			},
+		],
+		[
+			"docs/plan.md from a subdirectory with its own docs/",
+			{
+				title: () => title("docs/plan.md"),
+				cwd: (repo) => [join(repo, "sub"), "../docs/plan.md"],
+			},
+		],
+		[
+			"~/ with HOME at the repo's parent",
+			{
+				title: (repo) => title(`~/${repo.split("/").pop()}/docs/plan.md`),
+				env: (repo) => ({ HOME: join(repo, "..") }),
+			},
+		],
+		['"docs/plan.md"', named('"docs/plan.md"')],
+		["`docs/plan.md`", named("`docs/plan.md`")],
+		["[docs/plan.md](docs/plan.md)", named("[docs/plan.md](docs/plan.md)")],
+		[
+			"docs/plan.md (spec: docs/spec.md)",
+			named("docs/plan.md (spec: docs/spec.md)"),
+		],
+		[
+			"the physical absolute path",
+			{ title: (repo) => title(join(repo, "docs/plan.md")) },
+		],
+		[
+			"the path through a symlink to the repo",
+			{
+				title: (repo) => {
+					const link = join(repo, "..", "link");
+					symlinkSync(repo, link);
+					return title(join(link, "docs/plan.md"));
+				},
+			},
+		],
+		[
+			"a directory name with a space",
+			{
+				plan: "docs/my dir/plan.md",
+				title: () => title("docs/my dir/plan.md"),
+			},
+		],
+		[
+			"a file name with a space",
+			{
+				plan: "docs/my plan.md",
+				title: () => title("docs/my plan.md"),
+			},
+		],
+		[
+			"an unquoted absolute path through a repo path with a space",
+			{
+				at: (p) => join(p, "my repo"),
+				title: (repo) => title(join(repo, "docs/plan.md")),
+			},
+		],
+		[
+			"plan[1].md",
+			{ plan: "docs/plan[1].md", title: () => title("docs/plan[1].md") },
+		],
+		["a+b.md", { plan: "docs/a+b.md", title: () => title("docs/a+b.md") }],
+		[
+			"an older title wording",
+			{
+				title: () => "# Plan execution ledger - plan: docs/plan.md",
+			},
+		],
+		[
+			"a trailing carriage return",
+			{ title: () => `${title("docs/plan.md")}\r` },
+		],
+		[
+			"a path from the repo's parent that exists nowhere (rule 5)",
+			{
+				title: (repo) => title(`${repo.split("/").pop()}/docs/plan.md`),
+			},
+		],
+	];
+
+	for (const marker of [true, false]) {
+		const m = marker ? "with a matching marker" : "with no marker";
+		it.each(FOREIGN)(`a ledger naming %s is foreign (${m})`, (_n, c) => {
+			const t = setup(c, marker);
+			const r = t.call("workspace", [t.planArg]);
+			expect(r.status).toBe(0);
+			expect(r.stdout.trim()).not.toBe(t.ws);
+			expect(r.stderr).toMatch(
+				new RegExp(
+					`^workspace: skipping ${t.ws.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: its ledger names another plan \\(.*\\)\\n$`,
+				),
+			);
+			expect(t.snapshot()).toEqual(t.before);
+			expect(
+				t.call("workspace", [
+					"--ledger-owner",
+					t.planArg,
+					join(t.ws, "progress.md"),
+				]).stdout,
+			).toMatch(/^foreign /);
+			expect(t.call("run-check", [t.planArg, "final", "true"]).status).toBe(0);
+			const p = t.call("review-package", [
+				"--checks",
+				"final",
+				t.planArg,
+				t.base,
+				"HEAD",
+			]);
+			expect(p.status).toBe(0);
+			expect(read(pkgPath(p.stdout))).not.toContain("LEDGER-GATE");
+			expect(t.snapshot()).toEqual(t.before);
+		});
+		it.each(OWN)(
+			`a ledger naming the plan as %s is its own (${m})`,
+			(_n, c) => {
+				const t = setup(c, marker);
+				const r = t.call("workspace", [t.planArg]);
+				expect(r.stdout.trim()).toBe(t.ws);
+				expect(r.stderr).toBe("");
+				expect(readdirSync(join(t.ws, "..")).sort()).toEqual(
+					[".gitignore", t.ws.split("/").pop()].sort(),
+				);
+				expect(
+					t.call("workspace", [
+						"--ledger-owner",
+						t.planArg,
+						join(t.ws, "progress.md"),
+					]).stdout,
+				).toBe("own\n");
+				expect(t.call("run-check", [t.planArg, "final", "true"]).status).toBe(
+					0,
+				);
+				const p = t.call("review-package", [
+					"--checks",
+					"final",
+					t.planArg,
+					t.base,
+					"HEAD",
+				]);
+				expect(read(pkgPath(p.stdout))).toContain(`\n${GATE}\n`);
+			},
+		);
+	}
+});
 
 describe("task-brief script", () => {
 	const plan = read(join(fixtures, "new-format-plan.md"));
