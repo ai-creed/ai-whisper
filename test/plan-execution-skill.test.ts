@@ -1,5 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import {
+	copyFileSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	realpathSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -345,6 +354,124 @@ describe("ai-whisper-plan-execution skill build + install", () => {
 				existsSync(join(home, ...dir, "ai-whisper-plan-execution", "SKILL.md")),
 			).toBe(true);
 		}
+	});
+
+	it("installed scripts run from the claude and codex skill dirs", async () => {
+		const bundled = copyRealSkills();
+		const home = mkdtempSync(join(tmpdir(), "aiw-planexec-home-"));
+		await runSkillInstall({
+			target: "all",
+			fakeHome: home,
+			bundledSkillsDir: bundled,
+		});
+		const fixtures = join(repoRoot, "test/fixtures/plan-execution");
+		for (const dir of [
+			[".claude", "skills"],
+			[".codex", "skills"],
+		]) {
+			const scripts = join(
+				home,
+				...dir,
+				"ai-whisper-plan-execution",
+				"scripts",
+			);
+			for (const s of [
+				"repo",
+				"workspace",
+				"task-brief",
+				"review-package",
+				"run-check",
+			]) {
+				expect(existsSync(join(scripts, s)), `${dir.join("/")}/${s}`).toBe(
+					true,
+				);
+			}
+			const repo = realpathSync(
+				mkdtempSync(join(tmpdir(), "aiw-planexec-repo-")),
+			);
+			const sh = (cmd: string, args: string[]) =>
+				execFileSync(cmd, args, { cwd: repo, encoding: "utf8" });
+			sh("git", ["init", "-q"]);
+			mkdirSync(join(repo, "docs"));
+			copyFileSync(
+				join(fixtures, "new-format-plan.md"),
+				join(repo, "docs/plan.md"),
+			);
+			copyFileSync(join(fixtures, "spec.md"), join(repo, "docs/spec.md"));
+			sh("git", ["add", "."]);
+			sh("git", [
+				"-c",
+				"user.name=t",
+				"-c",
+				"user.email=t@example.com",
+				"commit",
+				"-q",
+				"-m",
+				"base",
+			]);
+			const base = sh("git", ["rev-parse", "HEAD"]).trim();
+			const ws = sh("bash", [
+				join(scripts, "workspace"),
+				"docs/plan.md",
+			]).trim();
+			expect(ws).toBe(join(repo, ".ai-whisper", "plan-execution", "plan"));
+			expect(
+				sh("bash", [join(scripts, "task-brief"), "docs/plan.md", "3"]),
+			).toContain("task-3-brief.md");
+			expect(
+				sh("bash", [
+					join(scripts, "run-check"),
+					"docs/plan.md",
+					"3",
+					"echo ok",
+				]),
+			).toContain("check exit 0");
+			writeFileSync(join(ws, "task-3-report.md"), "report\n");
+			writeFileSync(join(repo, "a.txt"), "a\n");
+			sh("git", ["add", "a.txt"]);
+			sh("git", [
+				"-c",
+				"user.name=t",
+				"-c",
+				"user.email=t@example.com",
+				"commit",
+				"-q",
+				"-m",
+				"task",
+			]);
+			expect(
+				sh("bash", [
+					join(scripts, "review-package"),
+					"--task",
+					"3",
+					"docs/plan.md",
+					base,
+					"HEAD",
+				]),
+			).toMatch(/^wrote .+: 1 commit\(s\)/);
+		}
+	});
+
+	it("docs describe the new behaviour", () => {
+		const agents = readFileSync(join(repoRoot, "AGENTS.md"), "utf8");
+		expect(agents).toContain(
+			"for the task loop, the checks, the reviews and model allocation",
+		);
+		expect(agents).not.toContain("for fan-out structure and model allocation");
+		const readme = readFileSync(join(repoRoot, "README.md"), "utf8");
+		expect(readme).toContain(
+			"the skill plan-execution handoffs use to run an approved plan task by task",
+		);
+		expect(readFileSync(join(repoRoot, "packages/cli/README.md"), "utf8")).toBe(
+			readme,
+		);
+		const changelog = readFileSync(join(repoRoot, "CHANGELOG.md"), "utf8");
+		const unreleased = changelog.slice(
+			changelog.indexOf("## [Unreleased]"),
+			changelog.indexOf("## [0.22.0]"),
+		);
+		expect(unreleased).toContain("ai-whisper-plan-execution");
+		expect(unreleased).toContain("1.0.0");
 	});
 });
 
