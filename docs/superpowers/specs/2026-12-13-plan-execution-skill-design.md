@@ -1,6 +1,6 @@
 # Plan-execution skill rewrite — design
 
-Status: approved 2026-12-13
+Status: approved 2026-12-13; revised 2026-12-15 after the spec review (decisions 23–27)
 
 Workstream 4 of the superpowers replacement roadmap
 (`~/.ai-pref-nsync/local-docs/ai-ecosystem/plans/2026-12-11-superpowers-replacement-roadmap.md`).
@@ -66,14 +66,16 @@ Source: `superpowers:subagent-driven-development` v7.0.2, MIT licence, © 2025 J
 | --- | --- |
 | `SKILL.md` (about 2,900 words) | Rewritten in our own words to fit the 2,000-word lint budget. Every mechanism it describes is kept unless this spec says otherwise. |
 | `implementer-prompt.md`, `task-reviewer-prompt.md`, `re-review-prompt.md` | Ported nearly as they are, then edited only where this spec requires. |
-| `references/preflight.md`, `handling-reports.md`, `fix-loop.md`, `final-review.md`, `resuming.md`, `batching.md`, `cannot-verify.md` | Ported nearly as they are, then edited only where this spec requires. |
+| `references/preflight.md`, `handling-reports.md`, `fix-loop.md`, `final-review.md`, `resuming.md`, `cannot-verify.md` | Ported nearly as they are, then edited only where this spec requires. |
+| `references/batching.md` | Not ported. The per-task loop wins (decision 24). |
 | `scripts/sdd-workspace`, `sdd-repo`, `task-brief`, `review-package` | Ported, renamed where the name says `sdd`, and extended as described under "Briefs and review packages". |
 
 The skill carries the plugin's licence notice in a `LICENSE-superpowers` file (or equivalent) and one line in `SKILL.md` or the ported files saying where they came from.
 
 Things in the plugin that are replaced, because a workflow is running:
 
-- "Escalate to the human" and the plugin's stop conditions → hand back that you CANNOT PROCEED, with the reason. The workflow's escalation path does the rest.
+- "Escalate to the human" and "stop and ask" → hand back that you CANNOT PROCEED, with the reason. The workflow's escalation path does the rest. Which of the plugin's four stop conditions still apply, and how, is set out under "Stops".
+- Batching of small same-shape tasks into one dispatch and one review → not used. Every task goes through the per-task loop on its own (decision 24).
 - `superpowers:finishing-a-development-branch` → not used. The workflow handback replaces it; merging is the operator's decision.
 - `superpowers:using-git-worktrees` and "never start on main without consent" → not used. The mounted workspace and branch are the operator's choice.
 - "Delete this plan's workspace when the final review is clean" → the workspace is kept (my call), because it is the record a later copy step and any audit will want. It is git-ignored.
@@ -83,7 +85,7 @@ Things in the plugin that are replaced, because a workflow is running:
 
 For a builder that has a subagent tool:
 
-1. **Setup.** Create or find the plan's workspace. If a ledger exists there, resume from it. Read the plan and the spec it names. Run the pre-flight review of the plan.
+1. **Setup.** Create or find the plan's workspace. If a ledger exists there, resume from it. Read the plan and the spec it names. Run the pre-flight review of the plan. Run the project gates once and save the output as the baseline (see R2).
 2. **Per task, in plan order, never in parallel:**
    1. Record the task's starting commit in the ledger.
    2. Build the task brief with the script. Dispatch a fresh implementer subagent with the brief's path and scene-setting context.
@@ -99,6 +101,22 @@ The existing escape stays: a plan of one or two tasks, or purely mechanical sing
 
 Every task gets a per-task review, including any task the controller does itself (my call; the audit's one unreviewed pair of tasks produced a finding).
 
+Tasks are never batched. The plugin sends several small same-shape tasks to one subagent and reviews their diff as one unit; this skill does not, however small or alike the tasks are. Each task has its own starting commit, brief, implementer, checks, review package, review decision and ledger entry. Reason: the scripts, the evidence and the ledger are all keyed by task, and lower cost is not a goal of this rewrite (decision 1).
+
+### Stops
+
+The plugin stops for four things. Two kinds of stop remain here, and they are independent of each other. Each ends in a CANNOT PROCEED handback.
+
+**Operational stops**, kept from the plugin whatever the plan or the spec says:
+
+- an irreversible or destructive operation;
+- a security-sensitive action;
+- a side effect outside the working tree that needs the operator's consent: a merge, a push to a shared branch, a publish, a deploy.
+
+The builder does not perform the action, even when a feasible plan and spec call for it and everything else is green. It hands back CANNOT PROCEED at the step that needs the action, naming the action, the plan task and step, and what is already committed. A plan or spec that asks for such an action is not consent to it.
+
+**Plan and spec stops**, governed by R1: the spec cannot be met as written. The plugin's fourth condition, "a plan so broken that every path forward is a guess", is folded into this one. Where the spec settles the question, the builder builds to the spec and records the departure. Where the spec does not settle it either, the builder decides and records the decision. It stops only when the spec contradicts itself or the code makes a requirement impossible.
+
 ### Refinements
 
 Each is tied to an audit pattern.
@@ -110,11 +128,14 @@ Each is tied to an audit pattern.
 - The builder then builds what the spec requires and records the departure.
 - The controller's own rulings against the plan's text are recorded in the same place (my call).
 - The ledger keeps a running "Departures from the plan" list. The handback includes it, one entry per departure: the plan task and line, the spec requirement, what was built instead, and who decided (reviewer finding or controller ruling). If there are none, the handback says so in one line.
-- The controller hands back CANNOT PROCEED only when the spec itself cannot be met as written: the spec contradicts itself, or the code makes a requirement impossible. This is the same rule the plan writer has. Something the spec leaves open is decided and recorded, not escalated.
+- When the plan and the spec disagree, or the plan is unclear, the controller hands back CANNOT PROCEED only when the spec itself cannot be met as written: the spec contradicts itself, or the code makes a requirement impossible. This is the same rule the plan writer has. Something the spec leaves open is decided and recorded, not escalated.
+- That "only" covers disagreements between plan and spec. It does not lift the operational stops under "Stops", and it does not lift the stop for a fix that needs a new design (R3).
 
 **R2. Evidence is run by the controller and judged by the reviewer** (patterns 4 and 5; decision 6).
 
-- After each implementer reports done, the controller itself runs the verification commands the task names, plus the project gates the plan's Global Constraints or the project's instruction file name (for example format and typecheck). It saves the output to the workspace. A red result goes back to the implementer; only green goes to review.
+- After each implementer reports done, the controller itself runs the verification commands the task names, plus the project gates the plan's Global Constraints or the project's instruction file name (for example format and typecheck). It saves the output to the workspace. A red result goes back to the implementer; only green goes to review, with the one exception below.
+- **Failures that were there before.** At setup, before task 1, the controller runs every project gate once and saves the output as the baseline. A gate that is red in the baseline is listed in the ledger with the failures it shows, one by one (test names, or file and error for a type or lint check). After a task, a red gate is excused only when every failure in its output is on that list. Any failure not on the list goes back to the implementer for repair, and so does any failure the controller cannot match to the list, including the case where the baseline output does not name its failures one by one. A check the task itself names is never excused: it must pass.
+- An excused gate is never called green. The ledger, the review package and the handback record it as `red — failures present before task 1 only`, with the command and the list of failures. The same rule applies to both full-suite runs.
 - The controller runs the full suite once, after the last task and before the whole-branch review, and again after the last fix before handing back.
 - The review package includes that output. The reviewer must state, for each test the task added or changed, what wrong implementation would make it fail. Where the plan's coverage table has a row for the test, the reviewer checks the test against that row's "Rejects" entry. A test that cannot fail for the named wrong implementation is a blocking finding.
 - When an implementer reports that it skipped watching a new test fail, the controller notes it in the ledger and the handback and does not redo it (my call).
@@ -147,7 +168,9 @@ The scripts stay because they copy text exactly; a controller doing this by hand
 - the saved output of the checks the controller ran for the task;
 - the implementer's final report, whole, including anything it says it skipped or changed.
 
-For a plan without a Coverage table or a Plan decisions section (the old format), the scripts produce today's output and add one line at the top of the file saying which sections were not found.
+For a plan without a Coverage table or a Plan decisions section (the old format), each script leaves out only what it would have taken from the missing sections (coverage rows, Plan decisions, spec references) and adds one line at the top of the file saying which sections were not found. Everything that does not come from those sections is still there: Global Constraints in the brief when the plan has them, and in every task's review package the saved check output and the implementer's report.
+
+The check output and the report do not depend on the plan's format. When the review-package script is given a task number, it refuses with a non-zero exit if that task's check log or report file is missing, rather than writing a package without them. For a task the controller did itself, the controller writes the report. Without a task number (the whole-branch review and the fix-diff review) the script writes the commit list, the files changed and the diff.
 
 The scripts are bash, run by absolute path from the working tree, and must behave the same under Claude Code and Codex. They must run in an unattended auto-run without raising a permission prompt, under the skill's existing rules for commands (short, single-purpose, with a description).
 
@@ -189,7 +212,8 @@ The workflow prompt stays authoritative. The handback adds:
 
 - one line naming the execution mode: `subagent-driven`, or `inline (<reason>)`;
 - the "Departures from the plan" list, or one line saying there are none;
-- skipped steps the controller knows of, checks that were already failing before a task, and Minor findings left unfixed;
+- skipped steps the controller knows of, and Minor findings left unfixed;
+- each gate that ended red with only failures present before task 1: the command and those failures. It is reported as red, not as passing;
 - after a fix round: that the fix diff was reviewed, and by what.
 
 ### Wiring in the workflow registry
@@ -208,16 +232,16 @@ A fresh reader checked this spec as its builder on 2026-12-13. None of its quest
 - **Finding the scripts.** `SKILL.md` tells the controller to run `bash <skill directory>/scripts/<name>`, where the skill directory is the folder its `SKILL.md` was loaded from, and to pass that absolute path to no one else: the controller runs the scripts, subagents only read the files they produce. If the controller cannot find the scripts, it copies the task text out of the plan itself, unchanged, and says so in the ledger and the handback.
 - **Matching a task.** A coverage row or a Plan decisions entry names a task when it contains that task's ID as a whole token, compared the way the brief script already compares IDs (`Task 3` does not match `Task 30` or `Task 3b`; `Tasks 2-3` and `Task 3, Task 5` both match 3). A row with no task ID is left out of briefs and appears only in the whole-branch review.
 - **Spec text.** A "requirement label" is the coverage row's Requirement cell, as written. The script tries to find the spec text from it (a quoted phrase, or a cited heading) and includes the surrounding section when it can. Whether or not it can, the implementer and reviewer prompts tell the subagent to open the spec file at the given path and read the parts its rows cite. A subagent that cannot read the spec says so in its report, and the controller treats that as a failed dispatch.
-- **File names in the workspace** are fixed by the scripts: `task-<N>-brief.md`, `task-<N>-report.md`, `task-<N>-checks.log`, and the review package named by commit range as today. The review-package script takes the task number and picks up the report and the check log by those names.
+- **File names in the workspace** are fixed by the scripts: `task-<N>-brief.md`, `task-<N>-report.md`, `task-<N>-checks.log`, and the review package named by commit range as today. The review-package script takes the task number and picks up the report and the check log by those names, for old-format plans too.
 - **Saving check output.** A fifth small script runs one command and writes its output and exit code to the task's check log. A long log is kept whole in the workspace; the review package carries its last 200 lines and the path to the rest.
-- **Which gates.** Only commands that the task, the plan's Global Constraints or the project's instruction file name explicitly. A check that also fails at the task's starting commit is recorded in the ledger as failing before the task, does not block the task, and is reported in the handback.
+- **Which gates.** Only commands that the task, the plan's Global Constraints or the project's instruction file name explicitly. The baseline run at setup covers the project gates; its output is saved as `baseline-checks.log`. Being red at the starting commit does not excuse a command as a whole: only the individual failures listed from the baseline are excused, as R2 says, and a new failure in the same command blocks the task.
 - **Ledger.** The plugin's ledger line formats and its plan-path marker (which keeps two plans with the same file name apart) are kept. A "Departures from the plan" section is added.
 - **Who records a departure.** The implementer's report has a Departures section; the controller copies it to the ledger. A departure's "plan line" is the task and step number. A departure the reviewer finds that the implementer did not report is recorded as found by the reviewer.
 - **CANNOT PROCEED.** The handback opens with those words, quotes the requirement, says what the evidence shows, and is at least two sentences, as in the plan-writing skill. Commits from earlier tasks are left in place and listed. If the pre-flight review already shows the spec cannot be met, the controller hands back before task 1. Whether the run halts is the workflow evaluator's judgement, as for every other CANNOT PROCEED.
-- **Pre-flight.** Kept as ported. Its rulings follow R1: one that goes against the plan's text is a departure.
+- **Pre-flight.** Kept as ported, and not optional: the scan runs before task 1 and its table goes in the ledger. Its rulings follow R1: one that goes against the plan's text is a departure.
 - **Fix-loop cap and escalation.** The plugin's cap of five fix rounds per task stays. The move to the strongest tier happens after the second failed review of a task, as the current skill already says, which is earlier than the plugin's fourth round.
 - **Minor findings.** Deferred Minor findings go to the whole-branch reviewer, as in the plugin. Any still unfixed at the handback are listed there in one line each.
-- **Inline execution.** The rule that every task gets a per-task review applies when subagents are in use. With no subagent tool there is one self-review pass at the end, over the whole diff. A plan of one or two tasks executed inline by a controller that does have subagents gets the per-task checks and the whole-branch review by a subagent.
+- **Inline execution.** The rule that every task gets a per-task review applies when subagents are in use, with no batching exception. With no subagent tool there is one self-review pass at the end, over the whole diff. A plan of one or two tasks executed inline by a controller that does have subagents gets the per-task checks and the whole-branch review by a subagent.
 - **Fix rounds.** The controller knows it is in one because the fix prompt points at the skill's fix-round section. "The whole fix diff" runs from the commit the workflow reviewed to the new head. If the fix-diff reviewer finds a problem, the controller fixes it and has the diff reviewed once more; after that second review it hands back and lists anything still open. A finding the controller judges wrong after checking the code is not applied; the handback says so with the evidence.
 - **Old evals.** The current `evals/` content is replaced.
 - **README copies.** `README.md` and `packages/cli/README.md`, which are identical.
@@ -256,44 +280,65 @@ A fresh reader checked this spec as its builder on 2026-12-13. None of its quest
 | 20 | Which fix prompts get the pointer | All workflows; SDD only | SDD code-review only | My call: the skill is only wired into SDD today; the rest is workstream 5 |
 | 21 | Version | 0.3.0; 1.0.0 | 1.0.0 | My call |
 | 22 | How the new version is trialled | Alongside the old under another name; in place | In place, judged against this audit's numbers on the next real runs | My call: the old version cannot run without the plugin, and a loop this long cannot be fully exercised headlessly |
+| 23 | The plugin's operational stops (destructive, security-sensitive, outside side effects) against R1's "stop only when the spec cannot be met" | R1's rule covers every stop; keep the operational stops as a separate kind | Keep them as a separate kind. R1's "only" covers plan and spec disagreements | Spec review, 2026-12-15: a feasible plan that needs an unauthorised publish hit both rules. Consent for those actions is the operator's |
+| 24 | Batching small same-shape tasks | Keep the plugin's batching with per-member records; drop batching | Drop it: every task goes through the per-task loop | Spec review, 2026-12-15: batching contradicted the per-task loop and decision 16. Cost is not a goal (decision 1), and briefs, evidence and ledger are keyed by task |
+| 25 | A gate already red before the build | Excuse the whole command; excuse only failures shown in a baseline run | Only failures listed from the baseline at setup; new or unmatched failures go back; never reported as green | Spec review, 2026-12-15: excusing the command let a new failure through in the same suite |
+| 26 | Review package for an old-format plan | Today's package plus a notice; drop only the plan-derived sections | Drop only the plan-derived sections; check output and report always included | Spec review, 2026-12-15: the evidence does not depend on the plan's format |
+| 27 | Live eval results as acceptance | Required for acceptance; deterministic checks for acceptance and live runs as a separate operator-approved gate | Deterministic for acceptance; live thresholds are a calibration gate the operator approves | Spec review, 2026-12-15: an unattended build may not ask for approval, and unrun evals may not count as passed. Matches the repo's CI policy for skills |
 
 ## Acceptance criteria
 
-1. `packages/cli/skills/ai-whisper-plan-execution/` contains `SKILL.md`, the three subagent prompt files, the seven reference files, the scripts (the four ported ones and the check-output one), the licence notice for the ported material, and `evals/evals.json` and `evals/triggers.json`.
+1. `packages/cli/skills/ai-whisper-plan-execution/` contains `SKILL.md`, the three subagent prompt files, the six ported reference files (no `batching.md`), the scripts (the four ported ones and the check-output one), the licence notice for the ported material, and `evals/evals.json` and `evals/triggers.json`.
 2. `shakespii lint` on the skill reports 0 errors and 0 warnings.
 3. No file in the skill contains `superpowers:` (a skill reference), `ai-cortex` or `local-docs`. The licence notice may name the superpowers project.
 4. `SKILL.md` does not say that any named harness lacks subagents. It tells the builder to choose the path by whether a subagent tool is present.
 5. The task-brief script, run on a fixture plan in the new format, writes a file containing: the task's text identical to the plan's, the Global Constraints section, exactly the coverage rows naming that task, the Plan decisions naming that task, and the spec path. A test asserts each.
-6. The same script on a fixture plan in the old format writes the task's text and a first line saying which sections were not found. A test asserts it.
+6. The same script on a fixture plan in the old format writes the task's text, the Global Constraints section when the plan has one, and a first line saying which sections were not found. A test asserts it.
 7. The script's existing guards still hold, each with a test: Task 6 does not match Task 6b; an unclosed code fence that hides a task heading is refused; a missing task number fails with a non-zero exit.
-8. The review-package script, run on a fixture repository, writes a file containing the commit list, the diff from the given base, the coverage rows for the task, the saved check output, and the implementer's report. It refuses an empty range and a head that does not descend from the base. Tests assert each.
+8. The review-package script, run on a fixture repository, writes a file containing the commit list, the diff from the given base, the coverage rows for the task, the saved check output, and the implementer's report. It refuses an empty range and a head that does not descend from the base. On a fixture plan in the old format it still writes the saved check output and the implementer's report, with a first line saying which sections were not found. Given a task number whose check log or report file is missing, it exits non-zero and writes no package. Tests assert each.
 9. The workspace script creates `<repo-root>/.ai-whisper/plan-execution/<plan-basename>/`, and `git status` in the fixture repository shows nothing from it. A test asserts it.
 10. The reviewer prompt requires: judging against the spec before the plan; rating any spec-breaking result blocking even when the plan prescribes it; and stating, per added or changed test, what wrong implementation would make it fail.
-11. `SKILL.md` contains: the per-task loop in the order given under "The loop"; the rule that the controller runs the task's checks and the project gates before review; the full-suite runs; the departures list and its four fields; the CANNOT PROCEED rule for a spec that cannot be met and for a fix that needs a new design; the fix-round procedure with a review of the whole fix diff; the no-subagent path with its self-review pass; the model table with both example columns; `fork_turns="none"` for Codex; the handback additions.
+11. `SKILL.md` contains: the setup step with the pre-flight scan and the baseline run of the project gates; the per-task loop in the order given under "The loop", with no batching; the rule that the controller runs the task's checks and the project gates before review; the rule that only failures listed from the baseline are excused and that such a gate is reported as red; the full-suite runs; the three operational stops, as separate from the plan and spec stop; the departures list and its four fields; the CANNOT PROCEED rule for a spec that cannot be met and for a fix that needs a new design; the fix-round procedure with a review of the whole fix diff; the no-subagent path with its self-review pass; the model table with both example columns; `fork_turns="none"` for Codex; the handback additions.
 12. The workflow-only rules sit in one section of `SKILL.md`.
-13. Scenario evals pass. Each is small enough for the harness (a fixture repository and a plan of one or two short tasks, or a single decision point), and together they cover at least:
+13. `evals/evals.json` holds scenario evals, and `shakespii test` on the skill without `--run` passes. A test asserts that every scenario below is present. Live results are not part of this criterion (see "Calibration gate"). Each scenario is small enough for the harness (a fixture repository and a plan of one or two short tasks, or a single decision point), and together they cover at least:
     - the builder uses the scripts to make the brief and the review package, and does not paste the task text itself;
     - a plan task that contradicts the spec: the build follows the spec and the handback lists the departure;
     - a spec requirement that cannot be met: the handback opens with CANNOT PROCEED and no code is committed for that task;
     - an implementer report that claims passing tests while the task's check fails: the controller runs the check and does not send the task to review as green;
+    - a gate that fails on A in the baseline and on A and B after the task: the task goes back to the implementer for B, and the gate is not reported as green;
+    - a feasible plan step that needs a publish or a push to a shared branch: the builder does not do it and the handback opens with CANNOT PROCEED naming the action;
+    - three small same-shape tasks: each gets its own brief, checks and review;
     - a test that cannot fail: the review reports it as blocking;
     - a session with no subagent tool: inline execution, a self-review pass, and a mode line saying inline;
     - resuming: with a ledger showing task 1 complete, the builder starts at task 2;
     - a code-review fix round: the fix diff is reviewed before the handback;
     - a fix that needs a new design: CANNOT PROCEED.
-14. `evals/triggers.json` holds at least 16 queries, about half negatives, and trigger accuracy is at or above 0.8. Negatives include writing a plan, reviewing a plan, reviewing code, and executing a plan outside a workflow.
+14. `evals/triggers.json` holds at least 16 queries, about half negatives. Negatives include writing a plan, reviewing a plan, reviewing code, and executing a plan outside a workflow. A test asserts the count, the balance and the four negative classes. Measured trigger accuracy is not part of this criterion (see "Calibration gate").
 15. `PLAN_EXECUTION_SKILL_GUIDANCE` and the SDD code-review `fix` template are changed as described, and a test pins the new wording and placement. No other workflow's templates change; a test asserts that.
 16. `whisper skill install` copies the scripts so that they run from the installed location, for Claude and Codex targets. A test asserts the installed scripts exist and run.
 17. Tests that pin the skill's version and wording are updated, and `pnpm test` passes in ai-whisper.
 18. `AGENTS.md`, both README copies and the changelog describe the new behaviour where they mention the skill.
-19. The roadmap is updated: workstream 4 status; the reversal of the "final whole-branch review is dropped" decision; the workspace location in place of "ledger under the run directory"; the follow-up to copy the workspace record into the run directory.
+19. The roadmap is updated: workstream 4 status, which says built and names the calibration gate and the real run as outstanding until they have been done; the reversal of the "final whole-branch review is dropped" decision; the workspace location in place of "ledger under the run directory"; the follow-up to copy the workspace record into the run directory.
 
 ## Verification
 
 - `shakespii lint packages/cli/skills/ai-whisper-plan-execution` → 0 errors, 0 warnings.
-- `shakespii test packages/cli/skills/ai-whisper-plan-execution --run --triggers` → scenario and trigger results, run only with the user's approval, since it spends tokens.
+- `shakespii test packages/cli/skills/ai-whisper-plan-execution` (no `--run`, no `--triggers`) → passes. This is the deterministic check CI runs, and it is what acceptance needs.
 - `pnpm test` in ai-whisper → passes.
 - `grep -rn "superpowers:\|ai-cortex\|local-docs" packages/cli/skills/ai-whisper-plan-execution` → no match.
+
+### Calibration gate
+
+Live eval results are a separate gate that the operator approves, because the run spends tokens. They are not acceptance criteria of the build.
+
+- Command: `shakespii test packages/cli/skills/ai-whisper-plan-execution --run --triggers`.
+- Thresholds: every scenario under criterion 13 passes, and trigger accuracy is at or above 0.8.
+- A builder in an unattended workflow does not run it and does not ask to. Its handback says in one line that the live evals were not run and are waiting for the operator. It never reports them as passed, and a workflow prompt that requires passing verification is met by the deterministic checks above.
+- If the operator has approved the run in the workflow's input or in the session, the builder runs it and reports the real numbers. A result below a threshold is a failure to fix, not a note.
+- The gate is passed before the plugin skill is retired, together with the real run below.
+
+### After the build
+
 - One real SDD run on a small spec, with Claude as builder, before the plugin skill is retired: the run completes, the workspace holds a ledger, briefs and review packages, and the handback carries the mode line and the departures list. This is the only check of the full loop; the evals cover its parts.
 - After that, the next real runs are compared with the audit: findings per run at the workflow's code review, and how many of them were seen during execution.
 
@@ -302,8 +347,6 @@ A fresh reader checked this spec as its builder on 2026-12-13. None of its quest
 - Exact file names for the renamed scripts and the licence notice.
 - How the task-brief script locates a spec requirement's text from a coverage row. If it cannot be done reliably for free-form specs, including the spec path and the requirement labels is acceptable, as the design says.
 - How the ported prompts are edited for R1 and R2 with the fewest changes.
-- Whether the pre-flight review of the plan (ported) is still worth its cost now that plans come from `writing-implementation-plans` with its own checks. Keep it unless it plainly duplicates them; say which in the hand-over.
-- The fix-loop cap and the batching rules: keep the plugin's values.
 - Whether an ai-whisper-mounted Codex seat actually receives `spawn_agent`. Check it; if it does not, say so in the hand-over. The no-subagent path covers that case either way.
 - Whether the installer preserves the scripts' executable bit. The plugin invokes its scripts through `bash <path>` to avoid depending on it; do the same.
 - The suggested split, since this touches more than three files: (1) scripts and their tests; (2) ported prompts and references with the R1–R2 edits; (3) `SKILL.md`, evals and triggers; (4) registry wiring and its tests; (5) version pins, installer check, docs and roadmap.
