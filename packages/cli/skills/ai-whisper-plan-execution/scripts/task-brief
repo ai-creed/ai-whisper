@@ -152,14 +152,17 @@ rdquo=$'\xe2\x80\x9d'
 # fail when the plan has no such heading outside a code fence. The body ends
 # at the next heading of the same or a higher level, a --- line, or the first
 # task heading at any depth, so a plan-header section never runs on into the
-# tasks even when they are nested deeper than the section heading.
+# tasks even when they are nested deeper than the section heading. The search
+# stops at the first task heading outside a fence, as the spec lookup does, so
+# a same-titled heading inside a task body is never taken for the section.
 section_body() {
   TASK_BRIEF_TITLE="$1" awk "$awk_lib"'
     {
       fence = /^```/
+      if (!infence && !fence && is_task_heading($0)) exit
       if (state == 1 && !infence && !fence) {
         if (/^#+[ \t]/) { match($0, /^#+/); if (RLENGTH <= level) exit }
-        if (/^---[ \t]*$/ || is_task_heading($0)) exit
+        if (/^---[ \t]*$/) exit
       }
       if (state == 1) print
       else if (!infence && !fence && /^#+[ \t]/ && heading_title($0) == ENVIRON["TASK_BRIEF_TITLE"]) {

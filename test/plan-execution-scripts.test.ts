@@ -233,6 +233,18 @@ describe("task-brief script", () => {
 		expect(gc.stdout).toBe("## Global Constraints\n\n- OLD-GC-MARKER\n\n");
 	});
 
+	it("a same-titled heading inside a task is not the plan's section", () => {
+		const { r, text } = brief(makeRepo("task-coverage-plan.md"), "1");
+		expect(r.status).toBe(0);
+		expect(text.split("\n")[0]).toBe(
+			"> Plan sections not found: Coverage, Plan decisions, Spec",
+		);
+		expect(text).not.toContain("## Coverage rows");
+		const ctx = text.slice(text.indexOf("# Plan context for Task 1"));
+		expect(ctx).not.toContain("TASK-COVERAGE-ROW");
+		expect(ctx).toContain("- TC-GC-MARKER");
+	});
+
 	it("new-format plan has no notice line", () => {
 		expect(brief(makeRepo(), "3").text.startsWith("### Task 3\n")).toBe(true);
 	});
