@@ -315,10 +315,12 @@ describe("workspace ledger ownership", () => {
 				marker: false,
 			},
 		],
+		// Without a marker the current directory is never used, so a path
+		// relative to the subdirectory it was written from ties to nothing.
 		[
-			"docs/plan.md from a subdirectory with its own docs/",
+			"../docs/plan.md, run from a subdirectory",
 			{
-				title: () => title("docs/plan.md"),
+				title: () => title("../docs/plan.md"),
 				cwd: (repo) => [join(repo, "sub"), "../docs/plan.md"],
 				marker: false,
 			},
@@ -373,14 +375,16 @@ describe("workspace ledger ownership", () => {
 			{
 				title: () => title("../docs/plan.md"),
 				cwd: (repo) => [join(repo, "sub"), "../docs/plan.md"],
+				marker: true,
 			},
 		],
 		[
+			// run from sub/, whose own docs/plan.md the current directory would
+			// reach; without a marker only the root resolution counts
 			"docs/plan.md from a subdirectory with its own docs/",
 			{
 				title: () => title("docs/plan.md"),
 				cwd: (repo) => [join(repo, "sub"), "../docs/plan.md"],
-				marker: true,
 			},
 		],
 		[
@@ -619,6 +623,85 @@ describe("workspace ledger ownership", () => {
 		expect(p.status).toBe(0);
 		expect(read(pkgPath(p.stdout))).not.toContain("FOREIGN-EXEMPTION");
 		expect(snapshot()).toEqual(before);
+	});
+
+	it("an unmarked ledger written from a sibling directory is foreign to both plans from everywhere", () => {
+		const repo = makeRepo(undefined, undefined, {
+			"a/docs/plan.md": "# the a plan\n",
+			"sub/docs/plan.md": "# the sub plan\n",
+		});
+		rmSync(join(repo, "docs/plan.md")); // only a/ and sub/ hold docs/plan.md
+		const rootWs = join(repo, ".ai-whisper", "plan-execution", "plan");
+		mkdirSync(rootWs, { recursive: true });
+		const ledger = join(rootWs, "progress.md");
+		writeFileSync(
+			ledger,
+			`${title("docs/plan.md")}\nFinal: gate red — x — y — FOREIGN-EXEMPTION\n`,
+		);
+		const snapshot = () =>
+			readdirSync(rootWs)
+				.sort()
+				.map((f) => [f, read(join(rootWs, f))]);
+		const before = snapshot();
+		const skip = `workspace: skipping ${rootWs}: its ledger names another plan (docs/plan.md)\n`;
+		for (const d of ["sub", "a"]) {
+			const dir = join(repo, d);
+			for (const [cwd, args] of [
+				[repo, ["-C", repo, `${d}/docs/plan.md`]],
+				[dir, ["docs/plan.md"]],
+				[repo, ["-C", dir, "docs/plan.md"]],
+			] as [string, string[]][]) {
+				const r = run("workspace", args, cwd);
+				expect(r.status, `${d} ${args.join(" ")}`).toBe(0);
+				expect(r.stdout.trim()).not.toBe(rootWs);
+				expect(r.stderr).toBe(skip);
+				const plan = args[args.length - 1] ?? "";
+				const o = run(
+					"workspace",
+					[...args.slice(0, -1), "--ledger-owner", plan, ledger],
+					cwd,
+				);
+				expect(o.stdout, `${d} ${args.join(" ")}`).toBe(
+					"foreign docs/plan.md\n",
+				);
+			}
+		}
+		expect(snapshot()).toEqual(before);
+		const sub = join(repo, "sub");
+		git(repo, "commit", "-q", "--allow-empty", "-m", "task");
+		expect(
+			run("run-check", ["-C", sub, "docs/plan.md", "final", "true"]).status,
+		).toBe(0);
+		const p = run("review-package", [
+			"-C",
+			sub,
+			"--checks",
+			"final",
+			"docs/plan.md",
+			"HEAD~1",
+			"HEAD",
+		]);
+		expect(p.status).toBe(0);
+		expect(read(pkgPath(p.stdout))).not.toContain("FOREIGN");
+		expect(snapshot()).toEqual(before);
+	});
+
+	it("an unmarked ledger's verdict is the same from the root, the plan's directory and another one", () => {
+		const repo = makeRepo(undefined, undefined, {
+			"sub/docs/plan.md": "# a different file\n",
+		});
+		const ws = join(repo, ".ai-whisper", "plan-execution", "plan");
+		mkdirSync(ws, { recursive: true });
+		const ledger = join(ws, "progress.md");
+		const plan = join(repo, "docs/plan.md");
+		for (const s of [...OWN_SPELLINGS, ...FOREIGN_SPELLINGS]) {
+			writeFileSync(ledger, `${LEDGER_TITLE}${spell(repo, s)}\n`);
+			const verdicts = [repo, join(repo, "docs"), join(repo, "sub")].map(
+				(d) =>
+					run("workspace", ["-C", d, "--ledger-owner", plan, ledger]).stdout,
+			);
+			expect(new Set(verdicts).size, `${s}: ${verdicts.join(" | ")}`).toBe(1);
+		}
 	});
 
 	// File modes do not bind root, so the ledger stays readable there.

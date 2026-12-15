@@ -19,10 +19,12 @@
 # marker says, so a foreign ledger is never adopted; each skip because of a
 # ledger is one line on stderr (a skip because the marker names another plan
 # is the ordinary basename collision and stays silent). A ledger's path is
-# resolved literally (under the repository root and the current directory,
-# ./ and ../ as the filesystem resolves them). In a directory whose marker
-# names this plan it is also read speculatively (./ and ../ dropped, and
-# under each directory between the plan and the repository root). A
+# resolved literally (under the repository root, ./ and ../ as the
+# filesystem resolves them). In a directory whose marker names this plan it
+# is also resolved under the current directory and read speculatively (./
+# and ../ dropped, and under each directory between the plan and the
+# repository root). Without a marker the current directory is never used,
+# so the verdict is the same wherever the caller stands. A
 # workspace with no marker is adopted for the current plan, so pre-marker
 # workspaces keep resolving, only when its ledger, if it has one, names a
 # file that exists and every existing literal resolution of it is this plan:
@@ -162,13 +164,19 @@ strip_dots() {
 
 # The literal resolutions of candidate $1, one per line: ~/ expanded under
 # $HOME (nothing when HOME is unset or empty); an absolute path itself;
-# otherwise under the repository root and under the current directory, with
-# ./ and ../ resolved as the filesystem resolves them.
+# otherwise under the repository root and, only when $2 is non-empty (a
+# marker names this plan), under the current directory, with ./ and ../
+# resolved as the filesystem resolves them. Without a marker the current
+# directory is never used, so the verdict cannot depend on where the caller
+# stands.
 literal_paths() {
   case "$1" in
     "~/"*) if [ -n "${HOME:-}" ]; then printf '%s\n' "$HOME/${1#"~/"}"; fi ;;
     /*) printf '%s\n' "$1" ;;
-    *) printf '%s\n' "$root/$1" "$PWD/$1" ;;
+    *)
+      printf '%s\n' "$root/$1"
+      if [ -n "${2:-}" ]; then printf '%s\n' "$PWD/$1"; fi
+      ;;
   esac
 }
 
@@ -219,7 +227,9 @@ marker_matches() {
 # one literal resolution exists and every one that exists is the plan file.
 # One that is another file makes it foreign even when another is the plan
 # (ambiguous, so refused), and so does no existing literal resolution.
-# Speculative resolutions are never used without a marker.
+# Speculative resolutions and the current directory are never used without
+# a marker, so a ledger written from a subdirectory with a path relative to
+# it is not adopted.
 ledger_owner() {
   local cands c p s marked= found= other=
   cands=$(ledger_candidates "$1") \
@@ -232,7 +242,7 @@ ledger_owner() {
       [ -n "$p" ] && [ -f "$p" ] || continue
       if [ "$p" -ef "$plan" ]; then found=1; elif [ -z "$other" ]; then other=$c; fi
     done <<EOF
-$(literal_paths "$c")
+$(literal_paths "$c" "$marked")
 EOF
   done <<EOF
 $cands
