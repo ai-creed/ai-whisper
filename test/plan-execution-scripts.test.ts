@@ -13,8 +13,8 @@ import {
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -77,6 +77,37 @@ export function run(
 	};
 }
 
+// Ledger first-line spellings of the plan path, shared by the workspace and
+// review-package tests. ABS is the physical absolute path, LOGICAL the same
+// path without the /private prefix macOS temp directories resolve through,
+// HOME a ~/ spelling.
+const OWN_SPELLINGS = [
+	"docs/plan.md",
+	"./docs/plan.md",
+	"`docs/plan.md`",
+	'"docs/plan.md"',
+	"[docs/plan.md](docs/plan.md)",
+	"docs/plan.md (spec: docs/spec.md)",
+	"../docs/plan.md",
+	"ABS",
+	"LOGICAL",
+	"HOME",
+];
+const FOREIGN_SPELLINGS = [
+	"other/plan.md",
+	"docs/plan2.md",
+	"xdocs/plan.md",
+	"/elsewhere/docs/plan2.md",
+];
+const LEDGER_TITLE = "# Plan-execution ledger — plan: ";
+function spell(repo: string, s: string): string {
+	const abs = join(repo, "docs/plan.md");
+	if (s === "ABS") return abs;
+	if (s === "LOGICAL") return abs.replace(/^\/private\//, "/");
+	if (s === "HOME") return `~/${relative(homedir(), abs)}`;
+	return s;
+}
+
 describe("workspace script", () => {
 	it("creates the workspace and keeps git status clean", () => {
 		const repo = makeRepo();
@@ -116,6 +147,99 @@ describe("workspace script", () => {
 		expect(run("workspace", ["-C", repo, "docs/plan.md"]).stdout.trim()).toBe(
 			a,
 		);
+	});
+
+	/** A repo whose plan already has a workspace holding a ledger with the given title line. */
+	function ledgerRepo(title: (repo: string) => string) {
+		const repo = makeRepo();
+		mkdirSync(join(repo, "sub/docs"), { recursive: true });
+		writeFileSync(join(repo, "sub/docs/plan.md"), "# a different file\n");
+		const ws = run("workspace", ["-C", repo, "docs/plan.md"]).stdout.trim();
+		const ledger = `${title(repo)}\nTask 1: complete\n`;
+		writeFileSync(join(ws, "progress.md"), ledger);
+		return { repo, ws, ledger, base: join(ws, "..") };
+	}
+
+	it.each(OWN_SPELLINGS)(
+		"a ledger naming the plan as %s keeps its workspace",
+		(s) => {
+			const { repo, ws, ledger, base } = ledgerRepo(
+				(r) => LEDGER_TITLE + spell(r, s),
+			);
+			for (const [cwd, planArg] of [
+				[repo, "docs/plan.md"],
+				[join(repo, "sub"), "../docs/plan.md"],
+			]) {
+				const r = run("workspace", ["-C", cwd, planArg]);
+				expect(r.stdout.trim(), `${s} from ${cwd}`).toBe(ws);
+				expect(r.stderr).toBe("");
+			}
+			const owner = run("workspace", [
+				"-C",
+				repo,
+				"--ledger-owner",
+				"docs/plan.md",
+				join(ws, "progress.md"),
+			]);
+			expect(owner.status).toBe(0);
+			expect(owner.stdout).toBe("own\n");
+			expect(readdirSync(base).sort()).toEqual([".gitignore", "plan"]);
+			expect(read(join(ws, "progress.md"))).toBe(ledger);
+		},
+	);
+
+	it.each(FOREIGN_SPELLINGS)(
+		"a ledger naming another plan (%s) is skipped with a stderr line",
+		(s) => {
+			const { repo, ws, ledger, base } = ledgerRepo(() => LEDGER_TITLE + s);
+			const r = run("workspace", ["-C", repo, "docs/plan.md"]);
+			expect(r.status).toBe(0);
+			expect(r.stdout.trim()).toBe(join(base, "plan-docs"));
+			expect(r.stderr).toBe(
+				`workspace: skipping ${ws}: its ledger names another plan (${s})\n`,
+			);
+			const owner = run("workspace", [
+				"-C",
+				repo,
+				"--ledger-owner",
+				"docs/plan.md",
+				join(ws, "progress.md"),
+			]);
+			expect(owner.stdout).toBe(`foreign ${s}\n`);
+			expect(read(join(ws, "progress.md"))).toBe(ledger);
+		},
+	);
+
+	it("an unparseable ledger is kept under a matching marker, taken without one", () => {
+		const { repo, ws, ledger } = ledgerRepo(() => "progress notes");
+		expect(run("workspace", ["-C", repo, "docs/plan.md"]).stdout.trim()).toBe(
+			ws,
+		);
+		expect(
+			run("workspace", [
+				"-C",
+				repo,
+				"--ledger-owner",
+				"docs/plan.md",
+				join(ws, "progress.md"),
+			]).stdout,
+		).toBe("none\n");
+		rmSync(join(ws, "plan-path"));
+		const r = run("workspace", ["-C", repo, "docs/plan.md"]);
+		expect(r.stdout.trim()).toBe(join(ws, "..", "plan-docs"));
+		expect(r.stderr).toBe(
+			`workspace: skipping ${ws}: it has no plan-path marker and its ledger names no plan\n`,
+		);
+		expect(readdirSync(ws)).toEqual(["progress.md"]);
+		expect(read(join(ws, "progress.md"))).toBe(ledger);
+		const usage = run("workspace", [
+			"-C",
+			repo,
+			"--ledger-owner",
+			"docs/plan.md",
+		]);
+		expect(usage.status).toBe(2);
+		expect(usage.stderr).toContain("--ledger-owner PLAN_FILE LEDGER_FILE");
 	});
 
 	it("stops with one message when every workspace name is taken", () => {
@@ -1013,6 +1137,37 @@ describe("review-package script", () => {
 		expect(text).toContain("DEC-MARKER-3\r\n");
 		expect(text).not.toContain("DEC-MARKER-5");
 	});
+
+	it.each([
+		...OWN_SPELLINGS.map((s) => [s, true] as const),
+		...FOREIGN_SPELLINGS.map((s) => [s, false] as const),
+	])(
+		"a ledger titled with %s: its gate lines reach the final package = %s",
+		(s, own) => {
+			const { repo, base, ws } = taskRepo();
+			const gate = "Final: gate red — x — y — LEDGER-GATE";
+			writeFileSync(
+				join(ws, "progress.md"),
+				`${LEDGER_TITLE}${spell(repo, s)}\n${gate}\n`,
+			);
+			run("run-check", ["-C", repo, "docs/plan.md", "final", "true"]);
+			const r = run("review-package", [
+				"-C",
+				repo,
+				"--checks",
+				"final",
+				"docs/plan.md",
+				base,
+				"HEAD",
+			]);
+			expect(r.status).toBe(0);
+			const text = read(pkgPath(r.stdout));
+			expect(text.includes(`## Gates red before task 1\n\n${gate}\n`)).toBe(
+				own,
+			);
+			expect(pkgPath(r.stdout).startsWith(own ? ws : `${ws}-docs`)).toBe(true);
+		},
+	);
 
 	it("fix package takes the fix log and the Fix gate lines", () => {
 		const { repo, base, ws } = taskRepo();

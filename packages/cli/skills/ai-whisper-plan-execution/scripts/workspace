@@ -16,9 +16,10 @@
 # owned by a different plan is skipped and the slug disambiguated with the
 # plan's parent-directory name, then a counter. A workspace is also another
 # plan's when its ledger's first line names a different plan, whatever its
-# marker says, so a foreign ledger is never adopted. A workspace with no
-# marker and no foreign ledger predates the marker scheme and is adopted for
-# the current plan so in-flight workspaces keep resolving.
+# marker says, so a foreign ledger is never adopted; each such skip is one
+# line on stderr. A workspace with no marker whose ledger, if it has one,
+# names this plan predates the marker scheme and is adopted for the current
+# plan so in-flight workspaces keep resolving.
 #
 # The workspace lives in the working tree (not under .git/) because some
 # agent harnesses treat .git/ as a protected path and deny agent writes there,
@@ -36,6 +37,11 @@
 # cannot allowlist because DIR differs on every run.
 #
 # Usage: workspace [-C DIR] PLAN_FILE
+#        workspace [-C DIR] --ledger-owner PLAN_FILE LEDGER_FILE
+# --ledger-owner creates nothing and prints whose ledger LEDGER_FILE is, by
+# the rule this script picks workspaces with: "own", "foreign <path>" or
+# "none" (see ledger_owner below). review-package asks it, so the two
+# scripts cannot judge a ledger differently.
 # Exit codes: 2 usage, a missing plan or no git working tree; 1 a filesystem
 # failure (a workspace directory or marker that cannot be created or read)
 # or no free workspace name, with one message and no retry.
@@ -48,8 +54,14 @@ if [ "${1:-}" = "-C" ]; then
   shift 2
 fi
 
-if [ $# -ne 1 ]; then
+mode=dir
+if [ "${1:-}" = "--ledger-owner" ]; then
+  mode=owner
+  shift
+fi
+if { [ "$mode" = dir ] && [ $# -ne 1 ]; } || { [ "$mode" = owner ] && [ $# -ne 2 ]; }; then
   echo "usage: workspace [-C DIR] PLAN_FILE" >&2
+  echo "       workspace [-C DIR] --ledger-owner PLAN_FILE LEDGER_FILE" >&2
   exit 2
 fi
 
@@ -84,30 +96,74 @@ plan_id_of() {
   esac
 }
 plan_dir=$(CDPATH='' cd -- "$(dirname "$plan")" && pwd -P)
+plan_abs="$plan_dir/$(basename "$plan")"
 plan_id=$(plan_id_of "$plan")
 
-# The plan a ledger's first line names ("# Plan-execution ledger — plan:
-# <path>"), spelled as plan_id_of spells it; a relative path is tried from
-# the current directory, then from the repository root. Prints nothing when
-# there is no ledger or its first line names no plan.
-ledger_plan_id() {
-  local first= named
+# The plan path a ledger's first line names ("# Plan-execution ledger —
+# plan: <path>"): the text after "plan:", from a Markdown link its target,
+# from a quoted or backticked path the quoted text, otherwise up to the first
+# whitespace, so a trailing note such as "(spec: ...)" is ignored. Prints
+# nothing when there is no ledger or its first line is not a ledger title.
+ledger_named() {
+  local first= named q
   [ -f "$1" ] || return 0
   IFS= read -r first < "$1" || true
   first=${first%$'\r'}
   case "$first" in
-    "#"*" plan: "*) named=${first#*" plan: "} ;;
+    "#"*"plan:"*) named=${first#*plan:} ;;
     *) return 0 ;;
   esac
-  named=${named%"${named##*[![:space:]]}"}
-  named=${named#\`}
-  named=${named%\`}
-  [ -n "$named" ] || return 0
+  named=${named#"${named%%[![:space:]]*}"}
   case "$named" in
-    /*) plan_id_of "$named" || printf '%s\n' "$named" ;;
-    *) plan_id_of "$named" || plan_id_of "$root/$named" || printf '%s\n' "${named#./}" ;;
+    "["*"]("*")"*) named=${named#*"]("}; named=${named%%")"*} ;;
+    [\`\"\']*) q=${named:0:1}; named=${named:1}; named=${named%%"$q"*} ;;
+    *) named=${named%%[[:space:]]*} ;;
   esac
+  printf '%s\n' "$named"
 }
+
+# Whose ledger $1 is: prints "own" when it names this plan, "foreign <path>"
+# when it names another, "none" when it names no plan. It names this plan
+# when the path (a leading ~/ expanded) resolves, against the repository
+# root and then the current directory, to the plan file itself, or when,
+# with leading ./ and ../ segments dropped, it equals the plan's physical or
+# repo-relative path or one ends with the other at a "/" boundary: whole path
+# components, so docs/plan.md is the plan but xdocs/plan.md is not.
+ledger_owner() {
+  local named p c s q
+  named=$(ledger_named "$1")
+  if [ -z "$named" ]; then echo none; return 0; fi
+  p=$named
+  case "$p" in "~/"*) p="$HOME/${p#"~/"}" ;; esac
+  case "$p" in
+    /*) set -- "$p" ;;
+    *) set -- "$root/$p" "$p" ;;
+  esac
+  for c in "$@"; do
+    if [ -e "$c" ] && [ "$c" -ef "$plan" ]; then echo own; return 0; fi
+  done
+  s=$p
+  while :; do
+    case "$s" in
+      ./*) s=${s#./} ;;
+      ../*) s=${s#../} ;;
+      *) break ;;
+    esac
+  done
+  if [ -n "$s" ]; then
+    for q in "$plan_abs" "$plan_id"; do
+      if [ "$s" = "$q" ]; then echo own; return 0; fi
+      case "$q" in */"$s") echo own; return 0 ;; esac
+      case "$s" in */"$q") echo own; return 0 ;; esac
+    done
+  fi
+  echo "foreign $named"
+}
+
+if [ "$mode" = owner ]; then
+  ledger_owner "$2"
+  exit 0
+fi
 
 # A filesystem failure is not a collision: trying the next name could only
 # fail the same way, so stop at once.
@@ -124,13 +180,28 @@ die() {
 # untouched. Called as an if condition, where set -e is off, so every
 # failure exits by hand.
 owns() {
-  local marker ledger
+  local marker owner
   if [ -e "$1/plan-path" ]; then
     marker=$(cat "$1/plan-path" 2>/dev/null) || die "cannot read $1/plan-path"
     [ "$marker" = "$plan_id" ] || return 1
   fi
-  ledger=$(ledger_plan_id "$1/progress.md")
-  if [ -n "$ledger" ] && [ "$ledger" != "$plan_id" ]; then return 1; fi
+  if [ -e "$1/progress.md" ]; then
+    owner=$(ledger_owner "$1/progress.md")
+    case "$owner" in
+      foreign*)
+        echo "workspace: skipping $1: its ledger names another plan (${owner#foreign })" >&2
+        return 1
+        ;;
+      none)
+        # Under a matching marker a ledger with no title is still this
+        # plan's; with no marker there is no sign whose files these are.
+        if [ ! -e "$1/plan-path" ]; then
+          echo "workspace: skipping $1: it has no plan-path marker and its ledger names no plan" >&2
+          return 1
+        fi
+        ;;
+    esac
+  fi
   if [ ! -e "$1/plan-path" ]; then
     mkdir -p "$1" 2>/dev/null || die "cannot create the workspace directory $1"
     printf '%s\n' "$plan_id" 2>/dev/null > "$1/plan-path" \
