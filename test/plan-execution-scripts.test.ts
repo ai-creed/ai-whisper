@@ -816,6 +816,61 @@ describe("review-package script", () => {
 		expect(text).toContain("+DIFF-MARKER-TWO");
 	});
 
+	it.each([
+		["no marker", null],
+		["a matching marker", "docs/plan.md\n"],
+	])(
+		"a workspace whose ledger names another plan is never adopted (%s)",
+		(_name, marker) => {
+			const repo = makeRepo();
+			const base = git(repo, "rev-parse", "HEAD").trim();
+			git(repo, "commit", "-q", "--allow-empty", "-m", "task");
+			const taken = join(repo, ".ai-whisper", "plan-execution", "plan");
+			mkdirSync(taken, { recursive: true });
+			if (marker !== null) writeFileSync(join(taken, "plan-path"), marker);
+			const foreign =
+				"# Plan-execution ledger — plan: other/plan.md\nFinal: gate red — x — y — FOREIGN-EXEMPTION\n";
+			writeFileSync(join(taken, "progress.md"), foreign);
+			const ws = run("workspace", ["-C", repo, "docs/plan.md"]);
+			expect(ws.status).toBe(0);
+			expect(ws.stdout.trim()).toBe(
+				join(repo, ".ai-whisper", "plan-execution", "plan-docs"),
+			);
+			run("run-check", ["-C", repo, "docs/plan.md", "final", "true"]);
+			const r = run("review-package", [
+				"-C",
+				repo,
+				"--checks",
+				"final",
+				"docs/plan.md",
+				base,
+				"HEAD",
+			]);
+			expect(r.status).toBe(0);
+			expect(read(pkgPath(r.stdout))).not.toContain("FOREIGN-EXEMPTION");
+			expect(read(join(taken, "progress.md"))).toBe(foreign);
+			expect(readdirSync(taken).sort()).toEqual(
+				marker === null ? ["progress.md"] : ["plan-path", "progress.md"],
+			);
+		},
+	);
+
+	it.each(["docs/plan.md", "./docs/plan.md", "`docs/plan.md`", "ABS"])(
+		"a ledger naming this plan as %s keeps its workspace",
+		(named) => {
+			const repo = makeRepo();
+			const ws = run("workspace", ["-C", repo, "docs/plan.md"]).stdout.trim();
+			const title = named.replace("ABS", join(repo, "docs/plan.md"));
+			writeFileSync(
+				join(ws, "progress.md"),
+				`# Plan-execution ledger — plan: ${title}\r\n`,
+			);
+			expect(run("workspace", ["-C", repo, "docs/plan.md"]).stdout.trim()).toBe(
+				ws,
+			);
+		},
+	);
+
 	it("fix package takes the fix log and the Fix gate lines", () => {
 		const { repo, base, ws } = taskRepo();
 		run("run-check", [

@@ -170,8 +170,45 @@ elif [ -n "$checks" ]; then
 else
   prefix=
 fi
+
+# The workspace script never hands out a workspace whose ledger names another
+# plan; should one turn up anyway, its exemptions are not this plan's. The two
+# functions are the workspace script's, kept identical.
+root=$(CDPATH='' cd -- "$repo" && pwd -P)
+plan_id_of() {
+  local d
+  d=$(CDPATH='' cd -- "$(dirname "$1")" 2>/dev/null && pwd -P) || return 1
+  d="$d/$(basename "$1")"
+  case "$d" in
+    "$root"/*) printf '%s\n' "${d#"$root"/}" ;;
+    *)         printf '%s\n' "$d" ;;
+  esac
+}
+ledger_plan_id() {
+  local first= named
+  [ -f "$1" ] || return 0
+  IFS= read -r first < "$1" || true
+  first=${first%$'\r'}
+  case "$first" in
+    "#"*" plan: "*) named=${first#*" plan: "} ;;
+    *) return 0 ;;
+  esac
+  named=${named%"${named##*[![:space:]]}"}
+  named=${named#\`}
+  named=${named%\`}
+  [ -n "$named" ] || return 0
+  case "$named" in
+    /*) plan_id_of "$named" || printf '%s\n' "$named" ;;
+    *) plan_id_of "$named" || plan_id_of "$root/$named" || printf '%s\n' "${named#./}" ;;
+  esac
+}
 if [ -n "$prefix" ] && [ -f "$dir/progress.md" ]; then
-  awk -v p="$prefix" 'index($0, p) == 1' "$dir/progress.md" > "$gates"
+  owner=$(ledger_plan_id "$dir/progress.md")
+  if [ -n "$owner" ] && [ "$owner" != "$(plan_id_of "$plan")" ]; then
+    echo "review-package: warning: $dir/progress.md names another plan ($owner); its gate-red lines are left out" >&2
+  else
+    awk -v p="$prefix" 'index($0, p) == 1' "$dir/progress.md" > "$gates"
+  fi
 fi
 
 {

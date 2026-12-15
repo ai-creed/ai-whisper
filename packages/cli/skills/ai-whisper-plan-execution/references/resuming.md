@@ -13,7 +13,8 @@ with no `Task <N>: complete` line, or a `Fix round <K>: base <sha>` line whose
 report was never sent, stands: reuse that base and do not record a new one at
 `HEAD`, which would leave the commits already made out of the review package.
 A ledger whose first line names a different plan file is another plan's
-progress: leave it in place and start your own, fresh.
+progress: `scripts/workspace` leaves it in place and gives your plan a
+separate workspace, where you start your own, fresh.
 
 A ledger that already has `Baseline:` lines keeps them; do not run the
 baseline again. A check log whose last entry has no `=== exit:` line did not

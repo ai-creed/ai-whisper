@@ -14,11 +14,11 @@
 # vs docs/beta/plan.md), so each workspace records its owning plan's path in
 # a plan-path marker (repo-relative in-repo, absolute outside). A workspace
 # owned by a different plan is skipped and the slug disambiguated with the
-# plan's parent-directory name, then a counter. A workspace with no marker
-# predates the marker scheme and is adopted for the current plan so in-flight
-# workspaces keep resolving, which means the first collision on such a
-# legacy workspace adopts instead of detecting; acceptable, marker-less
-# workspaces age out as plans finish.
+# plan's parent-directory name, then a counter. A workspace is also another
+# plan's when its ledger's first line names a different plan, whatever its
+# marker says, so a foreign ledger is never adopted. A workspace with no
+# marker and no foreign ledger predates the marker scheme and is adopted for
+# the current plan so in-flight workspaces keep resolving.
 #
 # The workspace lives in the working tree (not under .git/) because some
 # agent harnesses treat .git/ as a protected path and deny agent writes there,
@@ -73,12 +73,41 @@ base="$root/.ai-whisper/plan-execution"
 # Normalize the plan path (physical directory, so relative/absolute/../
 # spellings of one plan compare equal) and express it as the marker value:
 # repo-relative when the plan lives under the repo root, absolute otherwise.
+# Fails when the path's directory does not exist.
+plan_id_of() {
+  local d
+  d=$(CDPATH='' cd -- "$(dirname "$1")" 2>/dev/null && pwd -P) || return 1
+  d="$d/$(basename "$1")"
+  case "$d" in
+    "$root"/*) printf '%s\n' "${d#"$root"/}" ;;
+    *)         printf '%s\n' "$d" ;;
+  esac
+}
 plan_dir=$(CDPATH='' cd -- "$(dirname "$plan")" && pwd -P)
-plan_abs="$plan_dir/$(basename "$plan")"
-case "$plan_abs" in
-  "$root"/*) plan_id=${plan_abs#"$root"/} ;;
-  *)         plan_id=$plan_abs ;;
-esac
+plan_id=$(plan_id_of "$plan")
+
+# The plan a ledger's first line names ("# Plan-execution ledger — plan:
+# <path>"), spelled as plan_id_of spells it; a relative path is tried from
+# the current directory, then from the repository root. Prints nothing when
+# there is no ledger or its first line names no plan.
+ledger_plan_id() {
+  local first= named
+  [ -f "$1" ] || return 0
+  IFS= read -r first < "$1" || true
+  first=${first%$'\r'}
+  case "$first" in
+    "#"*" plan: "*) named=${first#*" plan: "} ;;
+    *) return 0 ;;
+  esac
+  named=${named%"${named##*[![:space:]]}"}
+  named=${named#\`}
+  named=${named%\`}
+  [ -n "$named" ] || return 0
+  case "$named" in
+    /*) plan_id_of "$named" || printf '%s\n' "$named" ;;
+    *) plan_id_of "$named" || plan_id_of "$root/$named" || printf '%s\n' "${named#./}" ;;
+  esac
+}
 
 # A filesystem failure is not a collision: trying the next name could only
 # fail the same way, so stop at once.
@@ -88,16 +117,21 @@ die() {
 }
 
 # True when the workspace at $1 is (or becomes) this plan's: an existing
-# marker must name this plan; a missing marker means a new workspace or a
+# marker must name this plan, and so must the first line of a ledger
+# (progress.md) already there; a missing marker means a new workspace or a
 # pre-marker legacy one, and either way the plan claims it by writing one.
-# False only when the directory belongs to another plan. Called as an if
-# condition, where set -e is off, so every failure exits by hand.
+# False only when the directory belongs to another plan, which is then left
+# untouched. Called as an if condition, where set -e is off, so every
+# failure exits by hand.
 owns() {
-  local marker
+  local marker ledger
   if [ -e "$1/plan-path" ]; then
     marker=$(cat "$1/plan-path" 2>/dev/null) || die "cannot read $1/plan-path"
     [ "$marker" = "$plan_id" ] || return 1
-  else
+  fi
+  ledger=$(ledger_plan_id "$1/progress.md")
+  if [ -n "$ledger" ] && [ "$ledger" != "$plan_id" ]; then return 1; fi
+  if [ ! -e "$1/plan-path" ]; then
     mkdir -p "$1" 2>/dev/null || die "cannot create the workspace directory $1"
     printf '%s\n' "$plan_id" 2>/dev/null > "$1/plan-path" \
       || die "cannot write $1/plan-path"
