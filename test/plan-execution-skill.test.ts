@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,60 +32,284 @@ function copyRealSkills(): string {
 	return join(dest, "skills");
 }
 
-describe("ai-whisper-plan-execution skill content", () => {
-	const txt = readFileSync(planExecSkill, "utf8");
+const skillDir = join(sourceSkillsDir, "ai-whisper-plan-execution");
+const norm = (s: string) => s.replace(/\s+/g, " ");
+const file = (rel: string) => norm(readFileSync(join(skillDir, rel), "utf8"));
 
-	it("source SKILL.md exists and names itself in frontmatter", () => {
-		expect(existsSync(planExecSkill)).toBe(true);
-		expect(txt).toMatch(/^name:\s*ai-whisper-plan-execution\s*$/m);
-	});
+describe("ai-whisper-plan-execution SKILL.md", () => {
+	const raw = readFileSync(planExecSkill, "utf8");
+	const txt = norm(raw);
+	/** Text of one `## ` section, heading included, whitespace-normalized. */
+	const section = (title: string) => {
+		const start = raw.indexOf(`\n## ${title}\n`);
+		const next = raw.indexOf("\n## ", start + 1);
+		return start < 0 ? "" : norm(raw.slice(start, next < 0 ? undefined : next));
+	};
 
-	it("description gates to the implementer inside an autonomous workflow", () => {
+	it("version is 1.0.0", () => {
+		expect(raw).toMatch(/^name:\s*ai-whisper-plan-execution\s*$/m);
+		expect(raw).toMatch(/^version:\s*1\.0\.0\s*$/m);
 		const desc =
-			txt.split("\n").find((l) => l.startsWith("description:")) ?? "";
+			raw.split("\n").find((l) => l.startsWith("description:")) ?? "";
 		expect(desc).toMatch(/autonomous workflow/i);
-		expect(desc).toMatch(/implementation plan|plan-execution/i);
+		expect(desc).toMatch(/implementation plan/i);
 		expect(desc).toMatch(/implementer/i);
+		expect(txt).toContain("Ported from the superpowers project");
 	});
 
-	it("mandates superpowers:subagent-driven-development when available", () => {
-		expect(txt).toContain("superpowers:subagent-driven-development");
-		expect(txt).toMatch(/MUST invoke/);
+	it("no file in the skill names a forbidden string", () => {
+		const walk = (dir: string): string[] =>
+			readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+				e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)],
+			);
+		const files = walk(skillDir);
+		expect(files.length).toBeGreaterThan(15);
+		for (const f of files) {
+			const t = readFileSync(f, "utf8");
+			for (const bad of ["superpowers:", "ai-cortex", "local-docs"]) {
+				expect(t.includes(bad), `${f} contains ${bad}`).toBe(false);
+			}
+		}
 	});
 
-	it("defines the built-in fallback protocol and forbids parallel dispatch", () => {
-		expect(txt).toMatch(/built-in minimal protocol/i);
-		expect(txt).toMatch(/Never dispatch implementation subagents in parallel/i);
+	it("chooses the path by tool presence, not harness name", () => {
+		expect(txt).toContain("subagent tool");
+		expect(txt).toContain("never by the harness's name");
+		expect(txt).toContain("`spawn_agent`");
+		expect(txt).toMatch(/Agent\/Task tool/);
+		const harness = /(Claude Code|Codex|agy|Cursor|Antigravity)/;
+		const lacks =
+			/(no subagent|not have subagent|lacks? subagent|without subagent|do(es)? not[^.]*subagent)/i;
+		for (const sentence of txt.split(/(?<=[.!?])\s/)) {
+			expect(harness.test(sentence) && lacks.test(sentence), sentence).toBe(
+				false,
+			);
+		}
 	});
 
-	it("carries the model table with both invariants and no versioned model names", () => {
-		expect(txt).toContain("reviewer tier ≥ implementer tier");
-		expect(txt).toMatch(/2nd failed review/);
-		expect(txt).not.toMatch(/claude-(opus|sonnet|haiku)-\d/);
+	it("SKILL.md setup has the pre-flight scan and the baseline run", () => {
+		const i = (s: string) => txt.indexOf(s);
+		expect(i("references/preflight.md")).toBeGreaterThan(-1);
+		expect(txt).toContain("not optional");
+		expect(txt).toContain("baseline");
+		expect(txt).toContain("Build base");
+		expect(i("references/preflight.md")).toBeLessThan(
+			i("**Record the starting commit**"),
+		);
+		expect(txt).toContain("references/resuming.md");
 	});
 
-	it("defines the inline escape with mandatory mode disclosure", () => {
-		expect(txt).toContain("≤2 tasks");
-		expect(txt).toMatch(/name the execution mode/i);
+	it("SKILL.md has the seven loop steps in order and no batching", () => {
+		const labels = [
+			"**Record the starting commit**",
+			"**Build the brief**",
+			"**Handle the report**",
+			"**Run the checks**",
+			"**Build the review package**",
+			"**Fix loop**",
+			"**Complete the task**",
+		];
+		const at = labels.map((l) => txt.indexOf(l));
+		for (const p of at) expect(p).toBeGreaterThan(-1);
+		expect([...at].sort((a, b) => a - b)).toEqual(at);
+		expect(txt).toContain("never in parallel");
+		expect(txt).toContain("Tasks are never batched");
+		expect(txt).toContain("including one the controller did itself");
+		for (const ref of [
+			"implementer-prompt.md",
+			"task-reviewer-prompt.md",
+			"references/handling-reports.md",
+			"references/cannot-verify.md",
+			"references/fix-loop.md",
+			"references/final-review.md",
+		]) {
+			expect(txt).toContain(ref);
+		}
 	});
 
-	it("lists all three execution-mode strings", () => {
-		expect(txt).toContain("subagent-driven (superpowers)");
-		expect(txt).toContain("subagent-driven (built-in protocol)");
-		expect(txt).toContain("inline (");
-	});
-
-	it("keeps Path B non-blocking for harnesses without subagent dispatch", () => {
-		// The phrase hard-wraps after "your" (lines 99-100: "...changes your\n
-		// handback"), so match against a whitespace-normalized copy.
-		const norm = (s: string) => s.replace(/\s+/g, " ");
-		expect(norm(txt)).toMatch(
-			/nothing in this skill blocks or changes your handback/i,
+	it("SKILL.md says how to run the scripts", () => {
+		for (const s of [
+			"scripts/workspace",
+			"scripts/task-brief",
+			"scripts/run-check",
+			"scripts/review-package",
+		]) {
+			expect(txt).toContain(s);
+		}
+		expect(txt).toContain("the folder this file was loaded from");
+		expect(txt).toContain("subagents read the files they produce");
+		expect(txt).toMatch(
+			/cannot be found[^.]*copy the task text out of the plan unchanged/,
 		);
 	});
 
-	it("keeps the workflow prompt authoritative", () => {
-		expect(txt).toMatch(/workflow prompt is authoritative/i);
+	it("SKILL.md keeps the plugin's controller rules", () => {
+		for (const s of [
+			"one todo per task",
+			"trust the ledger and `git log`",
+			"Never poll a waiting subagent with short timeouts, and never sit in one open-ended wait",
+			"five to ten minutes",
+			"finished without reporting",
+			"Task <N>: implementer <agent identity>",
+			"A review is accepted only when it has both verdicts: spec compliance and task quality",
+			"self-review never replaces",
+			"again before every round",
+			"Never move to the next task while the review has an open Critical or Important finding that is neither fixed nor parked with a ruling at the cap",
+			"Task <N>: complete (commits <base7>..<head7>, review clean)",
+			"Ruling: <what you decided> — <why> — <what it costs if wrong>",
+			"as files",
+		]) {
+			expect(txt, s).toContain(s);
+		}
+		// the rules sit in the loop, not after it
+		const loop = txt.slice(
+			txt.indexOf("### The task loop"),
+			txt.indexOf("### Evidence"),
+		);
+		expect(loop).toContain("both verdicts");
+		expect(loop).toContain("neither fixed nor parked");
+		expect(loop).toContain("implementer <agent identity>");
+		expect(loop).toContain("Dispatch rules");
+	});
+
+	it("SKILL.md acts on what the reports say", () => {
+		const loop = txt.slice(
+			txt.indexOf("### The task loop"),
+			txt.indexOf("### Evidence"),
+		);
+		expect(loop).toMatch(/could not read the spec[^.]*failed dispatch/);
+		expect(loop).toMatch(/departures[^.]*copied to the ledger/i);
+		expect(txt).toContain("decided by reviewer finding");
+	});
+
+	it("SKILL.md evidence rules", () => {
+		expect(txt).toContain("only green goes to review");
+		expect(txt).toContain("A check the task itself names is never excused");
+		expect(txt).toContain("red — failures present before task 1 only");
+		expect(txt).toContain("never called green");
+		expect(txt).toMatch(/every failure[^.]*is on (that|the baseline) list/);
+		expect(txt).toMatch(
+			/full suite[^.]*after the last task[^.]*before the whole-branch review[^.]*again after the last fix/,
+		);
+		expect(txt).toContain("review-package --checks final");
+	});
+
+	it("SKILL.md keeps the operational stops apart from the spec stop", () => {
+		expect(txt).toContain("**Operational stops**");
+		expect(txt).toContain("**Plan and spec stops**");
+		expect(txt).toContain("irreversible or destructive");
+		expect(txt).toContain("security-sensitive");
+		expect(txt).toContain("outside the working tree");
+		expect(txt).toContain("is not consent");
+		const ops = txt.indexOf("**Operational stops**");
+		const spec = txt.indexOf("**Plan and spec stops**");
+		for (const s of [
+			"irreversible or destructive",
+			"security-sensitive",
+			"outside the working tree",
+		]) {
+			expect(txt.indexOf(s)).toBeGreaterThan(ops);
+			expect(txt.indexOf(s)).toBeLessThan(spec);
+		}
+	});
+
+	it("SKILL.md departures list has four fields", () => {
+		expect(txt).toContain("Departures from the plan");
+		for (const f of [
+			"the plan task and step",
+			"the spec requirement",
+			"what was built instead",
+			"who decided",
+		]) {
+			expect(txt).toContain(f);
+		}
+	});
+
+	it("SKILL.md fix-round procedure", () => {
+		const s = txt.slice(
+			txt.indexOf("### Fix rounds"),
+			txt.indexOf("### No subagent tool"),
+		);
+		expect(s).toContain("whole fix diff");
+		expect(s).toContain("what else the change touches");
+		expect(s).toContain("new design");
+		expect(s).toContain("once more");
+		expect(s).toContain(
+			"new commits on top of that base; never amend or rebase the reviewed commits",
+		);
+		expect(s).toContain("review-package --checks fix");
+		expect(s).toContain(
+			"If every finding was rejected there is no fix diff: build no package, dispatch no reviewer",
+		);
+		expect(s).toContain("is not applied");
+	});
+
+	it("SKILL.md inline path", () => {
+		const s = txt.slice(
+			txt.indexOf("### No subagent tool"),
+			txt.indexOf("### Models"),
+		);
+		expect(s).toContain("self-review pass");
+		expect(s).toContain("Coverage table");
+		expect(s).toContain("plan order");
+	});
+
+	it("SKILL.md model table", () => {
+		expect(raw).toContain(
+			"| Role | Tier | Claude Code example | Codex example |",
+		);
+		expect(raw).toContain(
+			"| Task implementer | standard | `sonnet` | the session's model (or GPT-6.2-Sol), medium reasoning |",
+		);
+		for (const role of [
+			"Per-task reviewer and re-reviewer",
+			"Whole-branch reviewer",
+			"Fix-diff reviewer",
+		]) {
+			expect(raw).toContain(
+				`| ${role} | strongest | \`opus\` | GPT-6.3-Astra, high reasoning |`,
+			);
+		}
+		expect(txt).toContain('fork_turns="none"');
+		expect(txt).toContain("never below its implementer's tier");
+		expect(txt).toContain("second failed review");
+		expect(txt).not.toMatch(/haiku/i);
+		expect(txt).not.toMatch(/claude-(opus|sonnet|haiku)-\d/);
+	});
+
+	it("workflow-only rules sit in one section", () => {
+		expect(raw.match(/^## Workflow-only rules$/gm)?.length).toBe(1);
+		const wf = section("Workflow-only rules");
+		for (const s of [
+			"CANNOT PROCEED",
+			"the spec cannot be met as written",
+			"a fix needs a new design",
+			"No human will answer",
+			"Execution mode: subagent-driven",
+			"Execution mode: inline (<reason>)",
+			"Departures from the plan",
+			"Minor findings left unfixed",
+			"the fix diff was reviewed",
+			"no fix diff because every finding was rejected",
+			"reported as red",
+			"the action, the plan task and step that call for it, and what is already committed",
+		]) {
+			expect(wf).toContain(s);
+		}
+		const body = raw.slice(raw.indexOf("\n---", 4));
+		const outside = norm(
+			body
+				.replace(
+					raw.slice(
+						raw.indexOf("\n## Workflow-only rules\n"),
+						raw.indexOf("\n## Output\n"),
+					),
+					"",
+				)
+				.replace(raw.slice(raw.indexOf("\n## Examples\n")), ""),
+		);
+		expect(outside).not.toContain("CANNOT PROCEED");
+		expect(outside).not.toMatch(/hand(s|ed|ing)?[ -]?back/i);
 	});
 });
 
@@ -121,9 +345,6 @@ describe("ai-whisper-plan-execution skill build + install", () => {
 	});
 });
 
-const skillDir = join(sourceSkillsDir, "ai-whisper-plan-execution");
-const norm = (s: string) => s.replace(/\s+/g, " ");
-const file = (rel: string) => norm(readFileSync(join(skillDir, rel), "utf8"));
 const PORTED = [
 	"implementer-prompt.md",
 	"task-reviewer-prompt.md",
