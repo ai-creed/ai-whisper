@@ -9,6 +9,7 @@
 #
 # Usage: task-brief [-C DIR] [--context-only] PLAN_FILE TASK_NUMBER [OUTFILE]
 #        task-brief [-C DIR] --constraints-only PLAN_FILE
+#        task-brief [-C DIR] --spec-path PLAN_FILE
 # Default OUTFILE: <repo-root>/.ai-whisper/plan-execution/<plan-basename>/task-<N>-brief.md
 # (per plan and per worktree; concurrent runs of the same plan in the same
 # working tree share it). -C DIR runs as if started in DIR, as in the
@@ -23,12 +24,19 @@
 # task text) to standard output and writes no file; it still refuses an
 # unknown task or a hiding fence with the same exit codes. --constraints-only
 # prints "## Global Constraints" and that section's body as the plan has it,
-# or nothing when the plan has no such section. Other scripts call both
-# modes, so the brief and a review package cannot extract differently.
+# or nothing when the plan has no such section. --spec-path prints the spec
+# file the brief reads its spec text from, or nothing when there is none.
+# Other scripts call these modes, so the brief and a review package cannot
+# extract differently.
 #
-# Exit codes: 2 usage or missing plan; 3 task not found; 4 an unclosed fence
-# hides a task heading while the task is being captured. On any failure no
-# output file is left behind.
+# An explicit OUTFILE that is the plan or its spec file (by any path,
+# symlink or hard link) is refused before anything is written.
+#
+# Exit codes: 2 usage, missing plan, an OUTFILE that is an input, or a
+# workspace failure; 3 task not found; 4 an unclosed fence hides a task
+# heading while the task is being captured. On any failure no brief is
+# written; a brief an earlier run left at the default path is removed, while
+# an explicit OUTFILE is never removed.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -42,21 +50,23 @@ mode=brief
 case "${1:-}" in
   --context-only) mode=context; shift ;;
   --constraints-only) mode=constraints; shift ;;
+  --spec-path) mode=spec; shift ;;
 esac
 
 usage() {
   echo "usage: task-brief [-C DIR] [--context-only] PLAN_FILE TASK_NUMBER [OUTFILE]" >&2
   echo "       task-brief [-C DIR] --constraints-only PLAN_FILE" >&2
+  echo "       task-brief [-C DIR] --spec-path PLAN_FILE" >&2
   exit 2
 }
 
 case "${1:-}" in
-  --context-only | --constraints-only) usage ;;
+  --context-only | --constraints-only | --spec-path) usage ;;
 esac
 case "$mode" in
   brief) { [ $# -ge 2 ] && [ $# -le 3 ]; } || usage ;;
   context) [ $# -eq 2 ] || usage ;;
-  constraints) [ $# -eq 1 ] || usage ;;
+  constraints | spec) [ $# -eq 1 ] || usage ;;
 esac
 
 plan=$1
@@ -184,21 +194,76 @@ if [ "$mode" = constraints ]; then
   exit 0
 fi
 
+# The spec path from the plan's **Spec:** line, backticks stripped, looked
+# for before the first task heading only.
+spec_ref=$(awk "$awk_lib"'
+  /^```/ { infence = !infence; next }
+  infence { next }
+  is_task_heading($0) { exit }
+  /^\*\*Spec:\*\*/ {
+    s = $0
+    sub(/^\*\*Spec:\*\*/, "", s)
+    gsub(/`/, "", s)
+    print trim(s)
+    exit
+  }
+' "$plan")
+
+# The spec path is resolved against the repository root, then the plan's
+# directory, then as written. A spec that cannot be read still gets its path
+# and the requirement labels, never a failed brief.
+spec_file=/dev/null
+if [ -n "$spec_ref" ]; then
+  case "$spec_ref" in
+    /*) candidates=$spec_ref ;;
+    *)
+      root=$("${BASH:-bash}" "$here/repo" 2>/dev/null) || root=
+      candidates=
+      if [ -n "$root" ]; then candidates="$root/$spec_ref"; fi
+      candidates="$candidates
+$(dirname "$plan")/$spec_ref
+$spec_ref"
+      ;;
+  esac
+  while IFS= read -r candidate; do
+    if [ -n "$candidate" ] && [ -f "$candidate" ] && [ -r "$candidate" ]; then
+      spec_file=$candidate
+      break
+    fi
+  done <<EOF
+$candidates
+EOF
+fi
+
+if [ "$mode" = spec ]; then
+  if [ "$spec_file" != /dev/null ]; then printf '%s\n' "$spec_file"; fi
+  exit 0
+fi
+
 tmp=
 cleanup() { if [ -n "$tmp" ]; then rm -rf "$tmp"; fi; }
 trap cleanup EXIT
 
+default_out=false
 if [ "$mode" = context ]; then
   out=
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/task-brief.XXXXXX")
 else
   if [ $# -eq 3 ]; then
     out=$3
+    # -ef compares the files themselves, so ./plan.md, an absolute path, a
+    # symlink or a hard link to an input are all caught.
+    if [ -e "$out" ] && { [ "$out" -ef "$plan" ] \
+      || { [ "$spec_file" != /dev/null ] && [ "$out" -ef "$spec_file" ]; }; }; then
+      echo "task-brief: OUTFILE $out is the plan or its spec file; name another file" >&2
+      exit 2
+    fi
   else
     # Invoke via bash rather than direct exec: some extractors strip Unix
     # exec bits when unpacking packages.
-    dir=$("${BASH:-bash}" "$here/workspace" "$plan")
+    dir=$("${BASH:-bash}" "$here/workspace" "$plan") || exit 2
     out="$dir/task-${n}-brief.md"
+    default_out=true
   fi
   # Every pass writes into a temporary directory next to the brief, and the
   # brief appears only by a rename once all of them succeed.
@@ -206,10 +271,11 @@ else
 fi
 task_tmp="$tmp/task"
 
-# A failed run also removes a brief an earlier run left, so a stale brief can
-# never pass for this run's result.
+# A failed run also removes a brief an earlier run left at the default path,
+# so a stale brief can never pass for this run's result. A file the caller
+# named is the caller's, and is never removed.
 fail() {
-  if [ -n "$out" ] && [ -f "$out" ]; then rm -f "$out"; fi
+  if [ "$default_out" = true ] && [ -f "$out" ]; then rm -f "$out"; fi
   exit "$1"
 }
 
@@ -390,21 +456,6 @@ decisions() {
   '
 }
 
-# The spec path from the plan's **Spec:** line, backticks stripped, looked
-# for before the first task heading only.
-spec_ref=$(awk "$awk_lib"'
-  /^```/ { infence = !infence; next }
-  infence { next }
-  is_task_heading($0) { exit }
-  /^\*\*Spec:\*\*/ {
-    s = $0
-    sub(/^\*\*Spec:\*\*/, "", s)
-    gsub(/`/, "", s)
-    print trim(s)
-    exit
-  }
-' "$plan")
-
 # Spec text for the requirement cells in TASK_BRIEF_REQS (one per line), read
 # from the spec file given as the argument. For each cell, in order: the first
 # phrase in straight or curly double quotes, searched in the spec as a fixed
@@ -483,32 +534,6 @@ spec_text() {
     }
   ' "$1"
 }
-
-# The spec path is resolved against the repository root, then the plan's
-# directory, then as written. A spec that cannot be read still gets its path
-# and the requirement labels, never a failed brief.
-spec_file=/dev/null
-if [ -n "$spec_ref" ]; then
-  case "$spec_ref" in
-    /*) candidates=$spec_ref ;;
-    *)
-      root=$("${BASH:-bash}" "$here/repo" 2>/dev/null) || root=
-      candidates=
-      if [ -n "$root" ]; then candidates="$root/$spec_ref"; fi
-      candidates="$candidates
-$(dirname "$plan")/$spec_ref
-$spec_ref"
-      ;;
-  esac
-  while IFS= read -r candidate; do
-    if [ -n "$candidate" ] && [ -f "$candidate" ] && [ -r "$candidate" ]; then
-      spec_file=$candidate
-      break
-    fi
-  done <<EOF
-$candidates
-EOF
-fi
 
 has_constraints=false
 has_coverage=false

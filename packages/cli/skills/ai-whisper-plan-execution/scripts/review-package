@@ -31,7 +31,9 @@
 # --checks needs no report: it is how the whole-branch review and the fix-diff
 # review get the full-suite output and its excused failures.
 #
-# Exit codes: 2 bad arguments or refs (including --task with --checks); 3 HEAD
+# Exit codes: 2 bad arguments or refs (including --task with --checks, and
+# an OUTFILE that is the plan, its spec, the check log, the report or the
+# ledger); 3 HEAD
 # is not a descendant of BASE, or the range is empty; 5 required evidence is
 # missing (with --task, the check log or the report; with --checks, its log).
 # Every refusal happens before the package is written, which is built in a
@@ -117,6 +119,17 @@ fi
 
 if [ $# -eq 4 ]; then
   out=$4
+  # An explicit OUTFILE must not be one of the package's inputs. -ef compares
+  # the files themselves, so any path, symlink or hard link to one is caught.
+  if [ -e "$out" ]; then
+    spec=$("${BASH:-bash}" "$here/task-brief" --spec-path "$plan")
+    for input in "$plan" "$spec" "$log" "$report" "$dir/progress.md"; do
+      if [ -n "$input" ] && [ -e "$input" ] && [ "$out" -ef "$input" ]; then
+        echo "review-package: OUTFILE $out is one of the package's inputs ($input); name another file" >&2
+        exit 2
+      fi
+    done
+  fi
 else
   out="$dir/review-$(git -C "$repo" rev-parse --short "$base")..$(git -C "$repo" rev-parse --short "$head").diff"
 fi

@@ -2,12 +2,14 @@ import { spawnSync } from "node:child_process";
 import {
 	copyFileSync,
 	existsSync,
+	lstatSync,
 	mkdirSync,
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
 	realpathSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -267,6 +269,47 @@ describe("task-brief script", () => {
 		expect(r.status).toBe(3);
 		expect(existsSync(out)).toBe(false);
 		expect(run("task-brief", ["-C", repo, "docs/plan.md"]).status).toBe(2);
+	});
+
+	it.each([
+		["the plan, unknown task", "42", "./docs/plan.md", "docs/plan.md"],
+		["the plan, valid task", "3", "docs/plan.md", "docs/plan.md"],
+		["the plan, absolute", "3", "ABS/docs/plan.md", "docs/plan.md"],
+		["a symlink to the plan", "3", "link.md", "docs/plan.md"],
+		["the spec", "3", "docs/../docs/spec.md", "docs/spec.md"],
+	])(
+		"refuses an OUTFILE that is %s and leaves it unchanged",
+		(_name, n, outArg, input) => {
+			const repo = makeRepo();
+			symlinkSync("docs/plan.md", join(repo, "link.md"));
+			const before = read(join(repo, input));
+			const r = run("task-brief", [
+				"-C",
+				repo,
+				"docs/plan.md",
+				n,
+				outArg.replace("ABS", repo),
+			]);
+			expect(r.status).toBe(2);
+			expect(r.stderr).toMatch(/OUTFILE .* is the plan or its spec/);
+			expect(read(join(repo, input))).toBe(before);
+			expect(lstatSync(join(repo, "link.md")).isSymbolicLink()).toBe(true);
+		},
+	);
+
+	it("a failed run never deletes an explicit OUTFILE", () => {
+		const repo = makeRepo();
+		const out = join(repo, "mine.md");
+		writeFileSync(out, "KEEP-ME\n");
+		const r = run("task-brief", ["-C", repo, "docs/plan.md", "42", out]);
+		expect(r.status).toBe(3);
+		expect(read(out)).toBe("KEEP-ME\n");
+		// the default brief path is still cleaned of a stale brief
+		const stale = brief(repo, "3").out;
+		expect(existsSync(stale)).toBe(true);
+		writeFileSync(join(repo, "docs/plan.md"), "# empty plan\n");
+		expect(brief(repo, "3").r.status).toBe(3);
+		expect(existsSync(stale)).toBe(false);
 	});
 
 	it("--context-only prints the context and writes no file", () => {
@@ -712,6 +755,35 @@ describe("review-package script", () => {
 		]);
 		expect(text).not.toContain("FINAL-GATE");
 		expect(text).not.toContain("TASK-GATE");
+	});
+
+	it.each([
+		["the plan", "REPO/docs/plan.md"],
+		["the spec", "REPO/docs/../docs/spec.md"],
+		["the check log", "WS/task-3-checks.log"],
+		["the report", "WS/task-3-report.md"],
+		["the ledger", "WS/progress.md"],
+	])("refuses an OUTFILE that is %s and leaves it unchanged", (_n, target) => {
+		const { repo, base, ws } = withEvidence();
+		writeFileSync(
+			join(ws, "progress.md"),
+			"# Plan-execution ledger — plan: docs/plan.md\n",
+		);
+		const path = target.replace("REPO", repo).replace("WS", ws);
+		const before = read(path);
+		const r = run("review-package", [
+			"-C",
+			repo,
+			"--task",
+			"3",
+			"docs/plan.md",
+			base,
+			"HEAD",
+			path,
+		]);
+		expect(r.status).toBe(2);
+		expect(r.stderr).toMatch(/OUTFILE .* is one of the package's inputs/);
+		expect(read(path)).toBe(before);
 	});
 
 	it("refuses a checks package when its log is missing, and --checks with --task", () => {
