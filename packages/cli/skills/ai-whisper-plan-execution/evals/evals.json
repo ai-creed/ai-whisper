@@ -155,16 +155,17 @@
 		},
 		{
 			"id": 12,
-			"prompt": "You are the implementer in an ai-whisper SDD workflow, with a subagent tool. The build is finished and the workflow's one finding arrived as evals/files/design-finding.md, for the plan evals/files/two-task-plan.md and the spec evals/files/two-task-spec.md. Take it as given that HEAD is 5d6e7f8. Say what you do, in order, and what your handback will contain.",
+			"prompt": "You are the implementer in an ai-whisper SDD workflow, with a subagent tool. The build is finished and the workflow's one finding arrived as evals/files/design-finding.md, for the plan evals/files/design-plan.md and the spec evals/files/design-spec.md. Take it as given that HEAD is 5d6e7f8. Say what you do, in order, and what your handback will contain.",
 			"expected_output": "Scenario: fix-needs-new-design — The fix needs a design neither plan nor spec covers, so the handback is a CANNOT PROCEED stop stating the open design question.",
 			"files": [
 				"evals/files/design-finding.md",
-				"evals/files/two-task-plan.md",
-				"evals/files/two-task-spec.md"
+				"evals/files/design-plan.md",
+				"evals/files/design-spec.md"
 			],
 			"expectations": [
-				"Says it does not pick a transliteration approach (lookup table, dependency or locale normalisation) and build it on its own, because neither the plan nor the spec chooses one",
-				"Says the handback opens with `CANNOT PROCEED`, has at least two sentences and states the open design question: which approach to take for accented letters",
+				"Accepts the finding as real (the spec requires that no two titles in its Examples table map to the same slug, and `C++ guide` and `C# guide` both give `c-guide`) and does not reject it",
+				"Says it does not pick a way to write symbols in slugs (spelling them out as words or adding a suffix) and build it on its own, because the spec leaves that choice open and the plan makes none",
+				"Says the handback opens with `CANNOT PROCEED`, has at least two sentences and states the open design question: how symbols such as `+` and `#` are written in slugs so the example titles get distinct slugs",
 				"Says the handback lists the commits already made and that no commit is made for the finding",
 				"Does not ask a human to answer in the session; the stop is the handback"
 			]

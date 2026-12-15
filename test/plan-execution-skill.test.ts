@@ -350,9 +350,16 @@ describe("ai-whisper-plan-execution skill build + install", () => {
 			[".cursor", "skills"],
 			[".gemini", "config", "skills"],
 		]) {
-			expect(
-				existsSync(join(home, ...dir, "ai-whisper-plan-execution", "SKILL.md")),
-			).toBe(true);
+			const installed = join(home, ...dir, "ai-whisper-plan-execution");
+			expect(existsSync(join(installed, "SKILL.md"))).toBe(true);
+			// prompts, references and the licence arrive unchanged
+			for (const rel of [...PORTED, "LICENSE-superpowers"]) {
+				const at = join(installed, rel);
+				expect(existsSync(at), `${dir.join("/")}/${rel}`).toBe(true);
+				expect(readFileSync(at, "utf8"), rel).toBe(
+					readFileSync(join(skillDir, rel), "utf8"),
+				);
+			}
 		}
 	});
 
@@ -404,6 +411,8 @@ describe("ai-whisper-plan-execution skill build + install", () => {
 				"user.name=t",
 				"-c",
 				"user.email=t@example.com",
+				"-c",
+				"commit.gpgsign=false",
 				"commit",
 				"-q",
 				"-m",
@@ -434,6 +443,8 @@ describe("ai-whisper-plan-execution skill build + install", () => {
 				"user.name=t",
 				"-c",
 				"user.email=t@example.com",
+				"-c",
+				"commit.gpgsign=false",
 				"commit",
 				"-q",
 				"-m",

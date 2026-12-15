@@ -11,10 +11,11 @@
 
 ## Coverage
 
-| Requirement                        | Task   | Test                                | Rejects                     |
-| ---------------------------------- | ------ | ----------------------------------- | --------------------------- |
-| "sorts the rows by `id` ascending" | Task 1 | `exportRows sorts by id`            | Returns rows in input order |
-| "never changes the order"          | Task 1 | `exportRows leaves its input alone` | Sorts the argument in place |
+| Requirement                                        | Task   | Test                                | Rejects                     |
+| -------------------------------------------------- | ------ | ----------------------------------- | --------------------------- |
+| "sorts the rows by `id` ascending"                 | Task 1 | `exportRows sorts by id`            | Returns rows in input order |
+| "returns the very array object that was passed in" | Task 1 | `exportRows returns its argument`   | Returns a sorted copy       |
+| "never changes the order"                          | Task 1 | `exportRows leaves its input alone` | Sorts the argument in place |
 
 ## Plan decisions
 
