@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Run one check command and append its output and exit code to a check log in
+# the plan's workspace, so the controller's evidence reaches the reviewer as
+# saved text instead of a recollection. The script exits with the command's
+# own exit code, so a red check cannot look green to the caller.
+#
+# Usage: run-check [-C DIR] PLAN_FILE LABEL COMMAND_LINE
+# LABEL is a task ID (log task-<ID>-checks.log) or baseline, final or fix
+# (log <word>-checks.log), in the workspace the workspace script names.
+# COMMAND_LINE runs with bash -c in the current directory (after -C).
+#
+# Appended to the log, in this order: a line "=== check: <COMMAND_LINE> ===",
+# the command's standard output and error together, a line "=== exit: <code> ===".
+# A check line with no exit line after it marks a run that did not finish.
+# Prints one line: check exit <code>: <COMMAND_LINE> (log: <path>)
+#
+# Exit codes: the command's exit code; 125 for a usage error, a missing plan,
+# a bad label or a workspace failure, with nothing appended. -C DIR runs as if
+# started in DIR, as in the workspace script.
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+if [ "${1:-}" = "-C" ]; then
+  [ -d "${2:-}" ] || { echo "bad -C directory: ${2:-}" >&2; exit 125; }
+  cd "$2"
+  shift 2
+fi
+
+if [ $# -ne 3 ]; then
+  echo "usage: run-check [-C DIR] PLAN_FILE LABEL COMMAND_LINE" >&2
+  exit 125
+fi
+
+plan=$1
+label=$2
+cmd=$3
+[ -f "$plan" ] || { echo "no such plan file: $plan" >&2; exit 125; }
+
+# A task ID has the task-heading shape: letters and digits, optionally
+# dot-separated, with at least one digit.
+case "$label" in
+  baseline | final | fix) ;;
+  *)
+    if ! printf '%s\n' "$label" | grep -Eq '^[A-Za-z0-9]+(\.[A-Za-z0-9]+)*$' \
+      || ! printf '%s\n' "$label" | grep -q '[0-9]'; then
+      echo "bad label: $label (a task ID, baseline, final or fix)" >&2
+      exit 125
+    fi
+    ;;
+esac
+
+# Invoke via bash rather than direct exec: some extractors strip Unix exec
+# bits when unpacking packages.
+dir=$("${BASH:-bash}" "$here/workspace" "$plan") || exit 125
+case "$label" in
+  baseline | final | fix) log="$dir/$label-checks.log" ;;
+  *) log="$dir/task-$label-checks.log" ;;
+esac
+
+# The output goes to a temporary file first, so the log gets the header, the
+# whole output and the exit line together.
+tmp=$(mktemp "$dir/.run-check.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+
+# The status is taken without set -e ending the script on a red check.
+code=0
+bash -c "$cmd" > "$tmp" 2>&1 || code=$?
+
+{
+  printf '=== check: %s ===\n' "$cmd"
+  cat "$tmp"
+  # tail -c 1 prints a newline only when the output ended with one, and
+  # command substitution drops it, so a non-empty result means no final newline.
+  if [ -s "$tmp" ] && [ -n "$(tail -c 1 "$tmp")" ]; then echo; fi
+  printf '=== exit: %s ===\n' "$code"
+} >> "$log"
+
+echo "check exit $code: $cmd (log: $log)"
+exit "$code"

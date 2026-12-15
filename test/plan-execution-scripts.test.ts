@@ -4,6 +4,7 @@ import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	realpathSync,
 	rmSync,
@@ -284,5 +285,419 @@ describe("task-brief script", () => {
 		expect(r.stdout).toBe(
 			"## Global Constraints\n\n- Indent with tabs.\n- GC-MARKER-LAST: run the typecheck before every commit.\n\n",
 		);
+	});
+});
+
+/** A repo with one task commit on top of the base; returns the pieces the tests need. */
+function taskRepo(planFixture?: string) {
+	const repo = makeRepo(planFixture);
+	const base = git(repo, "rev-parse", "HEAD").trim();
+	writeFileSync(join(repo, "a.txt"), "DIFF-MARKER-ONE\n");
+	git(repo, "add", "a.txt");
+	git(repo, "commit", "-m", "first task commit");
+	writeFileSync(join(repo, "b.txt"), "DIFF-MARKER-TWO\n");
+	git(repo, "add", "b.txt");
+	git(repo, "commit", "-m", "second task commit");
+	const ws = run("workspace", ["-C", repo, "docs/plan.md"]).stdout.trim();
+	return { repo, base, ws };
+}
+function pkgPath(out: string): string {
+	return /^wrote (.+): \d+ commit/.exec(out)?.[1] ?? "";
+}
+
+describe("run-check script", () => {
+	it("run-check appends output and exit code", () => {
+		const { repo, ws } = taskRepo();
+		const ok = run("run-check", [
+			"-C",
+			repo,
+			"docs/plan.md",
+			"3",
+			"echo CHECK-ONE",
+		]);
+		expect(ok.status).toBe(0);
+		const bad = run("run-check", [
+			"-C",
+			repo,
+			"docs/plan.md",
+			"3",
+			"echo CHECK-TWO >&2; exit 7",
+		]);
+		expect(bad.status).toBe(7);
+		expect(bad.stdout).toContain("check exit 7: echo CHECK-TWO >&2; exit 7");
+		expect(read(join(ws, "task-3-checks.log"))).toBe(
+			"=== check: echo CHECK-ONE ===\nCHECK-ONE\n=== exit: 0 ===\n" +
+				"=== check: echo CHECK-TWO >&2; exit 7 ===\nCHECK-TWO\n=== exit: 7 ===\n",
+		);
+	});
+
+	it("labels pick the log file and a bad label is refused", () => {
+		const { repo, ws } = taskRepo();
+		for (const label of ["baseline", "final", "fix"]) {
+			expect(
+				run("run-check", ["-C", repo, "docs/plan.md", label, "true"]).status,
+			).toBe(0);
+			expect(existsSync(join(ws, `${label}-checks.log`))).toBe(true);
+		}
+		expect(
+			run("run-check", ["-C", repo, "docs/plan.md", "nonsense", "true"]).status,
+		).toBe(125);
+		expect(existsSync(join(ws, "nonsense-checks.log"))).toBe(false);
+		expect(run("run-check", ["-C", repo, "docs/plan.md", "3"]).status).toBe(
+			125,
+		);
+	});
+});
+
+describe("review-package script", () => {
+	// The output line CHECK-OUT does not occur in the command text, so finding
+	// it proves the command's output was copied, not only its header line.
+	const CHECK_CMD = "printf 'CHECK-%s\\n' OUT";
+	const CHECK_BLOCK = `=== check: ${CHECK_CMD} ===\nCHECK-OUT\n=== exit: 0 ===`;
+	const REPORT =
+		"REPORT-FIRST-LINE\nskipped: watching the test fail\nREPORT-LAST-LINE\n";
+	function withEvidence(planFixture?: string, task = "3") {
+		const t = taskRepo(planFixture);
+		run("run-check", ["-C", t.repo, "docs/plan.md", task, CHECK_CMD]);
+		writeFileSync(join(t.ws, `task-${task}-report.md`), REPORT);
+		return t;
+	}
+	/** Lines of one `## ` section of a package, heading excluded. */
+	function sectionLines(text: string, heading: string): string[] {
+		const start = text.indexOf(`## ${heading}\n`);
+		const end = text.indexOf("\n## ", start + 1);
+		return start < 0
+			? []
+			: text
+					.slice(start, end < 0 ? undefined : end)
+					.split("\n")
+					.slice(1);
+	}
+
+	it("task package carries commits, diff, coverage rows, checks and report", () => {
+		const { repo, base } = withEvidence();
+		const r = run("review-package", [
+			"-C",
+			repo,
+			"--task",
+			"3",
+			"docs/plan.md",
+			base,
+			"HEAD",
+		]);
+		expect(r.status).toBe(0);
+		const text = read(pkgPath(r.stdout));
+		expect(text).toContain("first task commit");
+		expect(text).toContain("second task commit");
+		expect(text).toContain("+DIFF-MARKER-ONE");
+		expect(text).toContain("+DIFF-MARKER-TWO");
+		expect(
+			sectionLines(text, "Coverage rows for Task 3").filter((l) =>
+				l.startsWith("|"),
+			),
+		).toEqual([...COVERAGE_HEAD, ...ROWS_3]);
+		for (const absent of ["R-THIRTY", "R-THREE-B", "R-NONE", "REQ-TWO", "REJ-"])
+			expect(text).not.toContain(absent);
+		expect(text).toContain("DEC-MARKER-3");
+		expect(text).not.toContain("DEC-MARKER-5");
+		expect(text).toContain("Path: docs/spec.md");
+		expect(text).toContain(CHECK_BLOCK);
+		expect(text).toContain(`## Implementer report\n\n${REPORT}`);
+		expect(text.indexOf("## Implementer report")).toBeLessThan(
+			text.indexOf("## Diff"),
+		);
+	});
+
+	it("every package carries Global Constraints", () => {
+		const { repo, base } = withEvidence();
+		const task = read(
+			pkgPath(
+				run("review-package", [
+					"-C",
+					repo,
+					"--task",
+					"3",
+					"docs/plan.md",
+					base,
+					"HEAD",
+				]).stdout,
+			),
+		);
+		const range = read(
+			pkgPath(
+				run("review-package", [
+					"-C",
+					repo,
+					"docs/plan.md",
+					base,
+					"HEAD",
+					join(repo, "..", "range.diff"),
+				]).stdout,
+			),
+		);
+		for (const text of [task, range]) {
+			expect(text.match(/GC-MARKER-LAST/g)?.length).toBe(1);
+		}
+	});
+
+	it("range package without a task has commits, stat and diff", () => {
+		const { repo, base } = taskRepo(); // no check log, no report
+		const r = run("review-package", ["-C", repo, "docs/plan.md", base, "HEAD"]);
+		expect(r.status).toBe(0);
+		const text = read(pkgPath(r.stdout));
+		expect(text).toContain("## Commits");
+		expect(text).toContain("## Files changed");
+		expect(text).toContain("+DIFF-MARKER-TWO");
+		expect(text).not.toContain("## Implementer report");
+		expect(text).not.toContain("## Coverage rows");
+	});
+
+	it("refuses an empty range", () => {
+		const { repo } = withEvidence();
+		const r = run("review-package", [
+			"-C",
+			repo,
+			"--task",
+			"3",
+			"docs/plan.md",
+			"HEAD",
+			"HEAD",
+		]);
+		expect(r.status).toBe(3);
+	});
+
+	it("refuses a head that does not descend from the base", () => {
+		const { repo, base } = withEvidence();
+		git(repo, "checkout", "-q", "-b", "side", base);
+		writeFileSync(join(repo, "c.txt"), "c\n");
+		git(repo, "add", "c.txt");
+		git(repo, "commit", "-m", "side");
+		const side = git(repo, "rev-parse", "HEAD").trim();
+		git(repo, "checkout", "-q", "-");
+		const r = run("review-package", [
+			"-C",
+			repo,
+			"--task",
+			"3",
+			"docs/plan.md",
+			side,
+			"HEAD",
+		]);
+		expect(r.status).toBe(3);
+	});
+
+	it("old-format plan still gets checks and report", () => {
+		const { repo, base } = withEvidence("old-format-plan.md", "1");
+		const r = run("review-package", [
+			"-C",
+			repo,
+			"--task",
+			"1",
+			"docs/plan.md",
+			base,
+			"HEAD",
+		]);
+		expect(r.status).toBe(0);
+		const text = read(pkgPath(r.stdout));
+		expect(text.split("\n")[0]).toBe(
+			"> Plan sections not found: Coverage, Plan decisions, Spec",
+		);
+		expect(text).toContain(CHECK_BLOCK);
+		expect(text).toContain(`## Implementer report\n\n${REPORT}`);
+		expect(text).toContain("- OLD-GC-MARKER");
+		expect(text).not.toContain("BODY-MARKER");
+		expect(text).toContain("+DIFF-MARKER-ONE");
+	});
+
+	it.each(["task-3-checks.log", "task-3-report.md"])(
+		"refuses a task package when the check log or the report is missing (%s)",
+		(missing) => {
+			const { repo, base, ws } = withEvidence();
+			rmSync(join(ws, missing));
+			const out = join(ws, "explicit.diff");
+			const r = run("review-package", [
+				"-C",
+				repo,
+				"--task",
+				"3",
+				"docs/plan.md",
+				base,
+				"HEAD",
+				out,
+			]);
+			expect(r.status).toBe(5);
+			expect(r.stderr).toContain(missing);
+			expect(existsSync(out)).toBe(false);
+			expect(readdirSync(ws).filter((f) => f.startsWith("review-"))).toEqual(
+				[],
+			);
+		},
+	);
+
+	it("long check log is cut to its last 200 lines with the path", () => {
+		const { repo, base, ws } = withEvidence();
+		run("run-check", [
+			"-C",
+			repo,
+			"docs/plan.md",
+			"3",
+			"for i in $(seq 1 300); do echo LONG-$i; done",
+		]);
+		const text = read(
+			pkgPath(
+				run("review-package", [
+					"-C",
+					repo,
+					"--task",
+					"3",
+					"docs/plan.md",
+					base,
+					"HEAD",
+				]).stdout,
+			),
+		);
+		expect(text).toContain(`Log: ${join(ws, "task-3-checks.log")}`);
+		expect(text).toContain("Last 200 lines:");
+		expect(text).toContain("LONG-300");
+		expect(text).not.toMatch(/^LONG-50$/m);
+		// the summary still shows the first command, which the tail no longer holds
+		expect(text).toContain(`=== check: ${CHECK_CMD} ===`);
+		expect(text).not.toMatch(/^CHECK-OUT$/m);
+		expect(read(join(ws, "task-3-checks.log"))).toMatch(/^LONG-50$/m);
+	});
+
+	it("package copies the ledger's gate-red lines for the task", () => {
+		const { repo, base, ws } = withEvidence();
+		const mine =
+			"Task 3: gate red — failures present before task 1 only — npm test — suite A › old failure";
+		writeFileSync(
+			join(ws, "progress.md"),
+			`# Plan-execution ledger — plan: docs/plan.md\n${mine}\nTask 30: gate red — failures present before task 1 only — npm test — OTHER-TASK-GATE\n`,
+		);
+		const text = read(
+			pkgPath(
+				run("review-package", [
+					"-C",
+					repo,
+					"--task",
+					"3",
+					"docs/plan.md",
+					base,
+					"HEAD",
+				]).stdout,
+			),
+		);
+		expect(text).toContain(`## Gates red before task 1\n\n${mine}\n`);
+		expect(text).not.toContain("OTHER-TASK-GATE");
+	});
+
+	it("final package carries the full-suite output and the excused failures", () => {
+		const { repo, base, ws } = taskRepo(); // no task evidence at all
+		const red = run("run-check", [
+			"-C",
+			repo,
+			"docs/plan.md",
+			"final",
+			"printf 'FAIL suite A %s\\n' old-failure; exit 1",
+		]);
+		expect(red.status).toBe(1);
+		const line =
+			"Final: gate red — failures present before task 1 only — npm test — suite A old-failure";
+		writeFileSync(
+			join(ws, "progress.md"),
+			`# Plan-execution ledger — plan: docs/plan.md\n${line}\nFix: gate red — failures present before task 1 only — npm test — FIX-GATE\nTask 3: gate red — failures present before task 1 only — npm test — TASK-GATE\n`,
+		);
+		const r = run("review-package", [
+			"-C",
+			repo,
+			"--checks",
+			"final",
+			"docs/plan.md",
+			base,
+			"HEAD",
+		]);
+		expect(r.status).toBe(0);
+		const text = read(pkgPath(r.stdout));
+		expect(text).toContain(`## Gates red before task 1\n\n${line}\n`);
+		expect(text).not.toContain("FIX-GATE");
+		expect(text).not.toContain("TASK-GATE");
+		expect(text).toContain("\nFAIL suite A old-failure\n=== exit: 1 ===");
+		expect(text).toContain(`Log: ${join(ws, "final-checks.log")}`);
+		expect(text.match(/GC-MARKER-LAST/g)?.length).toBe(1);
+		expect(text).not.toContain("## Implementer report");
+		expect(text).toContain("+DIFF-MARKER-TWO");
+	});
+
+	it("fix package takes the fix log and the Fix gate lines", () => {
+		const { repo, base, ws } = taskRepo();
+		run("run-check", [
+			"-C",
+			repo,
+			"docs/plan.md",
+			"fix",
+			"printf 'FIX-%s\\n' OUT",
+		]);
+		writeFileSync(
+			join(ws, "progress.md"),
+			"# Plan-execution ledger — plan: docs/plan.md\nFinal: gate red — x — y — FINAL-GATE\n",
+		);
+		const text = read(
+			pkgPath(
+				run("review-package", [
+					"-C",
+					repo,
+					"--checks",
+					"fix",
+					"docs/plan.md",
+					base,
+					"HEAD",
+				]).stdout,
+			),
+		);
+		expect(text).toContain("\nFIX-OUT\n=== exit: 0 ===");
+		expect(text).not.toContain("FINAL-GATE");
+		expect(text).not.toContain("## Gates red before task 1");
+	});
+
+	it("refuses a checks package when its log is missing, and --checks with --task", () => {
+		const { repo, base, ws } = withEvidence();
+		const out = join(ws, "explicit.diff");
+		const r = run("review-package", [
+			"-C",
+			repo,
+			"--checks",
+			"final",
+			"docs/plan.md",
+			base,
+			"HEAD",
+			out,
+		]);
+		expect(r.status).toBe(5);
+		expect(r.stderr).toContain("final-checks.log");
+		expect(existsSync(out)).toBe(false);
+		expect(
+			run("review-package", [
+				"-C",
+				repo,
+				"--checks",
+				"final",
+				"--task",
+				"3",
+				"docs/plan.md",
+				base,
+				"HEAD",
+			]).status,
+		).toBe(2);
+		expect(
+			run("review-package", [
+				"-C",
+				repo,
+				"--checks",
+				"nonsense",
+				"docs/plan.md",
+				base,
+				"HEAD",
+			]).status,
+		).toBe(2);
 	});
 });
