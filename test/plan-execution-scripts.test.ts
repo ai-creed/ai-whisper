@@ -601,14 +601,18 @@ describe("review-package script", () => {
 				]).stdout,
 			),
 		);
+		const log = read(join(ws, "task-3-checks.log")).split("\n").slice(0, -1);
+		expect(log.length).toBeGreaterThan(200);
 		expect(text).toContain(`Log: ${join(ws, "task-3-checks.log")}`);
-		expect(text).toContain("Last 200 lines:");
-		expect(text).toContain("LONG-300");
-		expect(text).not.toMatch(/^LONG-50$/m);
+		// the tail block is exactly the log's last 200 lines
+		expect(text).toContain(`Last 200 lines:\n${log.slice(-200).join("\n")}\n`);
+		const lastIn = log[log.length - 200];
+		const firstOut = log[log.length - 201];
+		expect(text).toContain(`\n${lastIn}\n`);
+		expect(text.split("\n")).not.toContain(firstOut);
 		// the summary still shows the first command, which the tail no longer holds
 		expect(text).toContain(`=== check: ${CHECK_CMD} ===`);
 		expect(text).not.toMatch(/^CHECK-OUT$/m);
-		expect(read(join(ws, "task-3-checks.log"))).toMatch(/^LONG-50$/m);
 	});
 
 	it("package copies the ledger's gate-red lines for the task", () => {
@@ -682,9 +686,10 @@ describe("review-package script", () => {
 			"fix",
 			"printf 'FIX-%s\\n' OUT",
 		]);
+		const fixLine = "Fix: gate red — x — y — FIX-GATE";
 		writeFileSync(
 			join(ws, "progress.md"),
-			"# Plan-execution ledger — plan: docs/plan.md\nFinal: gate red — x — y — FINAL-GATE\n",
+			`# Plan-execution ledger — plan: docs/plan.md\nFinal: gate red — x — y — FINAL-GATE\n${fixLine}\nTask 3: gate red — x — y — TASK-GATE\n`,
 		);
 		const text = read(
 			pkgPath(
@@ -700,8 +705,13 @@ describe("review-package script", () => {
 			),
 		);
 		expect(text).toContain("\nFIX-OUT\n=== exit: 0 ===");
+		expect(sectionLines(text, "Gates red before task 1")).toEqual([
+			"",
+			fixLine,
+			"",
+		]);
 		expect(text).not.toContain("FINAL-GATE");
-		expect(text).not.toContain("## Gates red before task 1");
+		expect(text).not.toContain("TASK-GATE");
 	});
 
 	it("refuses a checks package when its log is missing, and --checks with --task", () => {
