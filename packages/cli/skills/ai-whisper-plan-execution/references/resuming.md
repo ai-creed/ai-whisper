@@ -1,0 +1,17 @@
+# Resuming From an Existing Ledger
+
+Part of ai-whisper-plan-execution. Ported from the superpowers project
+(subagent-driven-development v7.0.2, MIT; see LICENSE-superpowers). This
+plan's workspace already has a ledger at
+`<repo-root>/.ai-whisper/plan-execution/<plan-basename>/progress.md`.
+
+If the ledger's first line names your plan file, tasks with a `Task <N>:
+complete` line are DONE — do not re-dispatch them; resume at the first
+task without one. A task whose last line is a fix round is mid-loop:
+resume the loop at the next round. A ledger whose first line names a
+different plan file is another plan's progress: leave it in place and start
+your own, fresh.
+
+A ledger that already has `Baseline:` lines keeps them; do not run the
+baseline again. A check log whose last entry has no `=== exit:` line did not
+finish: run that check again.
