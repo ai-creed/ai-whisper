@@ -92,6 +92,9 @@ describe("ai-whisper-plan-execution SKILL.md", () => {
 		expect(i("references/preflight.md")).toBeGreaterThan(-1);
 		expect(txt).toContain("not optional");
 		expect(txt).toContain("baseline");
+		const baselineRun = "`scripts/run-check PLAN_FILE baseline '<command>'`";
+		expect(i(baselineRun)).toBeGreaterThan(-1);
+		expect(i(baselineRun)).toBeLessThan(i("**Record the starting commit**"));
 		expect(txt).toContain("Build base");
 		expect(i("references/preflight.md")).toBeLessThan(
 			i("**Record the starting commit**"),

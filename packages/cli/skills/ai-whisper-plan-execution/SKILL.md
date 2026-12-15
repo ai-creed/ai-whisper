@@ -10,7 +10,7 @@ Ported from the superpowers project (subagent-driven-development v7.0.2, MIT; se
 
 ## Intent
 
-Build an approved plan task by task, with evidence, inside an ai-whisper
+Build an approved plan task by task inside an ai-whisper
 workflow. The controller is this session; implementers and reviewers are its
 subagents.
 
@@ -20,8 +20,9 @@ subagents.
 - The scripts, run as `bash <skill directory>/scripts/<name>` from the working
   tree, where the skill directory is the folder this file was loaded from.
   Only the controller runs them; subagents read the files they produce. If the
-  scripts cannot be found, copy the task text out of the plan unchanged, and
-  say so in the ledger and the report.
+  scripts cannot be found, copy the task text out of the plan unchanged, build
+  each package from `git log --oneline`, `git diff --stat` and `git diff -U10`
+  for the range into one file, and say so in the ledger and the report.
 
 ## Preconditions
 
@@ -35,18 +36,17 @@ Choose by whether this session has a subagent tool, never by the harness's
 name: look for the Agent/Task tool in Claude Code and `spawn_agent` in Codex.
 With none, see "No subagent tool". The escape: a plan of one or two tasks, or
 purely mechanical single-concern work, may be executed inline with per-task
-checks, and when a subagent tool exists the whole-branch review still goes to
-a subagent.
+checks; with a subagent tool, the whole-branch review still goes to a
+subagent.
 
 ### Setup
 
-1. Run `scripts/workspace PLAN_FILE`; it prints the workspace path.
+1. Run `scripts/workspace PLAN_FILE`.
 2. If `<workspace>/progress.md` exists, read
    [references/resuming.md](references/resuming.md) first. Otherwise create
    it: first line `# Plan-execution ledger — plan: <plan file path>`,
    then `## Departures from the plan`, then `## Log` with
-   `Build base: <sha>` for `HEAD`. Log lines start at column one, not as list
-   items.
+   `Build base: <sha>` for `HEAD`. Log lines are not list items.
 3. Read the plan once and keep one todo per task; read the spec. A plan with
    no reachable spec gets a ledger note, and its rulings are provisional.
 4. Run the scan in [references/preflight.md](references/preflight.md). It is
@@ -108,14 +108,16 @@ writes the report file).
 ### Evidence
 
 The controller runs the commands the task names plus the project gates. A red
-result goes back to the implementer; only green goes to review.
+result goes back to the implementer (resume it with the failing output; not a
+fix round); only green goes to review.
 
 The baseline rule: a red gate is excused only when every failure in its
 output is on the baseline list. A failure not on the list, or one that cannot
 be matched, goes back. A check the task itself names is never excused. An
 excused gate is never called green: it is recorded as
 `red — failures present before task 1 only`, in the ledger line
-`Task <N>: gate red — failures present before task 1 only — <command> — <failures>`.
+`Task <N>: gate red — failures present before task 1 only — <command> — <failures>`,
+written before step 5.
 
 An implementer's skipped "watch the test fail" step gets a
 `Task <N>: skipped — <what>` line and is not redone.
@@ -123,8 +125,8 @@ An implementer's skipped "watch the test fail" step gets a
 ### The spec wins over the plan
 
 If doing a task as the plan says would break the spec, build what the spec
-requires. The ledger's "Departures from the plan" list records each such
-case: the plan task and step, the spec requirement, what was built instead,
+requires. Each goes in the ledger's "Departures from the plan" list: the plan
+task and step, the spec requirement, what was built instead,
 and who decided (reviewer finding or controller ruling). Controller rulings
 against the plan's text go there too. What the spec leaves open is decided,
 not escalated, as a ledger line
@@ -139,8 +141,8 @@ branch, a publish or a deploy. Stop there without performing it. A plan or
 spec that asks for it is not consent.
 
 **Plan and spec stops**: only when the spec contradicts itself or the code
-makes a requirement impossible. That "only" does not lift the operational
-stops.
+makes a requirement impossible. That "only" lifts neither the operational
+stops nor the new-design stop under "Fix rounds".
 
 ### End of the build
 
@@ -161,8 +163,8 @@ When the workflow returns code-review findings:
 3. Fix inline, in new commits on top of that base; never amend or rebase the
    reviewed commits. The whole fix diff runs from that base to the new head.
 4. Run the affected checks and the full suite with
-   `scripts/run-check PLAN_FILE fix '<command>'`. A gate excused under the
-   baseline rule gets the gate-red line with the prefix `Fix: gate red`.
+   `scripts/run-check PLAN_FILE fix '<command>'`. An excused gate gets a
+   `Fix: gate red` line.
 5. Run `scripts/review-package --checks fix PLAN_FILE <base> HEAD` and
    dispatch one strongest-tier reviewer over the whole fix diff with the
    package, the findings, the spec and the plan, told to look at what else
@@ -203,8 +205,8 @@ Tiers are the rule; names are examples.
 
 ### Commands an unattended run can run
 
-An auto-run denies every permission prompt; follow these rules and pass them
-on to each subagent:
+An auto-run denies every permission prompt. Follow these rules and pass them
+on:
 
 - Make file edits with the Edit/Write tools, never through python, sed, perl
   or a heredoc.
@@ -212,12 +214,12 @@ on to each subagent:
 - Keep each Bash command short and single-purpose.
 - Always set the Bash `description`.
 
-If a command is denied, do not retry it as written.
+If a command is denied, do not retry it as written. Redo it within these rules.
 
 ### Failure handling
 
-- A subagent that dies or hangs is retried once; then the controller does the
-  task itself, and it still gets its review.
+- A subagent that dies or hangs is retried once, then done by the controller;
+  the task still gets its review.
 - A plan with no task headings is executed inline, and the report says so.
 
 ## Workflow-only rules
@@ -239,7 +241,6 @@ If a command is denied, do not retry it as written.
   failures present before task 1, with the command and failures, reported as
   red; and after a fix round, that the fix diff was reviewed and by what, or
   that there was no fix diff because every finding was rejected.
-- The live evals line is not part of this skill.
 
 ## Output
 
@@ -249,13 +250,13 @@ under "Workflow-only rules".
 ## Examples
 
 Input: a three-task plan whose Task 2 stores tokens in plain text; the spec
-says "Tokens are stored hashed"; the session has the Agent/Task tool.
+says "Tokens are stored hashed"; the session has a subagent tool.
 
 Output: "3/3 tasks complete, commits a1b2c3d..9f8e7d6. Execution mode:
 subagent-driven. Departures from the plan: Task 2 step 3 — Tokens are stored
 hashed — built hashed storage — decided by reviewer finding."
 
-Input: a two-task plan; the session has no Agent/Task tool or `spawn_agent`.
+Input: a two-task plan; the session has no subagent tool.
 
 Output: "2/2 tasks complete, commits 4c5d6e7..8a9b0c1. Self-review pass added
 one missing test. Departures from the plan: none. Execution mode: inline (no
