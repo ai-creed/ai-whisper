@@ -39,6 +39,10 @@ own problem — fresh eyes and a capability bump in one move. Give the new
 implementer the failure history too: each earlier round's findings and the
 re-review's verdicts.
 
+Every fix message and fix dispatch, in any round, carries the
+operational-stops rule: point the implementer at the "Operational Stops"
+section of [implementer-prompt.md](../implementer-prompt.md).
+
 **Every round, either way:** the implementer fixes, re-runs the tests
 covering the amended code, appends its fix report to the same report file,
 and returns the short contract. Before re-dispatching the reviewer, confirm

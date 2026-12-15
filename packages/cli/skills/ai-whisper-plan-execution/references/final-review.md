@@ -8,7 +8,8 @@ Run the full suite with
 `bash <skill directory>/scripts/run-check PLAN_FILE final '<command>'`.
 A new failure is fixed before the review, by a fix subagent the controller
 dispatches with the failing output, never by the controller itself; then the
-full suite runs again. A failure listed in the baseline is recorded as red,
+full suite runs again. That dispatch carries the operational-stops rule in the
+"Operational Stops" section of [implementer-prompt.md](../implementer-prompt.md). A failure listed in the baseline is recorded as red,
 not as passing.
 
 The final whole-branch review gets a package too: run
@@ -40,6 +41,8 @@ with the complete findings list — not one fixer per finding.
 Per-finding fixers each rebuild context and re-run suites; a real
 session's final-review fix wave cost more than all its tasks combined.
 The fix subagent writes its report to `<workspace>/final-fix-report.md`.
+Its dispatch carries the operational-stops rule, as the new-failure fix
+dispatch does.
 Then run exactly one scoped re-review of the fix wave, in this order, FIX_BASE
 being the head the whole-branch review saw:
 

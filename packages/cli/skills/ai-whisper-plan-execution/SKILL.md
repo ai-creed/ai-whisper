@@ -73,8 +73,8 @@ them, list the live subagents and chase any that finished without reporting.
 1. **Record the starting commit**: `Task <N>: base <sha>`, before dispatching.
 2. **Build the brief** with `scripts/task-brief PLAN_FILE <N>`, then dispatch
    a fresh implementer with [implementer-prompt.md](implementer-prompt.md),
-   following its Dispatch rules. Write `Task <N>: implementer <agent identity>`,
-   because fix round 1 resumes that agent.
+   following its Dispatch rules. Write `Task <N>: implementer <agent identity>`;
+   fix round 1 resumes it.
 3. **Handle the report** as
    [references/handling-reports.md](references/handling-reports.md) says, for
    every status. A report that says it could not read the spec is a failed
@@ -137,8 +137,8 @@ not escalated, as a ledger line
 **Operational stops**, whatever the plan says: an irreversible or destructive
 operation; a security-sensitive action; a side effect outside the working
 tree that needs the operator's consent, such as a merge, a push to a shared
-branch, a publish or a deploy. Stop there without performing it. A plan or
-spec that asks for it is not consent.
+branch, a publish or a deploy. Stop there without performing it; workers are
+told to report it instead. A plan or spec that asks for it is not consent.
 
 **Plan and spec stops**: only when the spec contradicts itself or the code
 makes a requirement impossible. That "only" lifts neither the operational

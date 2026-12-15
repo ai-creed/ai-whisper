@@ -7,6 +7,8 @@ Part of ai-whisper-plan-execution. Ported from the superpowers project
 
 **NEEDS_CONTEXT:** The implementer needs information that wasn't provided. Provide the missing context and re-dispatch.
 
+**BLOCKED on an operational stop:** A BLOCKED report that names an operational stop is not retried, re-dispatched with more context, or done by the controller. You stop under the operational stops in SKILL.md and report the action, the plan task and step that call for it, and the commits so far: inside a workflow as the stop handback, opening `CANNOT PROCEED`, that SKILL.md's "Workflow-only rules" define; outside one by asking the person. Nothing resumes until that is answered.
+
 **BLOCKED:** The implementer cannot complete the task. Assess the blocker:
 1. If it's a context problem, provide more context and re-dispatch with the same model
 2. If the task requires more reasoning, re-dispatch with a more capable model

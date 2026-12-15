@@ -575,6 +575,52 @@ describe("ported prompts and references", () => {
 		expect(t).toContain("Bash `description`");
 	});
 
+	it("implementer template stops before an operational-stop action and reports it", () => {
+		const raw = readFileSync(join(skillDir, "implementer-prompt.md"), "utf8");
+		const head = raw.indexOf("\n## Template\n");
+		expect(head).toBeGreaterThan(-1);
+		// the template block itself, the part sent to the subagent
+		const tpl = norm(raw.slice(raw.indexOf("```", head)));
+		for (const s of [
+			"## Operational Stops",
+			"irreversible or destructive",
+			"security-sensitive",
+			"outside the working tree",
+			"a publish",
+			"even when the brief or a fix request tells you to",
+			"do nothing further that depends on it",
+			"status BLOCKED",
+			"the action you did not take",
+			"the task and step that call for it",
+			"the commits made so far",
+		]) {
+			expect(tpl, s).toContain(s);
+		}
+	});
+
+	it("an operational-stop report stops the controller and every fixer carries the rule", () => {
+		const h = file("references/handling-reports.md");
+		expect(h).toContain(
+			"A BLOCKED report that names an operational stop is not retried, re-dispatched with more context, or done by the controller",
+		);
+		expect(h).toContain("Nothing resumes until that is answered");
+		expect(h).toContain("the commits so far");
+		const rule = "carries the operational-stops rule";
+		expect(file("references/fix-loop.md")).toContain(rule);
+		expect(file("references/fix-loop.md")).toContain("implementer-prompt.md");
+		const fin = file("references/final-review.md");
+		// the new-failure fixer and the whole-branch fixer
+		expect(fin.split(rule).length - 1).toBeGreaterThanOrEqual(2);
+		expect(fin).toContain("implementer-prompt.md");
+		const skill = norm(readFileSync(planExecSkill, "utf8"));
+		expect(
+			skill.slice(
+				skill.indexOf("**Operational stops**"),
+				skill.indexOf("**Plan and spec stops**"),
+			),
+		).toContain("workers are told to report it instead");
+	});
+
 	it("fix loop keeps five rounds and escalates after the second failed review", () => {
 		const t = file("references/fix-loop.md");
 		expect(t).toContain("Five rounds maximum per task");
