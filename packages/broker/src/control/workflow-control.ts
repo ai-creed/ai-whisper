@@ -1030,7 +1030,9 @@ export function createWorkflowControl(deps: WorkflowControlDeps) {
 					// placeholders ({diagnosisPath}/{postmortemPath}/{commitRange}) so a
 					// diagnosis loop points at the artifact and a fix loop at the commit
 					// range. The reviewer findings are appended. The generic prompt below
-					// lacks all of that. SDD sets neither flag, so it falls through.
+					// lacks all of that. The SDD code-review phase sets renderFixTemplateOnFindings;
+					// SDD's spec-refining and plan-writing phases set neither flag, so they
+					// fall through.
 					const ctx = workflow.workflowContext as { commitRange?: string; baseBeforeExecution?: string };
 					const collab = getCollab(db, workflow.collabId);
 					const ralphDir = collab

@@ -222,6 +222,7 @@ The workflow prompt stays authoritative. The handback adds:
 
 - `PLAN_EXECUTION_SKILL_GUIDANCE` is reworded: it no longer says "where your harness supports it", and it tells the builder to list departures from the plan in the handback.
 - The SDD code-review phase's `fix` template gets a pointer to the skill for how to handle the findings (check each, fix, have the fix diff reviewed, CANNOT PROCEED when a fix needs a new design). The pointer goes after the task statement, as the other skill pointers do, and the template keeps its existing no-human and minimum-length wording.
+- The SDD code-review phase sets `renderFixTemplateOnFindings`, so a findings round sends this template with the reviewer findings appended instead of the generic findings wrapper. SDD's other phases keep the generic wrapper.
 - The other workflows' fix templates are not changed.
 
 ### Details settled by the builder check

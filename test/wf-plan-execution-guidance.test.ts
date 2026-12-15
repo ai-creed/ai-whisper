@@ -1,4 +1,7 @@
 import { createHash } from "node:crypto";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 // Direct module-path import (matches existing registry tests; these symbols are
 // NOT on the broker package index).
@@ -12,7 +15,10 @@ import {
 	SPEC_DRIVEN_DEVELOPMENT,
 	WORKFLOW_OPERATOR_CONTROL,
 	getWorkflowDefinition,
+	listWorkflowTypes,
 } from "../packages/broker/src/runtime/workflow-registry.ts";
+import { createBrokerRuntime } from "../packages/broker/src/index.ts";
+import { withHandbackFragment } from "../packages/broker/src/control/handback-fragment.ts";
 
 function phase(def: typeof SPEC_DRIVEN_DEVELOPMENT, name: string) {
 	const p = def.phases.find((ph) => ph.name === name);
@@ -63,10 +69,10 @@ describe("SDD code-review fix template", () => {
 		expect(PLAN_EXECUTION_FIX_ROUND_GUIDANCE).toBe(EXPECTED_POINTER);
 		expect(fix).toBe(EXPECTED_TASK + "\n\n" + EXPECTED_POINTER);
 		// the wording the spec says the template keeps
-		expect(EXPECTED_TASK).toContain(
+		expect(fix).toContain(
 			"This is an autonomous workflow — no human will respond.",
 		);
-		expect(EXPECTED_TASK).toContain(
+		expect(fix).toContain(
 			"your reply must be at least two sentences, well over 100 characters — never hand back only a single word.",
 		);
 	});
@@ -138,13 +144,14 @@ describe("every other workflow template is unchanged", () => {
 		"spec-driven-development/code-review/step:fix",
 	]);
 	const all = new Map<string, string>();
-	for (const def of [
+	const definitions = [
 		SPEC_DRIVEN_DEVELOPMENT,
 		RALPH_LOOP,
 		COMPLEX_BUG_FIXING,
 		DELIBERATION,
 		QUICK_TASK,
-	]) {
+	];
+	for (const def of definitions) {
 		for (const p of def.phases) {
 			const base = `${def.type}/${p.name}`;
 			all.set(`${base}/kickoff`, p.kickoffTemplate);
@@ -160,6 +167,15 @@ describe("every other workflow template is unchanged", () => {
 		.filter(([k]) => !CHANGED.has(k))
 		.sort(([a], [b]) => (a < b ? -1 : 1));
 
+	it("this test covers every workflow the registry lists", () => {
+		// The registry's own type list must equal this list, so a new workflow
+		// cannot slip past the digest.
+		expect(definitions.length).toBe(5);
+		expect(listWorkflowTypes().sort()).toEqual(
+			definitions.map((d) => d.type).sort(),
+		);
+	});
+
 	it("every other template is byte-identical to its pre-change text", () => {
 		for (const k of CHANGED) expect(all.has(k), k).toBe(true);
 		expect(all.size).toBe(49);
@@ -173,4 +189,200 @@ describe("every other workflow template is unchanged", () => {
 	it.each(others)("no other template names the skill (%s)", (_key, tmpl) => {
 		expect(tmpl).not.toContain("ai-whisper-plan-execution");
 	});
+});
+
+// ---------------------------------------------------------------------------
+// Control path: a `findings` verdict really sends the SDD code-review fix
+// template. Broker harness mirrors test/complex-bug-fixing-control.test.ts.
+// ---------------------------------------------------------------------------
+
+const COLLAB_ID = "collab_sdd_fix";
+const WS_ROOT = "/tmp/sdd-fix-ws";
+const NOW = "2026-05-24T00:00:00.000Z";
+
+function makeBroker() {
+	const dir = mkdtempSync(join(tmpdir(), "aiw-sdd-fix-"));
+	return createBrokerRuntime({
+		sqlitePath: join(dir, "x.sqlite"),
+		host: "127.0.0.1",
+		port: 4732,
+		runWorkflowDriver: false,
+		runDiagnosticsSweep: false,
+		runDaemonHeartbeat: false,
+		runBrokerDaemonSweep: false,
+	});
+}
+
+function seedSddWorkflow(broker: ReturnType<typeof makeBroker>) {
+	broker.control.startCollab({
+		collabId: COLLAB_ID,
+		workspaceRoot: WS_ROOT,
+		displayName: "sdd",
+		orchestratorEnabled: true,
+		orchestratorMaxRounds: 5,
+		now: NOW,
+	});
+	for (const agent of ["codex", "claude"] as const) {
+		broker.control.setSessionBinding({
+			collabId: COLLAB_ID,
+			agentType: agent,
+			sessionId: `session_${agent}_sdd`,
+			bindingSource: "adopted",
+			now: NOW,
+		});
+	}
+	return broker.control.createWorkflow({
+		collabId: COLLAB_ID,
+		workflowType: "spec-driven-development",
+		specPath: `${WS_ROOT}/spec.md`,
+		roleBindings: { implementer: "claude", reviewer: "codex" },
+		now: NOW,
+	}).workflowId;
+}
+
+function verdict(
+	broker: ReturnType<typeof makeBroker>,
+	handoffId: string,
+	v: "approve" | "delivered" | "execution-pass",
+	extra: Record<string, unknown> = {},
+) {
+	broker.control.applyOrchestratorVerdict({
+		handoffId,
+		verdict: v,
+		confidence: 0.9,
+		reason: "ok",
+		now: NOW,
+		...extra,
+	});
+}
+
+function latestHandoff(
+	broker: ReturnType<typeof makeBroker>,
+	workflowId: string,
+	step: string,
+): string {
+	const row = broker.db
+		.prepare(
+			"SELECT handoff_id FROM relay_handoff WHERE workflow_id = ? AND handoff_step = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+		)
+		.get(workflowId, step) as { handoff_id: string };
+	return row.handoff_id;
+}
+
+/** Drive the SDD workflow through the real control path up to the review
+ *  handoff of `target`. plan-writing's approve carries the workspace HEAD,
+ *  which the plan-execution kickoff anchors as baseBeforeExecution. */
+function driveSddTo(
+	broker: ReturnType<typeof makeBroker>,
+	workflowId: string,
+	target: "spec-refining" | "plan-writing" | "code-review",
+): string {
+	const specReview = broker.control.beginPhaseRun({
+		workflowId,
+		phaseIndex: 0,
+		phaseName: "spec-refining",
+		initialHandoffStep: "review",
+		kickoffText: "Review the spec.",
+		sender: "claude",
+		target: "codex",
+		maxRounds: 5,
+		now: NOW,
+	}).handoffId;
+	if (target === "spec-refining") return specReview;
+	verdict(broker, specReview, "approve");
+	verdict(broker, latestHandoff(broker, workflowId, "implement"), "delivered");
+	const planReview = latestHandoff(broker, workflowId, "review");
+	if (target === "plan-writing") return planReview;
+	verdict(broker, planReview, "approve", { workspaceHeadSha: "deadbeef" });
+	verdict(
+		broker,
+		latestHandoff(broker, workflowId, "execute"),
+		"execution-pass",
+		{
+			extractedCommitShas: ["abc1234"],
+		},
+	);
+	return latestHandoff(broker, workflowId, "review");
+}
+
+function sendFindings(
+	broker: ReturnType<typeof makeBroker>,
+	handoffId: string,
+	text: string,
+) {
+	broker.db
+		.prepare("UPDATE relay_handoff SET handback_text = ? WHERE handoff_id = ?")
+		.run("Findings.", handoffId);
+	broker.control.applyOrchestratorVerdict({
+		handoffId,
+		verdict: "findings",
+		confidence: 0.9,
+		reason: "needs work",
+		followUpMessage: text,
+		now: NOW,
+	});
+}
+
+function latestFixRequest(
+	broker: ReturnType<typeof makeBroker>,
+	workflowId: string,
+): string {
+	const row = broker.db
+		.prepare(
+			"SELECT request_text FROM relay_handoff WHERE workflow_id = ? AND handoff_step = 'fix' ORDER BY created_at DESC, rowid DESC LIMIT 1",
+		)
+		.get(workflowId) as { request_text: string };
+	return row.request_text;
+}
+
+describe("SDD findings round through workflow-control", () => {
+	const GENERIC = "Apply the following reviewer findings now";
+
+	it("code-review findings send the fix template with the live range and findings", async () => {
+		const broker = makeBroker();
+		try {
+			const workflowId = seedSddWorkflow(broker);
+			const reviewId = driveSddTo(broker, workflowId, "code-review");
+			sendFindings(broker, reviewId, "Fix the null check in parse().");
+
+			const text = latestFixRequest(broker, workflowId);
+			const fixTemplate = phase(SPEC_DRIVEN_DEVELOPMENT, "code-review")
+				.stepTemplates.fix;
+			expect(
+				text.startsWith(
+					(fixTemplate ?? "").replace("{commitRange}", "deadbeef..HEAD"),
+				),
+			).toBe(true);
+			expect(text).toContain(PLAN_EXECUTION_FIX_ROUND_GUIDANCE);
+			// The findings close the request body; the broker then appends the
+			// handback fragment to every handoff it creates.
+			const body =
+				(fixTemplate ?? "").replace("{commitRange}", "deadbeef..HEAD") +
+				"\n\nReviewer findings:\nFix the null check in parse().";
+			expect(text).toBe(
+				withHandbackFragment(body, latestHandoff(broker, workflowId, "fix")),
+			);
+			expect(text).not.toContain(GENERIC);
+			expect(text).not.toContain("{commitRange}");
+		} finally {
+			await broker.stop();
+		}
+	});
+
+	it.each(["spec-refining", "plan-writing"] as const)(
+		"%s findings keep the generic wrapper",
+		async (name) => {
+			const broker = makeBroker();
+			try {
+				const workflowId = seedSddWorkflow(broker);
+				const reviewId = driveSddTo(broker, workflowId, name);
+				sendFindings(broker, reviewId, "Tighten it.");
+				const text = latestFixRequest(broker, workflowId);
+				expect(text.startsWith(GENERIC)).toBe(true);
+				expect(text).not.toContain("ai-whisper-plan-execution");
+			} finally {
+				await broker.stop();
+			}
+		},
+	);
 });

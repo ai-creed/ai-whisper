@@ -59,7 +59,9 @@ export interface PhaseConfig {
 	 *  (with the bugfix placeholders + appended reviewer findings) instead of the
 	 *  generic findings wrapper. Without it, non-ralph fix steps use the generic
 	 *  wrapper and the phase's fix template would be dead code. Opt-in and additive
-	 *  — SDD/ralph never set it, so their findings→fix behavior is unchanged. */
+	 *  — the SDD code-review phase sets it (so its fix template reaches the
+	 *  implementer); SDD's spec-refining and plan-writing phases do not and keep
+	 *  the generic wrapper. */
 	renderFixTemplateOnFindings?: boolean;
 }
 
@@ -355,6 +357,7 @@ export const SPEC_DRIVEN_DEVELOPMENT: WorkflowDefinition = {
 			reviewMode: "acceptance-review",
 			evaluatorPromptKey: "review-loop",
 			artifactOut: { kind: "commit-range" },
+			renderFixTemplateOnFindings: true,
 		},
 	],
 };
