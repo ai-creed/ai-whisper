@@ -351,7 +351,7 @@ export const SPEC_DRIVEN_DEVELOPMENT: WorkflowDefinition = {
 			stepTemplates: {
 				review: SDD_CODE_REVIEW,
 				fix:
-					"Apply the reviewer's findings to commits {commitRange} now (add new commits on top; do not amend or rebase the reviewed commits). This is an autonomous workflow — no human will respond. Do the work yourself and hand back the updated commit SHAs and verification output; never ask for confirmation, permission, or clarification. End your handback with a 1-2 sentence summary of what you changed; your reply must be at least two sentences, well over 100 characters — never hand back only a single word.\n\n" +
+					"Apply the reviewer's findings to commits {commitRange} now (add new commits on top; do not amend or rebase the reviewed commits). The plan is {planPath}; the spec is {specPath}. This is an autonomous workflow — no human will respond. Do the work yourself and hand back the updated commit SHAs and verification output; never ask for confirmation, permission, or clarification. End your handback with a 1-2 sentence summary of what you changed; your reply must be at least two sentences, well over 100 characters — never hand back only a single word.\n\n" +
 					PLAN_EXECUTION_FIX_ROUND_GUIDANCE,
 			},
 			reviewMode: "acceptance-review",

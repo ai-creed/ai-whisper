@@ -63,7 +63,7 @@ describe("SDD code-review fix template", () => {
 	const EXPECTED_POINTER =
 		"Use the ai-whisper-plan-execution skill's fix-round section for HOW to handle these findings: check each one against the code, fix it in new commits on top of the reviewed head, run the affected checks and the full suite, and have the whole fix diff reviewed before you hand back. If a fix needs a new design that neither the plan nor the spec covers, hand back that you CANNOT PROCEED and say what design question is open. The handback contract above remains authoritative.";
 	const EXPECTED_TASK =
-		"Apply the reviewer's findings to commits {commitRange} now (add new commits on top; do not amend or rebase the reviewed commits). This is an autonomous workflow — no human will respond. Do the work yourself and hand back the updated commit SHAs and verification output; never ask for confirmation, permission, or clarification. End your handback with a 1-2 sentence summary of what you changed; your reply must be at least two sentences, well over 100 characters — never hand back only a single word.";
+		"Apply the reviewer's findings to commits {commitRange} now (add new commits on top; do not amend or rebase the reviewed commits). The plan is {planPath}; the spec is {specPath}. This is an autonomous workflow — no human will respond. Do the work yourself and hand back the updated commit SHAs and verification output; never ask for confirmation, permission, or clarification. End your handback with a 1-2 sentence summary of what you changed; your reply must be at least two sentences, well over 100 characters — never hand back only a single word.";
 
 	it("SDD code-review fix template carries the fix-round pointer after the task statement", () => {
 		expect(PLAN_EXECUTION_FIX_ROUND_GUIDANCE).toBe(EXPECTED_POINTER);
@@ -346,24 +346,24 @@ describe("SDD findings round through workflow-control", () => {
 			sendFindings(broker, reviewId, "Fix the null check in parse().");
 
 			const text = latestFixRequest(broker, workflowId);
-			const fixTemplate = phase(SPEC_DRIVEN_DEVELOPMENT, "code-review")
-				.stepTemplates.fix;
-			expect(
-				text.startsWith(
-					(fixTemplate ?? "").replace("{commitRange}", "deadbeef..HEAD"),
-				),
-			).toBe(true);
+			// The template as the renderer fills it: the live range, and the
+			// plan and spec paths of this workflow (the spec is not named
+			// *-design.md, so the plan is its .plan.md sibling).
+			const rendered =
+				"Apply the reviewer's findings to commits deadbeef..HEAD now (add new commits on top; do not amend or rebase the reviewed commits). The plan is /tmp/sdd-fix-ws/spec.plan.md; the spec is /tmp/sdd-fix-ws/spec.md. This is an autonomous workflow — no human will respond. Do the work yourself and hand back the updated commit SHAs and verification output; never ask for confirmation, permission, or clarification. End your handback with a 1-2 sentence summary of what you changed; your reply must be at least two sentences, well over 100 characters — never hand back only a single word.\n\n" +
+				PLAN_EXECUTION_FIX_ROUND_GUIDANCE;
+			expect(text.startsWith(rendered)).toBe(true);
 			expect(text).toContain(PLAN_EXECUTION_FIX_ROUND_GUIDANCE);
 			// The findings close the request body; the broker then appends the
 			// handback fragment to every handoff it creates.
 			const body =
-				(fixTemplate ?? "").replace("{commitRange}", "deadbeef..HEAD") +
-				"\n\nReviewer findings:\nFix the null check in parse().";
+				rendered + "\n\nReviewer findings:\nFix the null check in parse().";
 			expect(text).toBe(
 				withHandbackFragment(body, latestHandoff(broker, workflowId, "fix")),
 			);
 			expect(text).not.toContain(GENERIC);
-			expect(text).not.toContain("{commitRange}");
+			for (const p of ["{commitRange}", "{planPath}", "{specPath}"])
+				expect(text).not.toContain(p);
 		} finally {
 			await broker.stop();
 		}
