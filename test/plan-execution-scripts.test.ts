@@ -167,6 +167,12 @@ function taskText(plan: string, id: string, nextId: string): string {
 	const end = plan.indexOf(`### Task ${nextId}\n`);
 	return plan.slice(start, end);
 }
+/** A repo whose docs/plan.md holds the given text. */
+function planRepo(text: string): string {
+	const repo = makeRepo();
+	writeFileSync(join(repo, "docs/plan.md"), text);
+	return repo;
+}
 
 describe("task-brief script", () => {
 	const plan = read(join(fixtures, "new-format-plan.md"));
@@ -287,6 +293,75 @@ describe("task-brief script", () => {
 		const { r, out } = brief(makeRepo("broken-fence-plan.md"), "1");
 		expect(r.status).toBe(4);
 		expect(existsSync(out)).toBe(false);
+	});
+
+	it("a closed tilde fence keeps a task-like heading inside the task", () => {
+		const tilde = plan.replace(/^```/gm, "~~~");
+		expect(tilde).toContain("~~~ts\n### Task 99");
+		const { r, text } = brief(planRepo(tilde), "3");
+		expect(r.status).toBe(0);
+		expect(text.startsWith(taskText(tilde, "3", "3b"))).toBe(true);
+		expect(text).toContain('const trailing = "two spaces follow";  \n~~~\n');
+	});
+
+	const T2 = "\n### Task 2\n\nB2\n";
+	it.each([
+		["a closed fence indented two spaces", "  ```ts\n### Task 99\n  ```\n"],
+		[
+			"a longer fence around a shorter one",
+			"````md\n```\n### Task 99\n```\n````\n",
+		],
+		["a tilde fence around backticks", "~~~\n```\n### Task 99\n~~~\n"],
+		["a closing fence with trailing spaces", "```\n### Task 99\n```  \n"],
+	])("%s hides its heading and ends before the next task", (_n, fence) => {
+		const text = `### Task 1\n\nB1\n\n${fence}\nAFTER-FENCE\n${T2}`;
+		const r = brief(planRepo(text), "1");
+		expect(r.r.status).toBe(0);
+		// line 1 is the notice for the sections this small plan lacks
+		const rest = r.text.slice(r.text.indexOf("\n") + 1);
+		expect(rest.startsWith(`${text.slice(0, text.indexOf(T2) + 1)}---\n`)).toBe(
+			true,
+		);
+		expect(r.text).not.toContain("B2");
+	});
+
+	it.each([
+		["an unclosed tilde fence", "~~~ts\nopen\n"],
+		["an unclosed fence indented two spaces", "  ```ts\nopen\n"],
+		["a fence closed only by a shorter one", "````\nopen\n```\n"],
+		["a fence closed only by the other character", "```\nopen\n~~~\n"],
+	])("%s that hides a heading is refused", (_n, fence) => {
+		const { r, out } = brief(
+			planRepo(`### Task 1\n\nB1\n\n${fence}${T2}`),
+			"1",
+		);
+		expect(r.status).toBe(4);
+		expect(existsSync(out)).toBe(false);
+	});
+
+	it.each([
+		["indented four spaces", "    ```\n"],
+		["a backtick info string with a backtick", "``` a`b\n"],
+	])("a line %s opens no fence", (_n, line) => {
+		const r = brief(planRepo(`### Task 1\n\nB1\n\n${line}${T2}`), "1");
+		expect(r.r.status).toBe(0);
+		expect(r.text).toContain(line);
+		expect(r.text).not.toContain("B2");
+	});
+
+	it("section and spec lookups skip tilde-fenced samples", () => {
+		const text = plan
+			.replace(
+				"**Spec:** `docs/spec.md`",
+				"~~~md\n**Spec:** fake.md\n## Plan decisions\n- Task 3 FAKE-DEC\n~~~\n\n**Spec:** `docs/spec.md`",
+			)
+			.replace(/## Plan decisions\n\n[^]*?\n---\n/, "---\n");
+		expect(text).toContain("FAKE-DEC");
+		const { r, text: b } = brief(planRepo(text), "3");
+		expect(r.status).toBe(0);
+		expect(b.split("\n")[0]).toBe("> Plan sections not found: Plan decisions");
+		expect(b).toContain("Path: docs/spec.md");
+		expect(b).not.toContain("FAKE-DEC");
 	});
 
 	it("unknown task and missing task argument fail", () => {
