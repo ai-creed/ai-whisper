@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import {
+	chmodSync,
 	copyFileSync,
 	existsSync,
 	lstatSync,
@@ -61,11 +62,13 @@ export function run(
 	args: string[],
 	cwd?: string,
 	input?: string,
+	timeout?: number,
 ): { status: number; stdout: string; stderr: string } {
 	const r = spawnSync("bash", [join(scriptsDir, script), ...args], {
 		cwd,
 		input,
 		encoding: "utf8",
+		timeout,
 	});
 	return {
 		status: r.status ?? -1,
@@ -113,6 +116,29 @@ describe("workspace script", () => {
 		expect(run("workspace", ["-C", repo, "docs/plan.md"]).stdout.trim()).toBe(
 			a,
 		);
+	});
+
+	it("stops with one message when every workspace name is taken", () => {
+		const repo = makeRepo();
+		const base = join(repo, ".ai-whisper", "plan-execution");
+		const names = ["plan", "plan-docs"];
+		for (let n = 2; n <= 99; n++) names.push(`plan-docs-${n}`);
+		for (const name of names) {
+			mkdirSync(join(base, name), { recursive: true });
+			writeFileSync(join(base, name, "plan-path"), "elsewhere/plan.md\n");
+		}
+		const r = run(
+			"workspace",
+			["-C", repo, "docs/plan.md"],
+			undefined,
+			undefined,
+			5000,
+		);
+		expect(r.status).toBe(1);
+		expect(r.stderr.trim()).toBe(
+			`workspace: no free workspace name for docs/plan.md under ${base}`,
+		);
+		expect(existsSync(join(base, "plan-docs-100"))).toBe(false);
 	});
 
 	it("fails outside a git working tree and on a missing plan", () => {
@@ -434,6 +460,76 @@ describe("run-check script", () => {
 		expect(read(join(ws, "task-3-checks.log"))).toBe(
 			"=== check: cat; echo READ-DONE ===\nREAD-DONE\n=== exit: 0 ===\n",
 		);
+	});
+
+	it("a workspace that cannot be created is one prompt setup error", () => {
+		const repo = makeRepo();
+		const base = git(repo, "rev-parse", "HEAD").trim();
+		git(repo, "commit", "-q", "--allow-empty", "-m", "task");
+		writeFileSync(join(repo, ".ai-whisper"), "a file, not a directory\n");
+		const started = Date.now();
+		const calls: [string, string[], number][] = [
+			["workspace", ["docs/plan.md"], 1],
+			["run-check", ["docs/plan.md", "final", "touch RAN"], 125],
+			["task-brief", ["docs/plan.md", "3"], 2],
+			["review-package", ["docs/plan.md", base, "HEAD"], 2],
+		];
+		for (const [script, args, code] of calls) {
+			const r = run(script, ["-C", repo, ...args], undefined, undefined, 3000);
+			expect(r.status, script).toBe(code);
+			expect(r.stderr, script).toContain(
+				"workspace: cannot create the workspace directory",
+			);
+			expect(r.stderr.trim().split("\n").length, script).toBeLessThanOrEqual(2);
+		}
+		expect(Date.now() - started).toBeLessThan(8000);
+		expect(existsSync(join(repo, "RAN"))).toBe(false);
+	});
+
+	it("a log that cannot be written is a setup error, before or after the command", () => {
+		const { repo, ws } = taskRepo();
+		const log = join(ws, "task-3-checks.log");
+		mkdirSync(log);
+		const before = run("run-check", [
+			"-C",
+			repo,
+			"docs/plan.md",
+			"3",
+			"touch RAN",
+		]);
+		expect(before.status).toBe(125);
+		expect(before.stderr).toContain("run-check:");
+		expect(existsSync(join(repo, "RAN"))).toBe(false);
+		rmSync(log, { recursive: true });
+		// the command runs and exits 0, but its result cannot be appended
+		const after = run("run-check", [
+			"-C",
+			repo,
+			"docs/plan.md",
+			"3",
+			`rm -f '${log}'; mkdir '${log}'; touch RAN`,
+		]);
+		expect(after.status).toBe(125);
+		expect(after.stderr).toMatch(/run-check: .*exited 0.*not saved/);
+		expect(existsSync(join(repo, "RAN"))).toBe(true);
+	});
+
+	it("a workspace with no room for a temporary file is a setup error", () => {
+		const { repo, ws } = taskRepo();
+		chmodSync(ws, 0o555);
+		try {
+			const r = run("run-check", [
+				"-C",
+				repo,
+				"docs/plan.md",
+				"3",
+				"touch RAN",
+			]);
+			expect(r.status).toBe(125);
+			expect(existsSync(join(repo, "RAN"))).toBe(false);
+		} finally {
+			chmodSync(ws, 0o755);
+		}
 	});
 });
 

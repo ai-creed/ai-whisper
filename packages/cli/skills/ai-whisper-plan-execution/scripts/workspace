@@ -36,6 +36,9 @@
 # cannot allowlist because DIR differs on every run.
 #
 # Usage: workspace [-C DIR] PLAN_FILE
+# Exit codes: 2 usage, a missing plan or no git working tree; 1 a filesystem
+# failure (a workspace directory or marker that cannot be created or read)
+# or no free workspace name, with one message and no retry.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -77,15 +80,27 @@ case "$plan_abs" in
   *)         plan_id=$plan_abs ;;
 esac
 
+# A filesystem failure is not a collision: trying the next name could only
+# fail the same way, so stop at once.
+die() {
+  echo "workspace: $1" >&2
+  exit 1
+}
+
 # True when the workspace at $1 is (or becomes) this plan's: an existing
 # marker must name this plan; a missing marker means a new workspace or a
 # pre-marker legacy one, and either way the plan claims it by writing one.
+# False only when the directory belongs to another plan. Called as an if
+# condition, where set -e is off, so every failure exits by hand.
 owns() {
+  local marker
   if [ -e "$1/plan-path" ]; then
-    [ "$(cat "$1/plan-path")" = "$plan_id" ]
+    marker=$(cat "$1/plan-path" 2>/dev/null) || die "cannot read $1/plan-path"
+    [ "$marker" = "$plan_id" ] || return 1
   else
-    mkdir -p "$1"
-    printf '%s\n' "$plan_id" > "$1/plan-path"
+    mkdir -p "$1" 2>/dev/null || die "cannot create the workspace directory $1"
+    printf '%s\n' "$plan_id" 2>/dev/null > "$1/plan-path" \
+      || die "cannot write $1/plan-path"
   fi
 }
 
@@ -95,7 +110,10 @@ if ! owns "$dir"; then
   dir="$base/$slug-$parent"
   if ! owns "$dir"; then
     n=2
-    while ! owns "$base/$slug-$parent-$n"; do n=$((n + 1)); done
+    while ! owns "$base/$slug-$parent-$n"; do
+      n=$((n + 1))
+      [ "$n" -le 99 ] || die "no free workspace name for $plan_id under $base"
+    done
     dir="$base/$slug-$parent-$n"
   fi
 fi

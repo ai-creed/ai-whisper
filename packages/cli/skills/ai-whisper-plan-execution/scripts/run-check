@@ -16,9 +16,14 @@
 # input is /dev/null.
 # Prints one line: check exit <code>: <COMMAND_LINE> (log: <path>)
 #
-# Exit codes: the command's exit code; 125 for a usage error, a missing plan,
-# a bad label or a workspace failure, with nothing appended. -C DIR runs as if
-# started in DIR, as in the workspace script.
+# Exit codes: the command's exit code, once its output and exit line are in
+# the log; 125 for a usage error, a missing plan, a bad label or a workspace
+# failure (nothing appended), and for a failure of this script's own steps:
+# a temporary file or a check line it cannot write (the command is not run),
+# or output and exit line it cannot append after the command ran. In that
+# last case the command's code is in the message, not the exit code: its
+# result was not saved as evidence. -C DIR runs as if started in DIR, as in
+# the workspace script.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -62,9 +67,15 @@ esac
 # The check line goes to the log before the command runs, so a run that is
 # interrupted leaves it with no exit line. The output goes to a temporary file
 # first and is appended with the exit line once the command ends.
-tmp=$(mktemp "$dir/.run-check.XXXXXX")
+setup_error() {
+  echo "run-check: $1" >&2
+  exit 125
+}
+tmp=$(mktemp "$dir/.run-check.XXXXXX" 2>/dev/null) \
+  || setup_error "cannot create a temporary file in $dir; the command was not run"
 trap 'rm -f "$tmp"' EXIT
-printf '=== check: %s ===\n' "$cmd" >> "$log"
+printf '=== check: %s ===\n' "$cmd" 2>/dev/null >> "$log" \
+  || setup_error "cannot append to $log; the command was not run"
 
 # Standard input is closed, so a command that prompts cannot hang the run.
 # The status is taken without set -e ending the script on a red check.
@@ -77,7 +88,8 @@ bash -c "$cmd" < /dev/null > "$tmp" 2>&1 || code=$?
   # command substitution drops it, so a non-empty result means no final newline.
   if [ -s "$tmp" ] && [ -n "$(tail -c 1 "$tmp")" ]; then echo; fi
   printf '=== exit: %s ===\n' "$code"
-} >> "$log"
+} 2>/dev/null >> "$log" \
+  || setup_error "the command exited $code, but its result could not be appended to $log, so it is not saved"
 
 echo "check exit $code: $cmd (log: $log)"
 exit "$code"

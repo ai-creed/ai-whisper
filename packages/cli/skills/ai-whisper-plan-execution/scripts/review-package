@@ -33,7 +33,7 @@
 #
 # Exit codes: 2 bad arguments or refs (including --task with --checks, and
 # an OUTFILE that is the plan, its spec, the check log, the report or the
-# ledger); 3 HEAD
+# ledger, and a workspace failure); 3 HEAD
 # is not a descendant of BASE, or the range is empty; 5 required evidence is
 # missing (with --task, the check log or the report; with --checks, its log).
 # Every refusal happens before the package is written, which is built in a
@@ -96,7 +96,7 @@ git -C "$repo" rev-parse --verify --quiet "$head" >/dev/null || { echo "bad HEAD
 git -C "$repo" merge-base --is-ancestor "$base" "$head" || { echo "HEAD is not a descendant of BASE: ${base}..${head}" >&2; exit 3; }
 [ "$(git -C "$repo" rev-list --count "${base}..${head}")" -gt 0 ] || { echo "empty commit range: ${base}..${head}" >&2; exit 3; }
 
-dir=$("${BASH:-bash}" "$here/workspace" "$plan")
+dir=$("${BASH:-bash}" "$here/workspace" "$plan") || exit 2
 
 # Evidence guards (exit 5): a package without the controller's output or the
 # implementer's report would let the reviewer judge on assertions.
