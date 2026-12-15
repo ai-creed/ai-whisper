@@ -1,4 +1,5 @@
 import {
+	chmodSync,
 	copyFileSync,
 	existsSync,
 	mkdirSync,
@@ -263,6 +264,12 @@ describe("workspace ledger ownership", () => {
 	const title = (p: string) => `# Plan-execution ledger — plan: ${p}`;
 	const named = (p: string): Case => ({ title: () => title(p) });
 	const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	/** A repo at parent/repo, with another docs/plan.md in parent, outside it. */
+	const outsideDocsPlan = (parent: string) => {
+		mkdirSync(join(parent, "docs"));
+		writeFileSync(join(parent, "docs/plan.md"), "# outside the repo\n");
+		return join(parent, "repo");
+	};
 
 	const FOREIGN: [string, Case][] = [
 		["old/docs/plan.md", named("old/docs/plan.md")],
@@ -294,6 +301,42 @@ describe("workspace ledger ownership", () => {
 			{
 				plan: "sub/docs/plan.md",
 				title: () => title("docs/plan.md"),
+				marker: false,
+			},
+		],
+		// From sub/ the same name resolves to the plan too, but also to the
+		// root's docs/plan.md: ambiguous, so nothing vouches for adopting it.
+		[
+			"docs/plan.md, for plan sub/docs/plan.md, run from sub/",
+			{
+				plan: "sub/docs/plan.md",
+				title: () => title("docs/plan.md"),
+				cwd: (repo) => [join(repo, "sub"), "docs/plan.md"],
+				marker: false,
+			},
+		],
+		[
+			"docs/plan.md from a subdirectory with its own docs/",
+			{
+				title: () => title("docs/plan.md"),
+				cwd: (repo) => [join(repo, "sub"), "../docs/plan.md"],
+				marker: false,
+			},
+		],
+		// ../docs/plan.md exists outside the repo; dropping ../ must not alias
+		// it to the plan without a marker.
+		[
+			"../docs/plan.md, which exists outside the repo",
+			{
+				at: outsideDocsPlan,
+				title: () => title("../docs/plan.md"),
+				marker: false,
+			},
+		],
+		[
+			"a path from the repo's parent that exists nowhere (rule 5)",
+			{
+				title: (repo) => title(`${repo.split("/").pop()}/docs/plan.md`),
 				marker: false,
 			},
 		],
@@ -337,6 +380,15 @@ describe("workspace ledger ownership", () => {
 			{
 				title: () => title("docs/plan.md"),
 				cwd: (repo) => [join(repo, "sub"), "../docs/plan.md"],
+				marker: true,
+			},
+		],
+		[
+			"../docs/plan.md, which exists outside the repo",
+			{
+				at: outsideDocsPlan,
+				title: () => title("../docs/plan.md"),
+				marker: true,
 			},
 		],
 		[
@@ -407,6 +459,7 @@ describe("workspace ledger ownership", () => {
 			"a path from the repo's parent that exists nowhere (rule 5)",
 			{
 				title: (repo) => title(`${repo.split("/").pop()}/docs/plan.md`),
+				marker: true,
 			},
 		],
 		// The marker says this directory is the plan's, so the ledger may name
@@ -504,4 +557,95 @@ describe("workspace ledger ownership", () => {
 		rmSync(join(t.ws, "plan-path"));
 		expect(owner()).toBe("foreign docs/plan.md\n");
 	});
+
+	it("an unmarked root-plan workspace is foreign to sub/docs/plan.md from every directory", () => {
+		const repo = makeRepo(undefined, undefined, {
+			"sub/docs/plan.md": "# the sub plan\n",
+		});
+		const base = join(repo, ".ai-whisper", "plan-execution");
+		const rootWs = join(base, "plan");
+		mkdirSync(rootWs, { recursive: true });
+		writeFileSync(
+			join(rootWs, "progress.md"),
+			`${title("docs/plan.md")}\nFinal: gate red — x — y — FOREIGN-EXEMPTION\n`,
+		);
+		const snapshot = () =>
+			readdirSync(rootWs)
+				.sort()
+				.map((f) => [f, read(join(rootWs, f))]);
+		const before = snapshot();
+		const sub = join(repo, "sub");
+		const ledger = join(rootWs, "progress.md");
+		const ownerFromRoot = run("workspace", [
+			"-C",
+			repo,
+			"--ledger-owner",
+			"sub/docs/plan.md",
+			ledger,
+		]);
+		const ownerFromSub = run("workspace", [
+			"-C",
+			sub,
+			"--ledger-owner",
+			"docs/plan.md",
+			ledger,
+		]);
+		expect(ownerFromRoot.stdout).toBe("foreign docs/plan.md\n");
+		expect(ownerFromSub.stdout).toBe("foreign docs/plan.md\n");
+		const skip = `workspace: skipping ${rootWs}: its ledger names another plan (docs/plan.md)\n`;
+		for (const r of [
+			run("workspace", ["-C", repo, "sub/docs/plan.md"]),
+			run("workspace", ["docs/plan.md"], sub),
+			run("workspace", ["-C", sub, "docs/plan.md"]),
+		]) {
+			expect(r.status).toBe(0);
+			expect(r.stdout.trim()).toBe(join(base, "plan-docs"));
+			expect(r.stderr).toBe(skip);
+		}
+		expect(snapshot()).toEqual(before);
+		git(repo, "commit", "-q", "--allow-empty", "-m", "task");
+		expect(
+			run("run-check", ["-C", sub, "docs/plan.md", "final", "true"]).status,
+		).toBe(0);
+		const p = run("review-package", [
+			"-C",
+			sub,
+			"--checks",
+			"final",
+			"docs/plan.md",
+			"HEAD~1",
+			"HEAD",
+		]);
+		expect(p.status).toBe(0);
+		expect(read(pkgPath(p.stdout))).not.toContain("FOREIGN-EXEMPTION");
+		expect(snapshot()).toEqual(before);
+	});
+
+	// File modes do not bind root, so the ledger stays readable there.
+	it.skipIf(process.getuid?.() === 0)(
+		"a ledger that cannot be read stops workspace with one message",
+		() => {
+			const repo = makeRepo();
+			const ws = workspaceOf(repo);
+			const ledger = join(ws, "progress.md");
+			writeFileSync(ledger, `${title("docs/plan.md")}\n`);
+			chmodSync(ledger, 0o000);
+			try {
+				const r = run("workspace", ["-C", repo, "docs/plan.md"]);
+				expect(r.status).toBe(1);
+				expect(r.stderr).toBe(`workspace: cannot read ${ledger}\n`);
+				const o = run("workspace", [
+					"-C",
+					repo,
+					"--ledger-owner",
+					"docs/plan.md",
+					ledger,
+				]);
+				expect(o.status).toBe(1);
+				expect(o.stdout).toBe("");
+			} finally {
+				chmodSync(ledger, 0o644);
+			}
+		},
+	);
 });

@@ -18,14 +18,16 @@
 # plan's when its ledger's first line names a different plan, whatever its
 # marker says, so a foreign ledger is never adopted; each skip because of a
 # ledger is one line on stderr (a skip because the marker names another plan
-# is the ordinary basename collision and stays silent). Where a ledger's
-# relative path could mean the plan or another file, the marker decides: in a
-# directory whose marker names this plan the path is also read relative to
-# each directory between the plan and the repository root; with no marker it
-# is not, and a path naming another existing file is foreign. A workspace
-# with no marker whose ledger, if it has one, names this plan predates the
-# marker scheme and is adopted for the current plan so in-flight workspaces
-# keep resolving.
+# is the ordinary basename collision and stays silent). A ledger's path is
+# resolved literally (under the repository root and the current directory,
+# ./ and ../ as the filesystem resolves them). In a directory whose marker
+# names this plan it is also read speculatively (./ and ../ dropped, and
+# under each directory between the plan and the repository root). A
+# workspace with no marker is adopted for the current plan, so pre-marker
+# workspaces keep resolving, only when its ledger, if it has one, names a
+# file that exists and every existing literal resolution of it is this plan:
+# a name that also resolves to another file, or to nothing, is not adopted.
+# The full rule is at ledger_owner below.
 #
 # The workspace lives in the working tree (not under .git/) because some
 # agent harnesses treat .git/ as a protected path and deny agent writes there,
@@ -125,10 +127,12 @@ unwrap() {
 # The paths a ledger's first line may name ("# Plan-execution ledger — plan:
 # <path>"), one per line: the text after "plan:" trimmed, that text without
 # one trailing " (...)" note, and its first whitespace-delimited word, each
-# unwrapped. Nothing when there is no ledger or no ledger title.
+# unwrapped. Nothing when there is no ledger or no ledger title; fails when
+# the ledger exists but cannot be read.
 ledger_candidates() {
   local first= r
   [ -f "$1" ] || return 0
+  [ -r "$1" ] || return 1
   IFS= read -r first < "$1" || true
   first=${first%$'\r'}
   case "$first" in
@@ -156,28 +160,29 @@ strip_dots() {
   printf '%s\n' "$s"
 }
 
-# The files candidate $1 may mean, one per line: ~/ expanded under $HOME
-# (nothing when HOME is unset or empty); an absolute path itself; otherwise
-# under the repository root, under the current directory, and under the root
-# with leading ./ and ../ dropped.
-candidate_paths() {
+# The literal resolutions of candidate $1, one per line: ~/ expanded under
+# $HOME (nothing when HOME is unset or empty); an absolute path itself;
+# otherwise under the repository root and under the current directory, with
+# ./ and ../ resolved as the filesystem resolves them.
+literal_paths() {
   case "$1" in
     "~/"*) if [ -n "${HOME:-}" ]; then printf '%s\n' "$HOME/${1#"~/"}"; fi ;;
     /*) printf '%s\n' "$1" ;;
-    *) printf '%s\n' "$root/$1" "$PWD/$1" "$root/$(strip_dots "$1")" ;;
+    *) printf '%s\n' "$root/$1" "$PWD/$1" ;;
   esac
 }
 
-# Relative candidate $1 under every directory from the plan file's own up to
-# the repository root, one per line, so a ledger written from a subdirectory
-# names its plan whichever directory the script runs from. Only for a path
-# of at least two components (./ and ../ dropped): a bare file name under the
-# plan's own directory is the plan whatever the ledger meant. Used only to
-# find the plan itself (-ef), only under a matching marker, and never to call
-# a ledger foreign.
-plan_dir_paths() {
+# The speculative resolutions of relative candidate $1, one per line, used
+# only under a marker naming this plan and only to find the plan itself:
+# the candidate under the root with leading ./ and ../ dropped, and, for a
+# path of at least two components (./ and ../ dropped), the candidate under
+# every directory from the plan file's own up to the repository root (a
+# ledger written from a subdirectory). A bare file name under the plan's own
+# directory would be the plan whatever the ledger meant, so it is not tried.
+speculative_paths() {
   local d=$plan_dir
   case "$1" in "~/"* | /*) return 0 ;; esac
+  printf '%s\n' "$root/$(strip_dots "$1")"
   case "$(strip_dots "$1")" in */*) ;; *) return 0 ;; esac
   while :; do
     printf '%s\n' "$d/$1"
@@ -197,45 +202,57 @@ marker_matches() {
   [ "$m" = "$plan_id" ]
 }
 
-# Whose ledger $1 is: "own", "foreign <path>" or "none" (no ledger title).
-# The ledger's directory's marker is read here, for both the workspace pick
-# and --ledger-owner, so the two cannot judge one ledger differently.
-#  1. Some path a candidate may mean is the plan file itself (-ef): own. When
-#     the ledger's directory has a marker naming this plan, a candidate of
-#     two or more components is also tried under each directory from the
-#     plan's own up to the repository root (a ledger written from a
-#     subdirectory); with no marker it is not, and a candidate that resolves
-#     to another existing file is foreign by step 2.
-#  2. Otherwise some path a candidate may mean is an existing file: another
-#     plan's, foreign.
+# Whose ledger $1 is: "own", "foreign <path>" or "none" (no ledger title);
+# fails, with one message, when the ledger cannot be read. The ledger's
+# directory's marker is read here, for both the workspace pick and
+# --ledger-owner, so the two cannot judge one ledger differently. An existing
+# literal resolution (see literal_paths) is a file, never a directory.
+# With a marker naming this plan (written by this script, so trusted):
+#  1. Some literal or speculative resolution is the plan file (-ef): own.
+#  2. Otherwise some literal resolution exists: another plan's, foreign.
 #  3. Otherwise nothing it names exists, as when the ledger was written from
 #     the repository's parent directory: own only when the plan's physical
 #     path ends with "/" plus a relative candidate (./ and ../ dropped) of at
 #     least two whole components. Never the other way round, and a missing
 #     absolute or ~/ path is foreign.
+# With no marker nothing vouches for the directory: own only when at least
+# one literal resolution exists and every one that exists is the plan file.
+# One that is another file makes it foreign even when another is the plan
+# (ambiguous, so refused), and so does no existing literal resolution.
+# Speculative resolutions are never used without a marker.
 ledger_owner() {
-  local cands c p s marked=
-  cands=$(ledger_candidates "$1" | awk '!seen[$0]++')
+  local cands c p s marked= found= other=
+  cands=$(ledger_candidates "$1") \
+    || { echo "workspace: cannot read $1" >&2; return 1; }
+  cands=$(printf '%s\n' "$cands" | awk '!seen[$0]++') || return 1
   if [ -z "$cands" ]; then echo none; return 0; fi
   if marker_matches "$(dirname "$1")"; then marked=1; fi
   while IFS= read -r c; do
     while IFS= read -r p; do
-      if [ -e "$p" ] && [ "$p" -ef "$plan" ]; then echo own; return 0; fi
+      [ -n "$p" ] && [ -f "$p" ] || continue
+      if [ "$p" -ef "$plan" ]; then found=1; elif [ -z "$other" ]; then other=$c; fi
     done <<EOF
-$(candidate_paths "$c"; if [ -n "$marked" ]; then plan_dir_paths "$c"; fi)
+$(literal_paths "$c")
 EOF
   done <<EOF
 $cands
 EOF
+  if [ -z "$marked" ]; then
+    if [ -n "$found" ] && [ -z "$other" ]; then echo own; return 0; fi
+    echo "foreign ${other:-$(printf '%s\n' "$cands" | head -n 1)}"
+    return 0
+  fi
+  if [ -n "$found" ]; then echo own; return 0; fi
   while IFS= read -r c; do
     while IFS= read -r p; do
-      if [ -f "$p" ]; then echo "foreign $c"; return 0; fi
+      if [ -n "$p" ] && [ -e "$p" ] && [ "$p" -ef "$plan" ]; then echo own; return 0; fi
     done <<EOF
-$(candidate_paths "$c")
+$(speculative_paths "$c")
 EOF
   done <<EOF
 $cands
 EOF
+  if [ -n "$other" ]; then echo "foreign $other"; return 0; fi
   while IFS= read -r c; do
     case "$c" in "~/"* | /*) continue ;; esac
     s=$(strip_dots "$c")
@@ -248,7 +265,8 @@ EOF
 }
 
 if [ "$mode" = owner ]; then
-  ledger_owner "$2"
+  verdict=$(ledger_owner "$2") || exit 1
+  printf '%s\n' "$verdict"
   exit 0
 fi
 
@@ -273,8 +291,11 @@ owns() {
     [ "$marker" = "$plan_id" ] || return 1
   fi
   if [ -e "$1/progress.md" ]; then
-    owner=$(ledger_owner "$1/progress.md")
+    # owns runs as a condition, where set -e is off: every outcome is
+    # checked by hand, so a failure can never read as "own".
+    owner=$(ledger_owner "$1/progress.md") || exit 1
     case "$owner" in
+      own) ;;
       foreign*)
         echo "workspace: skipping $1: its ledger names another plan (${owner#foreign })" >&2
         return 1
@@ -287,6 +308,7 @@ owns() {
           return 1
         fi
         ;;
+      *) die "unexpected ledger verdict for $1/progress.md: $owner" ;;
     esac
   fi
   if [ ! -e "$1/plan-path" ]; then
