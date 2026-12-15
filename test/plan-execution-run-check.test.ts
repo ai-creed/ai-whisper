@@ -140,6 +140,16 @@ describe("run-check script", () => {
 		expect(existsSync(join(repo, "RAN"))).toBe(true);
 	});
 
+	it("output that cannot be copied into the log is a setup error with no exit line", () => {
+		const { repo, ws } = taskRepo();
+		const cmd = `printf "PAY%s\\n" LOAD; mv '${ws}'/.run-check.* saved-output`;
+		const r = run("run-check", ["-C", repo, "docs/plan.md", "final", cmd]);
+		expect(r.status).toBe(125);
+		expect(r.stderr).toMatch(/run-check: .*exited 0.*not saved/);
+		expect(read(join(ws, "final-checks.log"))).toBe(`=== check: ${cmd} ===\n`);
+		expect(read(join(repo, "saved-output"))).toBe("PAYLOAD\n");
+	});
+
 	// File modes do not bind root, so the workspace stays writable there.
 	it.skipIf(process.getuid?.() === 0)(
 		"a workspace with no room for a temporary file is a setup error",

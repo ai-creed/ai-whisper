@@ -82,14 +82,20 @@ printf '=== check: %s ===\n' "$cmd" 2>/dev/null >> "$log" \
 code=0
 bash -c "$cmd" < /dev/null > "$tmp" 2>&1 || code=$?
 
-{
-  cat "$tmp"
-  # tail -c 1 prints a newline only when the output ended with one, and
-  # command substitution drops it, so a non-empty result means no final newline.
-  if [ -s "$tmp" ] && [ -n "$(tail -c 1 "$tmp")" ]; then echo; fi
-  printf '=== exit: %s ===\n' "$code"
-} 2>/dev/null >> "$log" \
-  || setup_error "the command exited $code, but its result could not be appended to $log, so it is not saved"
+# Each step is checked on its own: errexit is off on the left of ||, so a
+# group there would let a failed copy pass when a later step succeeds. No
+# exit line is written unless the output is in the log.
+not_saved() {
+  setup_error "the command exited $code, but its result could not be appended to $log, so it is not saved"
+}
+cat "$tmp" 2>/dev/null >> "$log" || not_saved
+# tail -c 1 prints a newline only when the output ended with one, and
+# command substitution drops it, so a non-empty result means no final newline.
+last=$(tail -c 1 "$tmp" 2>/dev/null) || not_saved
+if [ -n "$last" ]; then
+  echo 2>/dev/null >> "$log" || not_saved
+fi
+printf '=== exit: %s ===\n' "$code" 2>/dev/null >> "$log" || not_saved
 
 echo "check exit $code: $cmd (log: $log)"
 exit "$code"
