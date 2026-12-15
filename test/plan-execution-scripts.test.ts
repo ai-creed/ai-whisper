@@ -216,6 +216,47 @@ describe("task-brief script", () => {
 		expect(text).not.toContain("DEC-MARKER-5");
 	});
 
+	it("a decision wrapped over lines names every task in its list", () => {
+		const wrapped = "- Apply to Tasks 2,\n  3 and 4. WRAPPED-MARKER";
+		const repo = planRepo(
+			plan.replace(
+				"DEC-MARKER-GLOBAL\n",
+				`DEC-MARKER-GLOBAL\n${wrapped}\n- Task 5\n  3 more retries. WRAP-FIVE\n`,
+			),
+		);
+		const three = brief(repo, "3").text;
+		expect(three).toContain(`DEC-MARKER-GLOBAL\n${wrapped}\n`);
+		// a number after a list-ending word on the next line names nothing
+		expect(three).not.toContain("WRAP-FIVE");
+		const five = brief(repo, "5").text;
+		expect(five).not.toContain("WRAPPED-MARKER");
+		expect(five).toContain("- Task 5\n  3 more retries. WRAP-FIVE");
+	});
+
+	it("a CRLF plan keeps its sections and its bytes", () => {
+		const crlf = plan.replace(/\n/g, "\r\n");
+		const { r, text } = brief(planRepo(crlf), "3");
+		expect(r.status).toBe(0);
+		const task = crlf.slice(
+			crlf.indexOf("### Task 3\r\n"),
+			crlf.indexOf("### Task 3b\r\n"),
+		);
+		expect(text.startsWith(task)).toBe(true);
+		const ctx = text.slice(text.indexOf("# Plan context for Task 3"));
+		expect(ctx).toContain("Path: docs/spec.md\n");
+		expect(ctx).toContain("SPEC-BEHAVIOR-MARKER");
+		expect(ctx).toContain(
+			"## Global Constraints\n\n- Indent with tabs.\r\n- GC-MARKER-LAST: run the typecheck before every commit.\r\n\n## Coverage",
+		);
+		expect(ctx.split("\n").filter((l) => l.startsWith("|"))).toEqual(
+			[...COVERAGE_HEAD, ...ROWS_3].map((l) => `${l}\r`),
+		);
+		expect(ctx).toContain(
+			"## Plan decisions for Task 3\n\n- Task 3 uses the name `greet`. DEC-MARKER-3\r\n- All files use LF line endings. DEC-MARKER-GLOBAL\r\n",
+		);
+		expect(ctx).not.toContain("DEC-MARKER-5");
+	});
+
 	it("non-list Plan decisions section is copied whole", () => {
 		const repo = makeRepo("prose-decisions-plan.md");
 		expect(brief(repo, "1").text).toContain("PROSE-DECISIONS-MARKER");
@@ -945,6 +986,33 @@ describe("review-package script", () => {
 			);
 		},
 	);
+
+	it("task package of a CRLF plan carries its context", () => {
+		const { repo, base } = withEvidence();
+		const plan = read(join(repo, "docs/plan.md"));
+		writeFileSync(join(repo, "docs/plan.md"), plan.replace(/\n/g, "\r\n"));
+		const r = run("review-package", [
+			"-C",
+			repo,
+			"--task",
+			"3",
+			"docs/plan.md",
+			base,
+			"HEAD",
+		]);
+		expect(r.status).toBe(0);
+		const text = read(pkgPath(r.stdout));
+		expect(text.startsWith("# Review package: ")).toBe(true);
+		expect(text).toContain("Path: docs/spec.md\n");
+		expect(text).toContain("- GC-MARKER-LAST: run the typecheck");
+		expect(
+			sectionLines(text, "Coverage rows for Task 3").filter((l) =>
+				l.startsWith("|"),
+			),
+		).toEqual([...COVERAGE_HEAD, ...ROWS_3].map((l) => `${l}\r`));
+		expect(text).toContain("DEC-MARKER-3\r\n");
+		expect(text).not.toContain("DEC-MARKER-5");
+	});
 
 	it("fix package takes the fix log and the Fix gate lines", () => {
 		const { repo, base, ws } = taskRepo();

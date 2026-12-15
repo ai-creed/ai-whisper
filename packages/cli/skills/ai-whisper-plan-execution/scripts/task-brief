@@ -126,14 +126,15 @@ function is_task_heading(line,  id) {
 }
 function heading_title(line,  t) {
   t = line
+  sub(/\r$/, "", t)
   sub(/^#+[ \t]+/, "", t)
   sub(/[ \t]+#+[ \t]*$/, "", t)
   sub(/[ \t]+$/, "", t)
   return t
 }
 function trim(s) {
-  sub(/^[ \t]+/, "", s)
-  sub(/[ \t]+$/, "", s)
+  sub(/^[ \t\r]+/, "", s)
+  sub(/[ \t\r]+$/, "", s)
   return s
 }
 function names_task(text, n,  i, k, pos, prev, rest, id, last, range, hit) {
@@ -196,6 +197,8 @@ rdquo=$'\xe2\x80\x9d'
 # tasks even when they are nested deeper than the section heading. The search
 # stops at the first task heading outside a fence, as the spec lookup does, so
 # a same-titled heading inside a task body is never taken for the section.
+# In this and every other pass a line's trailing carriage return (a CRLF
+# plan) is ignored for matching, and lines are printed as the plan has them.
 section_body() {
   TASK_BRIEF_TITLE="$1" awk "$awk_lib"'
     {
@@ -203,7 +206,7 @@ section_body() {
       if (!infence && !fence && is_task_heading($0)) exit
       if (state == 1 && !infence && !fence) {
         if (/^#+[ \t]/) { match($0, /^#+/); if (RLENGTH <= level) exit }
-        if (/^---[ \t]*$/) exit
+        if (/^---[ \t\r]*$/) exit
       }
       if (state == 1) print
       else if (!infence && !fence && /^#+[ \t]/ && heading_title($0) == ENVIRON["TASK_BRIEF_TITLE"]) {
@@ -384,9 +387,9 @@ trim_blank_edges() {
     { line[++count] = $0 }
     END {
       first = 1
-      while (first <= count && line[first] ~ /^[ \t]*$/) first++
+      while (first <= count && line[first] ~ /^[ \t\r]*$/) first++
       last = count
-      while (last >= first && line[last] ~ /^[ \t]*$/) last--
+      while (last >= first && line[last] ~ /^[ \t\r]*$/) last--
       for (i = first; i <= last; i++) print line[i]
     }
   '
@@ -403,6 +406,7 @@ coverage() {
   awk -v n="$n" -v what="$1" -v endash="$endash" "$awk_lib"'
     function cells(line, cell,  s, k, i) {
       s = line
+      sub(/\r$/, "", s)
       gsub(/\\\|/, SUBSEP, s)
       sub(/^[ \t]*\|/, "", s)
       sub(/\|[ \t]*$/, "", s)
@@ -424,7 +428,7 @@ coverage() {
       next
     }
     state == 1 {
-      if ($0 ~ /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/) {
+      if ($0 ~ /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t\r]*$/) {
         state = 2
         if (what == "rows") { print header; print }
         next
@@ -455,7 +459,7 @@ coverage() {
 # entries naming the task and entries naming no task are kept, entries
 # naming only other tasks are left out, and lines before the first item
 # are kept. A body that is not a list is copied whole, since its entries
-# cannot be told apart.
+# cannot be told apart. Kept entries are printed with their original lines.
 decisions() {
   awk -v n="$n" -v endash="$endash" "$awk_lib"'
     {
@@ -476,7 +480,12 @@ decisions() {
       text = ""
       for (i = 1; i <= count; i++) {
         if (start[i] && i > from) { to = i - 1; flush(); from = i; text = "" }
-        text = text line[i] "\n"
+        # An entry is matched as one line: its line breaks (and the carriage
+        # returns of a CRLF plan) count as spaces, so a task list wrapped
+        # onto the next line still names every task in it.
+        t = line[i]
+        sub(/\r$/, "", t)
+        text = text t " "
       }
       to = count
       flush()
