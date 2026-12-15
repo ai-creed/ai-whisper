@@ -123,7 +123,10 @@ Subagent (general-purpose):
     is in the review package under "Checks run by the controller", and that
     output, not the implementer's report, is the evidence. A check that is
     missing there, or red without a "Gates red before task 1" line that
-    covers it, is a finding. Do not re-run the suite to confirm that output.
+    covers it, is a finding. The package lists every check and exit line in
+    the log, including earlier red runs that went back to the implementer:
+    judge the last run of each command; an earlier red run of a command that
+    is green in its last run is not a finding. Do not re-run the suite to confirm that output.
     Run a test only when reading the code raises a specific doubt that no
     existing run answers — and then a focused test, never a package-wide
     suite, race detector run, or repeated/high-count loop. If heavy

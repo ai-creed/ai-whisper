@@ -45,13 +45,16 @@ and returns the short contract. Before re-dispatching the reviewer, confirm
 the fix report contains the covering tests, the command run, and the
 output; dispatch the re-review once all three are present. Name the
 covering test files in the fix message — a one-line fix does not need the
-whole suite. When the implementer reports back, run the task's checks again
-with `bash scripts/run-check` before the re-review; a red check goes back to
-the implementer.
+whole suite. When the implementer reports back, run the task's checks again,
+and the project gates, with `bash scripts/run-check PLAN_FILE N '<command>'`
+before the re-review. A new or unmatched failure goes back to the
+implementer. A gate excused under the baseline rule gets its
+`Task <N>: gate red — failures present before task 1 only — <command> —
+<failures>` ledger line before the package is built.
 
 **The re-review is scoped.** Run
 `bash scripts/review-package --task N PLAN_FILE FIX_BASE HEAD`, where FIX_BASE
-is the head the previous review saw, after the task's checks have run again.
+is the head the previous review saw, after the task's checks and the project gates have run again.
 Dispatch [re-review-prompt.md](../re-review-prompt.md), as its "Per-task fix
 round" use says, with the findings list, the brief, the report file, and the
 printed diff path. The re-reviewer verdicts each finding ADDRESSED or NOT

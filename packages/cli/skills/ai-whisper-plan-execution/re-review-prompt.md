@@ -24,7 +24,7 @@ This template serves two re-reviews. Fill it for the one you are running.
   line "Read the task brief:" with the task's brief path, `[REPORT_FILE]` is
   the task's report file, and `[DIFF_FILE]` is the path printed by
   `bash scripts/review-package --task N PLAN_FILE FIX_BASE HEAD`, built after
-  the controller ran the task's checks again.
+  the controller ran the task's checks and the project gates again.
 - **Whole-branch fix wave** (from `references/final-review.md`): there is no
   task number, no task brief and no task report. `[SCOPE]` is the plan path
   and the spec path, introduced as "This fix wave spans tasks: read the plan's
@@ -59,7 +59,8 @@ Subagent (general-purpose):
 
     ## The Fix
 
-    Read the implementer's report (fix reports are appended at the end):
+    Read the implementer's report (fix reports are appended at the end; for
+    the whole-branch wave it is the fix subagent's own report):
     [REPORT_FILE]
 
     **Fix base:** [FIX_BASE_SHA] (the head the previous review saw)
@@ -84,7 +85,7 @@ Subagent (general-purpose):
     verdict counts for nothing. If the diff feels too large for one
     pass, review it in passes yourself and say so in your report.
 
-    ## Scope
+    ## What to Inspect
 
     Your scope is the findings list and the fix diff. Verdict every finding.
     Inspect the fix diff for new problems the fix itself introduced. Do NOT
@@ -95,11 +96,14 @@ Subagent (general-purpose):
 
     ## Tests
 
-    The controller ran the checks again after the fix (the task's checks for
-    a task round, the full suite for the wave). Their output is in the
-    package under "Checks run by the controller", and that output is the
-    evidence. A red command there is acceptable only when a "Gates red before
-    task 1" line covers every failure it shows. The implementer also
+    The controller ran the checks again after the fix (the task's checks and
+    the project gates for a task round, the full suite for the wave). Their
+    output is in the package under "Checks run by the controller", and that
+    output is the evidence. The package lists every check and exit line in
+    the log: judge the last run of each command; an earlier red run of a
+    command that is green in its last run is not a finding. A red command
+    there is acceptable only when a "Gates red before task 1" line covers
+    every failure it shows. The implementer also
     re-ran the tests covering the amended code and appended the results to the
     report file. Treat the report as unverified claims: confirm the fix
     report names the covering tests and shows their output, and verify the
@@ -146,7 +150,8 @@ Subagent (general-purpose):
 - `[FINDINGS]` — the Critical/Important findings and spec gaps from the
   previous review, copied verbatim, one per bullet
 - `[REPORT_FILE]` — the implementer's report file (fix reports appended), or
-  `<workspace>/final-fix-report.md` for the wave
+  for the wave the fix subagent's own report,
+  `<workspace>/final-fix-report.md`
 - `[FIX_BASE_SHA]` — the head the previous review saw
 - `[HEAD_SHA]` — current commit
 - `[DIFF_FILE]` — the path printed by
