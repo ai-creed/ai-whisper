@@ -18,10 +18,14 @@
 # plan's when its ledger's first line names a different plan, whatever its
 # marker says, so a foreign ledger is never adopted; each skip because of a
 # ledger is one line on stderr (a skip because the marker names another plan
-# is the ordinary basename collision and stays silent). A workspace with no
-# marker whose ledger, if it has one, names this plan predates the marker
-# scheme and is adopted for the current plan so in-flight workspaces keep
-# resolving.
+# is the ordinary basename collision and stays silent). Where a ledger's
+# relative path could mean the plan or another file, the marker decides: in a
+# directory whose marker names this plan the path is also read relative to
+# each directory between the plan and the repository root; with no marker it
+# is not, and a path naming another existing file is foreign. A workspace
+# with no marker whose ledger, if it has one, names this plan predates the
+# marker scheme and is adopted for the current plan so in-flight workspaces
+# keep resolving.
 #
 # The workspace lives in the working tree (not under .git/) because some
 # agent harnesses treat .git/ as a protected path and deny agent writes there,
@@ -169,7 +173,8 @@ candidate_paths() {
 # names its plan whichever directory the script runs from. Only for a path
 # of at least two components (./ and ../ dropped): a bare file name under the
 # plan's own directory is the plan whatever the ledger meant. Used only to
-# find the plan itself (-ef), never to call a ledger foreign.
+# find the plan itself (-ef), only under a matching marker, and never to call
+# a ledger foreign.
 plan_dir_paths() {
   local d=$plan_dir
   case "$1" in "~/"* | /*) return 0 ;; esac
@@ -183,10 +188,24 @@ plan_dir_paths() {
   done
 }
 
+# True when directory $1 holds a plan-path marker naming this plan. The
+# script writes markers itself, so a matching one is trusted.
+marker_matches() {
+  local m
+  [ -f "$1/plan-path" ] || return 1
+  m=$(cat "$1/plan-path" 2>/dev/null) || return 1
+  [ "$m" = "$plan_id" ]
+}
+
 # Whose ledger $1 is: "own", "foreign <path>" or "none" (no ledger title).
-#  1. Some path a candidate may mean, or a candidate of two or more
-#     components under a directory from the plan's own up to the repository
-#     root, is the plan file itself (-ef): own.
+# The ledger's directory's marker is read here, for both the workspace pick
+# and --ledger-owner, so the two cannot judge one ledger differently.
+#  1. Some path a candidate may mean is the plan file itself (-ef): own. When
+#     the ledger's directory has a marker naming this plan, a candidate of
+#     two or more components is also tried under each directory from the
+#     plan's own up to the repository root (a ledger written from a
+#     subdirectory); with no marker it is not, and a candidate that resolves
+#     to another existing file is foreign by step 2.
 #  2. Otherwise some path a candidate may mean is an existing file: another
 #     plan's, foreign.
 #  3. Otherwise nothing it names exists, as when the ledger was written from
@@ -195,14 +214,15 @@ plan_dir_paths() {
 #     least two whole components. Never the other way round, and a missing
 #     absolute or ~/ path is foreign.
 ledger_owner() {
-  local cands c p s
+  local cands c p s marked=
   cands=$(ledger_candidates "$1" | awk '!seen[$0]++')
   if [ -z "$cands" ]; then echo none; return 0; fi
+  if marker_matches "$(dirname "$1")"; then marked=1; fi
   while IFS= read -r c; do
     while IFS= read -r p; do
       if [ -e "$p" ] && [ "$p" -ef "$plan" ]; then echo own; return 0; fi
     done <<EOF
-$(candidate_paths "$c"; plan_dir_paths "$c")
+$(candidate_paths "$c"; if [ -n "$marked" ]; then plan_dir_paths "$c"; fi)
 EOF
   done <<EOF
 $cands

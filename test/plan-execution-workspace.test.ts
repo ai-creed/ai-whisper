@@ -214,7 +214,10 @@ describe("workspace ledger ownership", () => {
 		env?: (repo: string) => Record<string, string | undefined>;
 		others?: string[]; // other plan files, default OTHERS
 		pkg?: boolean; // also run the review-package leg for an own case
+		marker?: boolean; // run only with (true) or without (false) a marker
 	};
+	const when = (cases: [string, Case][], marker: boolean) =>
+		cases.filter(([, c]) => c.marker === undefined || c.marker === marker);
 	/** A repo with the case's plan and its workspace, holding a ledger and (optionally) a marker. */
 	function setup(c: Case, marker: boolean) {
 		const parent = realpathSync(mkdtempSync(join(tmpdir(), "aiw-pe-own-")));
@@ -274,6 +277,24 @@ describe("workspace ledger ownership", () => {
 			{
 				plan: "old/x/plan.md",
 				title: () => title("docs/plan.md"),
+			},
+		],
+		// With no marker nothing says the ledger was written from a
+		// subdirectory, and the root's docs/plan.md is another file.
+		[
+			"docs/plan.md, for plan old/docs/plan.md",
+			{
+				plan: "old/docs/plan.md",
+				title: () => title("docs/plan.md"),
+				marker: false,
+			},
+		],
+		[
+			"docs/plan.md, for plan sub/docs/plan.md",
+			{
+				plan: "sub/docs/plan.md",
+				title: () => title("docs/plan.md"),
+				marker: false,
 			},
 		],
 		[
@@ -388,32 +409,46 @@ describe("workspace ledger ownership", () => {
 				title: (repo) => title(`${repo.split("/").pop()}/docs/plan.md`),
 			},
 		],
+		// The marker says this directory is the plan's, so the ledger may name
+		// it relative to a directory between the plan and the root.
 		[
 			"docs/plan.md, written from sub/, for plan sub/docs/plan.md",
 			{
 				plan: "sub/docs/plan.md",
 				title: () => title("docs/plan.md"),
+				marker: true,
+			},
+		],
+		[
+			"docs/plan.md, written from old/, for plan old/docs/plan.md",
+			{
+				plan: "old/docs/plan.md",
+				title: () => title("docs/plan.md"),
+				marker: true,
 			},
 		],
 	];
 
 	for (const marker of [true, false]) {
 		const m = marker ? "with a matching marker" : "with no marker";
-		it.each(FOREIGN)(`a ledger naming %s is foreign (${m})`, (_n, c) => {
-			const t = setup(c, marker);
-			const r = t.call("workspace", [t.planArg]);
-			expect(r.status).toBe(0);
-			expect(r.stdout.trim()).not.toBe(t.ws);
-			expect(r.stderr).toMatch(
-				new RegExp(
-					`^workspace: skipping ${escape(t.ws)}: its ledger names another plan \\(.*\\)\\n$`,
-				),
-			);
-			expect(t.snapshot()).toEqual(t.before);
-			expect(t.pkg()).not.toContain("LEDGER-GATE");
-			expect(t.snapshot()).toEqual(t.before);
-		});
-		it.each(OWN)(
+		it.each(when(FOREIGN, marker))(
+			`a ledger naming %s is foreign (${m})`,
+			(_n, c) => {
+				const t = setup(c, marker);
+				const r = t.call("workspace", [t.planArg]);
+				expect(r.status).toBe(0);
+				expect(r.stdout.trim()).not.toBe(t.ws);
+				expect(r.stderr).toMatch(
+					new RegExp(
+						`^workspace: skipping ${escape(t.ws)}: its ledger names another plan \\(.*\\)\\n$`,
+					),
+				);
+				expect(t.snapshot()).toEqual(t.before);
+				expect(t.pkg()).not.toContain("LEDGER-GATE");
+				expect(t.snapshot()).toEqual(t.before);
+			},
+		);
+		it.each(when(OWN, marker))(
 			`a ledger naming the plan as %s is its own (${m})`,
 			(_n, c) => {
 				const t = setup(c, marker);
@@ -428,24 +463,45 @@ describe("workspace ledger ownership", () => {
 		);
 	}
 
-	it("a plan under sub/ keeps one workspace from the root, from sub/ and with -C sub", () => {
+	it.each(["sub", "old"])(
+		"a marked plan under %s/ keeps one workspace from the root, from %s/ and with -C",
+		(d) => {
+			const plan = `${d}/docs/plan.md`;
+			const t = setup({ plan, title: () => title("docs/plan.md") }, true);
+			const dir = join(t.repo, d);
+			const calls = [
+				run("workspace", ["-C", t.repo, plan]),
+				run("workspace", ["docs/plan.md"], dir),
+				run("workspace", ["-C", dir, "docs/plan.md"]),
+			];
+			for (const r of calls) {
+				expect(r.stdout.trim()).toBe(t.ws);
+				expect(r.stderr).toBe("");
+			}
+			expect(readdirSync(join(t.ws, "..")).sort()).toEqual([
+				".gitignore",
+				"plan",
+			]);
+		},
+	);
+
+	it("--ledger-owner reads the ledger directory's marker the way workspace does", () => {
 		const t = setup(
-			{ plan: "sub/docs/plan.md", title: () => title("docs/plan.md") },
+			{ plan: "old/docs/plan.md", title: () => title("docs/plan.md") },
 			true,
 		);
-		const sub = join(t.repo, "sub");
-		const calls = [
-			run("workspace", ["-C", t.repo, "sub/docs/plan.md"]),
-			run("workspace", ["docs/plan.md"], sub),
-			run("workspace", ["-C", sub, "docs/plan.md"]),
-		];
-		for (const r of calls) {
-			expect(r.stdout.trim()).toBe(t.ws);
-			expect(r.stderr).toBe("");
-		}
-		expect(readdirSync(join(t.ws, "..")).sort()).toEqual([
-			".gitignore",
-			"plan",
-		]);
+		const owner = () =>
+			run("workspace", [
+				"-C",
+				t.repo,
+				"--ledger-owner",
+				"old/docs/plan.md",
+				join(t.ws, "progress.md"),
+			]).stdout;
+		expect(owner()).toBe("own\n");
+		writeFileSync(join(t.ws, "plan-path"), "sub/docs/plan.md\n");
+		expect(owner()).toBe("foreign docs/plan.md\n");
+		rmSync(join(t.ws, "plan-path"));
+		expect(owner()).toBe("foreign docs/plan.md\n");
 	});
 });
