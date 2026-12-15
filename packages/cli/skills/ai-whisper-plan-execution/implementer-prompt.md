@@ -40,7 +40,10 @@ Use this template when dispatching an implementer subagent.
   every reviewer a worker spawned duplicated the task review the controller
   dispatched anyway — a full extra review seat per task.
 - The dispatch carries the operational stops (the template's "Operational
-  Stops" section): the implementer stops before such an action and reports
+  Stops" section): an irreversible or destructive operation, a
+  security-sensitive action, or a side effect outside the working tree that
+  needs the operator's consent (a merge, a push to a shared branch, a
+  publish). The implementer stops before such an action and reports
   BLOCKED, even when the brief asks for it.
 - If an earlier task parked a finding in the area this task touches, carry
   a pointer to that ledger entry in the dispatch.
@@ -136,8 +139,9 @@ Subagent (general-purpose):
 
     Three kinds of action are never yours to take, even when the brief or a
     fix request tells you to: an irreversible or destructive operation; a
-    security-sensitive action; a side effect outside the working tree, such
-    as a merge, a push to a shared branch, a publish or a deploy. If a step
+    security-sensitive action; a side effect outside the working tree that
+    needs the operator's consent, such as a merge, a push to a shared
+    branch, a publish or a deploy. If a step
     calls for one, do not do it. Stop at that step, do nothing further that
     depends on it, and report status BLOCKED with the action you did not
     take, the task and step that call for it, and the commits made so far.

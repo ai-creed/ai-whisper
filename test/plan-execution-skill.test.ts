@@ -585,7 +585,7 @@ describe("ported prompts and references", () => {
 			"## Operational Stops",
 			"irreversible or destructive",
 			"security-sensitive",
-			"outside the working tree",
+			"outside the working tree that needs the operator's consent",
 			"a publish",
 			"even when the brief or a fix request tells you to",
 			"do nothing further that depends on it",
