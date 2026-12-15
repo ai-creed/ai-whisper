@@ -1,7 +1,9 @@
 import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import * as pty from "node-pty";
+import { ensureNodePtySpawnHelperExecutable } from "@ai-whisper/shared";
 import { isolatedTicks, runAutoRunHost, type HostPty } from "../../auto-run/host.js";
 import { createLimitController } from "../../auto-run/limit-controller.js";
 import { createPermissionController } from "../../auto-run/permission-controller.js";
@@ -24,8 +26,29 @@ import { runWorkflowResume } from "../workflow/resume.js";
 
 const WHISPER_TIMEOUT_MS = 60_000;
 
-function spawnMount(agent: AutoRunAgent, cwd: string, env: NodeJS.ProcessEnv): HostPty {
-	const term = pty.spawn(
+const require = createRequire(import.meta.url);
+
+export interface SpawnMountCollaborators {
+	ensureSpawnHelper: typeof ensureNodePtySpawnHelperExecutable;
+	spawn: typeof pty.spawn;
+}
+
+const defaultSpawnMountCollaborators: SpawnMountCollaborators = {
+	ensureSpawnHelper: ensureNodePtySpawnHelperExecutable,
+	spawn: pty.spawn,
+};
+
+export function spawnMount(
+	agent: AutoRunAgent,
+	cwd: string,
+	env: NodeJS.ProcessEnv,
+	collaborators: SpawnMountCollaborators = defaultSpawnMountCollaborators,
+): HostPty {
+	// An install can leave node-pty's spawn-helper without its execute bit; every spawn then fails.
+	collaborators.ensureSpawnHelper({
+		unixTerminalPath: require.resolve("node-pty/lib/unixTerminal.js"),
+	});
+	const term = collaborators.spawn(
 		process.execPath,
 		[process.argv[1]!, "collab", "mount", agent, "--workspace", cwd],
 		{ name: "xterm-color", cols: 120, rows: 40, cwd, env: env as Record<string, string> },

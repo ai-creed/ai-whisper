@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`whisper auto-run start` no longer fails with `posix_spawnp failed.` on a fresh install.** The auto-run host now restores the execute bit on node-pty's `spawn-helper` before it spawns a mount, as the agent adapters already do.
+
 ## [0.22.0] - 2026-12-13
 
 ### Added
