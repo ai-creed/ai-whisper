@@ -29,6 +29,8 @@ export default defineConfig({
 	test: {
 		environment: "node",
 		include: ["test/**/*.test.ts", "test/**/*.test.tsx"],
+		// One temp folder per run, removed at the end (see test/global-setup.ts).
+		globalSetup: ["test/global-setup.ts"],
 		setupFiles: ["test/setup-env.ts", "test/setup-color.ts"],
 		// Several integration tests spawn processes / poll real DBs and brokers.
 		// The 5s default flakes for them under full-suite parallel contention
