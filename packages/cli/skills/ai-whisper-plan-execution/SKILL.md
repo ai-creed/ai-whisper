@@ -77,8 +77,8 @@ them, list the live subagents and chase any that finished without reporting.
 3. **Handle the report** as
    [references/handling-reports.md](references/handling-reports.md) says, for
    every status. A report or review that says it could not read the spec is a
-   failed dispatch and is not acted on. Departures, from the report or the
-   reviewer, are copied to the ledger.
+   failed dispatch and is not acted on. Departures, from the report or reviewer,
+   are copied to the ledger.
 4. **Run the checks** the task names and the project gates with
    `scripts/run-check PLAN_FILE <N> '<command>'`.
 5. **Build the review package** with
@@ -115,9 +115,11 @@ baseline list or validated in isolation
 ([references/isolated-failures.md](references/isolated-failures.md)). A
 failure that is neither goes back. A check the task itself names is never
 excused by the baseline rule; a failure of it that passes alone is covered by
-the isolation rule. An excused gate is never called green: it is recorded as
-`red — failures present before task 1 only`, or as validated in isolation, in
-a `Task <N>: gate red` ledger line ([references/ledger.md](references/ledger.md)) written before step 5.
+the isolation rule. An excused gate is never called green: a baseline case is
+recorded as `red — failures present before task 1 only` in a
+`Task <N>: gate red` line, a validated test as a
+`Validated in isolation (<N>):` line
+([references/ledger.md](references/ledger.md)), both written before step 5.
 
 A skipped "watch the test fail" step gets a
 `Task <N>: skipped — <what>` line and is not redone.
@@ -247,12 +249,12 @@ retried as written.
 
 ## Output
 
-Commits on the branch, the workspace record, and the report items listed
-under "Workflow-only rules".
+Commits, the workspace record, and the report items under "Workflow-only
+rules".
 
 ## Examples
 
-Input: a three-task plan whose Task 2 stores tokens in plain text; the spec
+Input: a three-task plan whose Task 2 stores plain-text tokens; the spec
 says "Tokens are stored hashed".
 
 Output: "3/3 tasks complete, commits a1b2c3d..9f8e7d6. Execution mode:
