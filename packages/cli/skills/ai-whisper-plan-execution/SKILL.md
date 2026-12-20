@@ -209,10 +209,10 @@ This table applies even when a general instruction names a default model for sub
 
 ### Unattended commands
 
-An auto-run denies every permission prompt. Make file edits with the
-Edit/Write tools and always set the Bash `description`; pass these and the
-other rules in the "Commands" section of
-[implementer-prompt.md](implementer-prompt.md) on to every subagent.
+An auto-run denies every permission prompt. Follow the rules in the
+"Commands" section of [implementer-prompt.md](implementer-prompt.md) yourself
+(file edits through the Edit/Write tools, always the Bash `description`) and
+pass them on to every subagent.
 
 ### Failure handling
 
@@ -237,7 +237,7 @@ other rules in the "Commands" section of
 - Run `scripts/handback PLAN_FILE` as the last step before every handback,
   the first and each fix round's, after the last commit. From the ledger it
   prints the Departures from the plan list, each gate
-  red from before task 1 (reported as red), the count of Minor findings
+  red only from before task 1 (reported as red), the count of Minor findings
   left unfixed and the other sections, and writes the same text to
   `<workspace>/report.md`. Paste its output and add only prose. The sections
   and line formats: [references/ledger.md](references/ledger.md).
