@@ -635,10 +635,28 @@ describe("ai-whisper-plan-execution skill build + install", () => {
 		const changelog = readFileSync(join(repoRoot, "CHANGELOG.md"), "utf8");
 		const unreleased = changelog.slice(
 			changelog.indexOf("## [Unreleased]"),
+			changelog.indexOf("## [0.23.0]"),
+		);
+		const released = changelog.slice(
+			changelog.indexOf("## [0.23.0]"),
 			changelog.indexOf("## [0.22.0]"),
 		);
+		expect(released).toContain("1.0.0");
+		expect(readme).toContain(
+			"an acceptance pass that exercises the spec's acceptance criteria",
+		);
+		expect(readme).toContain(
+			"`plan-execution/` (a copy of the builder's workspace) and `last-review.md`",
+		);
 		expect(unreleased).toContain("ai-whisper-plan-execution");
-		expect(unreleased).toContain("1.0.0");
+		expect(unreleased).toContain("1.1.0");
+		expect(unreleased).toContain("ai-whisper-code-review");
+		expect(unreleased).toContain("0.3.0");
+		expect(unreleased).toContain("writing-implementation-plans");
+		expect(unreleased).toContain("0.2.0");
+		expect(unreleased).toContain("ai-whisper-auto-run");
+		expect(unreleased).toContain("Owner checks outstanding");
+		expect(unreleased).toContain("validated in isolation");
 	});
 });
 

@@ -67,6 +67,10 @@
   skill's `version` frontmatter in the same change — guarded installers
   silently skip unbumped content. CI enforces this
   (`scripts/check-skill-version-bump.mjs`).
+- The blocking list in
+  `ai-whisper-plan-execution/references/blocking-standard.md` is a copy of the
+  one in `ai-whisper-code-review/SKILL.md`. A test keeps them identical, so
+  edit both.
 - Skills QA in CI is deterministic only (`shakespii lint` + `shakespii test`
   without `--run`); live trigger/grading sweeps are manual calibration
   campaigns run when content meaningfully changes.

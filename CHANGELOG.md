@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The auto-run folder keeps the builder's workspace and the last review.** `plan-execution/` is a copy of the plan-execution workspace (the ledger, briefs and reports; symlinks are never copied), and `last-review.md` is the last review reply in full. Both are written by the timeline, so a finished run can be audited from its folder.
+
+### Changed
+
+- **`ai-whisper-plan-execution` is at 1.1.0.** One blocking standard now serves every review (`references/blocking-standard.md`): a per-task review blocks, carries an item to the whole-branch review, or notes it, and the ledger records each carried item and its ruling. The whole-branch review is followed by an acceptance pass that exercises the spec's acceptance criteria. A full-run test failure that passes when run alone is validated in isolation and no longer sends the task back, and the ledger and review package record it. Fix rounds go to one fixer on the strongest tier that checks each finding against the code and the spec before changing anything. `scripts/handback` prints the handback from the ledger and writes it to `report.md` in the workspace.
+- **`ai-whisper-code-review` is at 0.3.0.** It carries the same blocking list, and a test that fails in the full run but passes when run alone is listed under `Non-blocking risks:` instead of being a finding. In the SDD code review it reads the builder's `report.md` when it is current, and its output can carry an `Owner checks outstanding:` block for steps only the owner can do. That block is not a finding and does not stop an approval.
+- **`writing-implementation-plans` is at 0.2.0.** A Coverage row whose proof needs the owner (a real sign-in, a physical device) is written with a Test cell that starts `Owner check:` and says what the owner runs and what they should see. The plan review rejects an owner check an agent could do.
+- **`ai-whisper-auto-run` is at 0.8.1.** Its final report lists the owner checks outstanding, read from `last-review.md`. Three long sections moved into `references/`.
+- **Engine prompts for the SDD plan-execution and code-review phases.** The execution gate treats a failure reported as validated in isolation, or a gate red only from before task 1, as a pass. The code-review request tells the reviewer where the builder's execution report is and adds the optional `Owner checks outstanding:` block, and the review evaluator ignores that block when it classifies a verdict. The fix prompt tells the builder to hand every finding to one fixer and not to fix them in its own session when it has a subagent tool.
+
+### Fixed
+
+- **Coverage rows that name a task by a bare or emphasised id now match their task.** `task-brief` and `review-package` now match a Task cell written as a bare number (`3`, `3, 5`) or wrapped in emphasis or code (`**Task 3**`), which they previously missed.
+- **A brief with no Coverage rows is no longer silent.** When the plan has a Coverage table but no row names the task, `task-brief` puts a `WARNING:` line first in the brief and on stderr.
+
 ## [0.23.0] - 2026-12-15
 
 ### Changed
