@@ -8,7 +8,8 @@ import { parseSkillVersion } from "../packages/cli/src/commands/skill/version.ts
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const sourceSkillsDir = join(repoRoot, "packages/cli/skills");
-const skillPath = join(sourceSkillsDir, "ai-whisper-auto-run", "SKILL.md");
+const skillDir = join(sourceSkillsDir, "ai-whisper-auto-run");
+const skillPath = join(skillDir, "SKILL.md");
 const workflowSkillPath = join(sourceSkillsDir, "ai-whisper-workflow", "SKILL.md");
 
 function copyRealSkills(): string {
@@ -42,6 +43,57 @@ function haltRule(text: string, type: string): string {
 
 describe("ai-whisper-auto-run skill", () => {
 	const text = readFileSync(skillPath, "utf8");
+	const referenceFiles = ["writing-the-input.md", "reconcile.md", "restarts-and-limits.md"];
+	// Sections moved into references keep their pinned wording; tests on those read `all`.
+	const all = [text, ...referenceFiles.map((f) => readFileSync(join(skillDir, "references", f), "utf8"))].join("\n");
+
+	it("final report lists owner checks from last-review.md", () => {
+		const s = text.slice(text.indexOf("### 8. Final report"), text.indexOf("### Stop"));
+		const n = s.replace(/\s+/g, " ");
+		expect(n).toContain("owner checks outstanding");
+		expect(n).toContain("<run folder>/last-review.md");
+		expect(n).toContain("none recorded");
+		expect(n).not.toContain("handoff show");
+		expect(n).toContain("The timeline cuts long replies");
+	});
+
+	it("each pointer says when to read its reference file", () => {
+		const n = text.replace(/\s+/g, " ");
+		expect(n).toMatch(/delegated a ticket to you, before you write the input file read \[references\/writing-the-input\.md\]/);
+		expect(n).toMatch(/returns `pair_lost` or `stalled`, before you restart the run read \[references\/restarts-and-limits\.md\]/);
+		expect(n).toMatch(/every time you wake for any reason, read \[references\/reconcile\.md\]/);
+		expect(n).toMatch(/answers about a parked run, before you pass it on read \[references\/reconcile\.md\]/);
+	});
+
+	it("version is 0.8.1 and the moved sections are reference files", () => {
+		expect(parseSkillVersion(text)).toBe("0.8.1");
+		for (const f of referenceFiles) {
+			expect(existsSync(join(skillDir, "references", f)), f).toBe(true);
+			expect(text).toContain(`references/${f}`);
+		}
+	});
+
+	it("the permission-halt rules and the halt rules stay in SKILL.md", () => {
+		const s3 = text.slice(text.indexOf("### 3. Judge a halt"), text.indexOf("### 4."));
+		expect(s3).toContain("Two halts come from Claude permission prompts");
+		expect(s3).toContain("agent was denied 3 permission prompts in one turn");
+		expect(text).toContain("| 12   | `pair_lost`");
+	});
+
+	it("the evals cover owner checks in the final report", () => {
+		const evals = JSON.parse(readFileSync(join(skillDir, "evals", "evals.json"), "utf8")) as {
+			evals: Array<{ id: number; prompt: string; expectations: string[] }>;
+		};
+		expect(evals.evals.map((e) => e.id)).toEqual(Array.from({ length: 15 }, (_, i) => i + 1));
+		const e = evals.evals.find((x) => x.id === 15)!;
+		expect(e.prompt).toMatch(/last-review\.md/);
+		expect(e.prompt).toMatch(/Owner checks outstanding:/);
+		const joined = e.expectations.join("\n");
+		expect(joined).toMatch(/lists .*owner check/i);
+		expect(joined).toMatch(/last-review\.md/);
+		expect(joined).toMatch(/does not merge/i);
+		expect(e.expectations.length).toBeGreaterThanOrEqual(3);
+	});
 
 	it("the skill is copied by the build", () => {
 		const bundled = join(copyRealSkills(), "ai-whisper-auto-run");
@@ -51,7 +103,7 @@ describe("ai-whisper-auto-run skill", () => {
 
 	it("SKILL.md has name, version and description frontmatter", () => {
 		expect(text).toMatch(/^name:\s*ai-whisper-auto-run\s*$/m);
-		expect(parseSkillVersion(text)).toBe("0.8.0");
+		expect(parseSkillVersion(text)).toBe("0.8.1");
 		expect(text).toMatch(/^description:\s*\S.+$/m);
 	});
 
@@ -70,55 +122,55 @@ describe("ai-whisper-auto-run skill", () => {
 
 	it("it names every auto-run command it relies on", () => {
 		for (const command of ["start", "wait", "list", "log", "park", "resume", "restart", "stop"]) {
-			expect(text).toContain(`whisper auto-run ${command}`);
+			expect(all).toContain(`whisper auto-run ${command}`);
 		}
 	});
 
 	it("it backgrounds wait and never polls list", () => {
 		expect(text).toMatch(/in the background/);
 		expect(text).toMatch(/Never run `wait` in the foreground/);
-		expect(text).toMatch(/Do not poll `list` in a loop/);
+		expect(all).toMatch(/Do not poll `list` in a loop/);
 	});
 
-	it("the skill tells the supervisor to restart a lost or stalled run at most twice and its version is 0.8.0", () => {
-		expect(parseSkillVersion(text)).toBe("0.8.0");
+	it("the skill tells the supervisor to restart a lost or stalled run at most twice and its version is 0.8.1", () => {
+		expect(parseSkillVersion(text)).toBe("0.8.1");
 		for (const outcome of ["pair_lost", "stalled"]) {
 			expect(text).toMatch(
 				new RegExp(`\\|\\s*\`${outcome}\`\\s*\\|\\s*Restart it \\(below\\), at most twice per run; after that, park it\\.`),
 			);
 		}
-		expect(text).toMatch(/^whisper auto-run restart <run>$/m);
-		expect(text).toContain("`[ai-whisper] restart`");
-		expect(text).toMatch(/whisper auto-run log <run>/);
-		expect(text).toMatch(/new backgrounded `whisper auto-run wait <run>`/);
-		expect(text).toMatch(/Two already: do not restart; park the run/);
+		expect(all).toMatch(/^whisper auto-run restart <run>$/m);
+		expect(all).toContain("`[ai-whisper] restart`");
+		expect(all).toMatch(/whisper auto-run log <run>/);
+		expect(all).toMatch(/new backgrounded `whisper auto-run wait <run>`/);
+		expect(all).toMatch(/Two already: do not restart; park the run/);
 		expect(text).toContain("Restarting a run a third time");
-		expect(text).not.toMatch(/restart[^\n]*(not available|does not exist)/i);
+		expect(all).not.toMatch(/restart[^\n]*(not available|does not exist)/i);
 	});
 
 	it("it keeps the halted pair_lost note, limits resume to a parked halt, and handles a command error", () => {
-		expect(text).toMatch(/the next `wait` after the restart reports it as\s+`halted` with the same reason/);
-		expect(text).toMatch(/`resume` only\s+works on a run parked on a halt/);
-		expect(text).toMatch(/canceled, as\s+setup_failed, or after its two restarts/);
+		expect(all).toMatch(/the next `wait` after the restart reports it as\s+`halted` with the same reason/);
+		expect(all).toMatch(/`resume` only\s+works on a run parked on a halt/);
+		expect(all).toMatch(/canceled, as\s+setup_failed, or after its two restarts/);
 		expect(text).toMatch(/\|\s*1\s*\|\s*\(command error\)\s*\|\s*Read the error message\. Do not blindly start the `wait` again/);
 		expect(text).toContain("Merging, rebasing, pushing or deleting");
 	});
 
 	it("it leaves usage limits to the host and judges only the 24-hour expiry", () => {
-		expect(text).toContain("**Usage limits are the host's job.**");
-		expect(text).toMatch(/Do nothing during a limit wait: do not resume, restart or park the run,\s+and keep its backgrounded `wait`\./);
-		expect(text).toContain("`limit_wait`");
-		expect(text).toContain("`usage limit did not clear within 24 hours`");
-		expect(text).toMatch(/Judge that halt like any\s+other \(section 3\)/);
+		expect(all).toContain("**Usage limits are the host's job.**");
+		expect(all).toMatch(/Do nothing during a limit wait: do not resume, restart or park the run,\s+and keep its backgrounded `wait`\./);
+		expect(all).toContain("`limit_wait`");
+		expect(all).toContain("`usage limit did not clear within 24 hours`");
+		expect(all).toMatch(/Judge that halt like any\s+other \(section 3\)/);
 		expect(text).toMatch(/- Resuming, restarting or parking a run during a limit wait/);
-		expect(text).not.toContain("Rule out a usage limit first");
-		expect(text).not.toContain("not handled automatically yet");
+		expect(all).not.toContain("Rule out a usage limit first");
+		expect(all).not.toContain("not handled automatically yet");
 	});
 
 	it("it leaves a reported halt that now lists as limit_wait to the host, and notes the limit-wait exceptions", () => {
-		expect(text).toMatch(/If a run that `wait` reported as halted now lists as `limit_wait` in\s+`whisper auto-run list`, do nothing to it and start a new backgrounded\s+`whisper auto-run wait <run>`\./);
-		expect(text).toMatch(/already halted when the 24 hours ran out, the earlier halt reason stays/);
-		expect(text).toMatch(/The exception is a\s+run that was in a limit wait: the restart resumes it\./);
+		expect(all).toMatch(/If a run that `wait` reported as halted now lists as `limit_wait` in\s+`whisper auto-run list`, do nothing to it and start a new backgrounded\s+`whisper auto-run wait <run>`\./);
+		expect(all).toMatch(/already halted when the 24 hours ran out, the earlier halt reason stays/);
+		expect(all).toMatch(/The exception is a\s+run that was in a limit wait: the restart resumes it\./);
 	});
 
 	it("it places the timeline inside the run folder", () => {
@@ -141,7 +193,7 @@ describe("ai-whisper-auto-run skill", () => {
 		for (const [code, outcome] of rows) {
 			expect(text).toMatch(new RegExp(`\\|\\s*${code}\\s*\\|\\s*\`${outcome}\``));
 		}
-		expect(text).toContain("halted: <reason>");
+		expect(all).toContain("halted: <reason>");
 	});
 
 	it("it states the cap and the five park conditions", () => {
@@ -155,23 +207,23 @@ describe("ai-whisper-auto-run skill", () => {
 	});
 
 	it("it limits --by operator to a decision the operator gave", () => {
-		expect(text).toMatch(/only to pass on a decision the operator actually gave/);
-		expect(text).toMatch(/Never use it to get past the judgement cap/);
+		expect(all).toMatch(/only to pass on a decision the operator actually gave/);
+		expect(all).toMatch(/Never use it to get past the judgement cap/);
 		expect(text).toMatch(/Using `--by operator` to get past the judgement cap/);
 	});
 
 	it("a fresh reconcile starts nothing for either parked condition and resumes watching after the operator acts", () => {
-		expect(text).toMatch(/For parked runs start nothing\./);
-		expect(text).toMatch(/This holds for a run parked on a halt and for a run parked after\s+its two restarts alike: no `wait`, no repeat wakeup\./);
-		expect(text).toMatch(/Mention parked\s+runs you inherited \(ones you did not park\) once/);
+		expect(all).toMatch(/For parked runs start nothing\./);
+		expect(all).toMatch(/This holds for a run parked on a halt and for a run parked after\s+its two restarts alike: no `wait`, no repeat wakeup\./);
+		expect(all).toMatch(/Mention parked\s+runs you inherited \(ones you did not park\) once/);
 		expect(text).toMatch(/Never start a `wait` for a parked run/);
-		expect(text).toMatch(/Two already: do not restart; park the run/);
-		expect(text).toMatch(/A run stops being parked\s+only when the operator acts on it: `resume` \(parked on a halt\), their own\s+`restart` \(parked after two restarts; you never restart it\) or `stop`/);
-		expect(text).toMatch(/After a\s+`resume` or a `restart` it shows as unfinished and not `parked`, so start a\s+new backgrounded `wait` for it/);
-		expect(text).toMatch(/After `stop` it is `canceled`, not resumable/);
+		expect(all).toMatch(/Two already: do not restart; park the run/);
+		expect(all).toMatch(/A run stops being parked\s+only when the operator acts on it: `resume` \(parked on a halt\), their own\s+`restart` \(parked after two restarts; you never restart it\) or `stop`/);
+		expect(all).toMatch(/After a\s+`resume` or a `restart` it shows as unfinished and not `parked`, so start a\s+new backgrounded `wait` for it/);
+		expect(all).toMatch(/After `stop` it is `canceled`, not resumable/);
 		// Only the operator restarts a run parked after two restarts; the supervisor's rule stays.
-		expect(text).not.toMatch(/operator's action is applied to it \(`resume`, `restart` or/);
-		expect(text).toMatch(/After it, start a\s+new backgrounded `wait`\./);
+		expect(all).not.toMatch(/operator's action is applied to it \(`resume`, `restart` or/);
+		expect(all).toMatch(/After it, start a\s+new backgrounded `wait`\./);
 	});
 
 	it("the evals cover inherited parked halt, inherited two-restart park and the operator-action transition", () => {
@@ -190,9 +242,9 @@ describe("ai-whisper-auto-run skill", () => {
 	});
 
 	it("scopes supervision to the session's repo unless the operator asks wider", () => {
-		expect(text).toMatch(/`list` shows the runs of every repo on the machine\. Scope it to the repo you\s+are working in/);
-		expect(text).toMatch(/A run\s+is yours when its worktree path is inside that repo\./);
-		expect(text).toMatch(/For any other repo's run, start no `wait` and do not restart, resume\s+or park it/);
+		expect(all).toMatch(/`list` shows the runs of every repo on the machine\. Scope it to the repo you\s+are working in/);
+		expect(all).toMatch(/A run\s+is yours when its worktree path is inside that repo\./);
+		expect(all).toMatch(/For any other repo's run, start no `wait` and do not restart, resume\s+or park it/);
 		expect(text).toMatch(/Acting on another repo's runs \(wait, restart, resume, park\) without an\s+explicit ask from the operator\./);
 		const evals = JSON.parse(
 			readFileSync(join(sourceSkillsDir, "ai-whisper-auto-run", "evals", "evals.json"), "utf8"),
@@ -211,15 +263,15 @@ describe("ai-whisper-auto-run skill", () => {
 	});
 
 	it("points at the existing input formats and the precision rule", () => {
-		expect(text).toContain("ai-whisper-quick-task");
-		expect(text).toContain("ai-whisper-bugfix");
-		expect(text).toContain("completion criteria");
-		expect(text).toContain("Never shrink Scope");
-		expect(text).toContain("report the ticket as skipped");
+		expect(all).toContain("ai-whisper-quick-task");
+		expect(all).toContain("ai-whisper-bugfix");
+		expect(all).toContain("completion criteria");
+		expect(all).toContain("Never shrink Scope");
+		expect(all).toContain("report the ticket as skipped");
 	});
 
 	it("treats a delegated instruction as approval", () => {
-		expect(text).toMatch(/that instruction is the approval/);
+		expect(all).toMatch(/that instruction is the approval/);
 	});
 
 	it("bugfix halts for a wrong approved cause or an unreproducible bug are parked, never resumed", () => {
