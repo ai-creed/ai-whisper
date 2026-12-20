@@ -580,8 +580,16 @@ describe("ported prompts and references", () => {
 	});
 
 	it("every reviewer prompt points at the blocking standard", () => {
-		for (const f of ["task-reviewer-prompt.md", "re-review-prompt.md"])
+		for (const f of ["task-reviewer-prompt.md", "re-review-prompt.md"]) {
 			expect(file(f), f).toContain("references/blocking-standard.md");
+			// bullets only the shared list has: a prompt that restates it fails
+			expect(file(f), f).not.toContain(
+				"bugfix where the root cause is not actually removed",
+			);
+			expect(file(f), f).not.toContain(
+				"race, retry, recovery, lifecycle, or stuck-workflow failure",
+			);
+		}
 	});
 
 	it("per-task reviewer sorts problems into Blocking, Carried and Minor", () => {
@@ -602,6 +610,7 @@ describe("ported prompts and references", () => {
 		expect(t).toContain(
 			"Every carried item states the condition that triggers it and what goes wrong",
 		);
+		expect(t).not.toMatch(/where known/i);
 		expect(t).toContain("A security defect is never carried");
 		expect(t).toContain(
 			"When you cannot tell whether a condition is ordinary or rare, carry the item",

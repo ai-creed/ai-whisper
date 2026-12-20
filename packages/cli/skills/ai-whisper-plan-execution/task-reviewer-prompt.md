@@ -275,7 +275,8 @@ Subagent (general-purpose):
 
     ### Assessment
 
-    **Task quality:** [Approved | Needs fixes]
+    **Task quality:** [Approved | Needs fixes] — Approved when nothing is
+    Blocking; Carried and Minor items do not prevent approval.
 
     **Reasoning:** [1-2 sentence technical assessment]
 ```
