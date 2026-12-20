@@ -36,6 +36,46 @@ describe("provider submit strategy", () => {
 		expect(sleep).toHaveBeenCalledWith(75);
 	});
 
+	// Issue #3: a raw multi-line write reaches claude's reader in 1022-byte pty
+	// chunks on macOS, and claude 2.1.293 kept only the last chunk in 19 of 27
+	// real injections (a 1000ms submit delay did not help); the same prompt
+	// framed as a bracketed paste arrived whole in 15 of 15.
+	describe("claude — bracketed paste (when enabled)", () => {
+		const handoff = [
+			"You are the implementer in an autonomous workflow.",
+			"x".repeat(2400),
+			"--- end operator control ---",
+		].join("\n");
+
+		it("frames a multi-line handoff as ONE bracketed paste, then submits with \\r", async () => {
+			const writes: string[] = [];
+
+			await submitInjectedProviderInput({
+				target: "claude",
+				text: handoff,
+				bracketedPasteEnabled: true,
+				writeUserInput: (chunk) => { writes.push(chunk); },
+				sleep: () => Promise.resolve(),
+			});
+
+			expect(writes).toEqual([`\x1b[200~${handoff}\x1b[201~`, "\r"]);
+		});
+
+		it("strips any embedded end-marker so the paste cannot be closed early", async () => {
+			const writes: string[] = [];
+
+			await submitInjectedProviderInput({
+				target: "claude",
+				text: "a\x1b[201~b\nc",
+				bracketedPasteEnabled: true,
+				writeUserInput: (chunk) => { writes.push(chunk); },
+				sleep: () => Promise.resolve(),
+			});
+
+			expect(writes[0]).toBe("\x1b[200~ab\nc\x1b[201~");
+		});
+	});
+
 	// Bracketed paste (codex). Spike-validated against codex v0.135.0
 	// (docs/superpowers/specs/2026-05-30-codex-bracketed-paste-injection-design.md):
 	// a single atomic write of ESC[200~ <text> ESC[201~ delivers the whole
