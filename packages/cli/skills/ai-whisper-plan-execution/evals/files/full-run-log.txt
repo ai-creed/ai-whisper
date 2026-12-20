@@ -1,0 +1,26 @@
+=== check: pnpm test ===
+
+ RUN  v3.2.4 /work/slug
+
+ ✓ test/slug.test.ts (2 tests) 4ms
+ ❯ test/legacy.test.ts (3 tests | 1 failed) 5012ms
+   ✓ legacy export is named
+   × legacy export loads 5004ms
+     → Test timed out in 5000ms.
+   ✓ legacy export is frozen
+
+ FAIL  test/legacy.test.ts > legacy export loads
+Error: Test timed out in 5000ms.
+
+ Test Files  1 failed | 1 passed (2)
+      Tests  1 failed | 4 passed (5)
+=== exit: 1 ===
+=== check: pnpm vitest run test/legacy.test.ts ===
+
+ RUN  v3.2.4 /work/slug
+
+ ✓ test/legacy.test.ts (3 tests) 212ms
+
+ Test Files  1 passed (1)
+      Tests  3 passed (3)
+=== exit: 0 ===

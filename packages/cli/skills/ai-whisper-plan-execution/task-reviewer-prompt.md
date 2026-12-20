@@ -122,22 +122,28 @@ Subagent (general-purpose):
     The controller ran the task's checks and the project gates. Their output
     is in the review package under "Checks run by the controller", and that
     output, not the implementer's report, is the evidence. A check that is
-    missing there, or red without a "Gates red before task 1" line that
-    covers it, is a finding. The package lists every check and exit line in
+    missing there is a finding. A red command is acceptable only when every
+    failure it shows is covered: by a line under "Gates red before task 1",
+    or by a line under "Tests validated in isolation" that names that test.
+    A failure covered by neither is a finding, even when other failures of
+    the same command are covered. The package lists every check and exit line in
     the log, including earlier red runs that went back to the implementer:
     judge the last run of each command; an earlier red run of a command that
     is green in its last run is not a finding. Do not re-run the suite to confirm that output.
     Run a test only when reading the code raises a specific doubt that no
     existing run answers — and then a focused test, never a package-wide
-    suite, race detector run, or repeated/high-count loop. If heavy
+    suite, race detector run, or repeated/high-count loop. You may run one
+    focused probe; ordinary-use behaviour that cannot be judged from the
+    diff is a valid reason. If heavy
     validation seems warranted, recommend it in your report instead of
     running it. If you cannot run commands in this environment, name the
     test you would run.
 
     For each test the task added or changed, state what wrong implementation
     would make it fail. Where the brief's coverage rows have a row for the
-    test, check the test against that row's "Rejects" entry. A test that
-    cannot fail for the named wrong implementation is a blocking finding.
+    test, check it against that row's "Rejects" entry, but ask whether the
+    test can fail for the requirement itself. The Rejects entry is one
+    example of a wrong implementation, not the whole check.
 
     Warnings or other noise in the check output or in the implementer's
     reported test output are findings — test output should be pristine.
@@ -153,7 +159,7 @@ Subagent (general-purpose):
 
     Judge the work against the spec first, then against the plan. A finding
     that the work, done as the plan says, breaks the spec is always
-    blocking: rate it Critical or Important, never Minor. "The plan mandates
+    blocking: it is Blocking, never Minor and never Carried. "The plan mandates
     this" is not a reason to pass it. Label such a finding `spec-over-plan`,
     and list any departure from the plan that the report does not list.
 
@@ -204,15 +210,38 @@ Subagent (general-purpose):
 
     ## Calibration
 
-    Categorize issues by actual severity. Not everything is Critical.
-    Important means this task cannot be trusted until it is fixed: incorrect
-    or fragile behavior, a missed requirement, or maintainability damage you
-    would block a merge over — verbatim duplication of a logic block,
-    swallowed errors, tests that assert nothing. "Coverage could be broader"
-    and polish suggestions are Minor.
-    If the plan or brief explicitly mandates something this rubric calls a
+    The blocking standard is in [STANDARD_FILE] (`references/blocking-standard.md`).
+    Read it. Apply it with one loosening, the Carried class. Sort every
+    problem into one of three:
+
+    **Blocking** (enters the fix loop):
+    - a spec requirement or acceptance criterion the task covers is not met
+    - wrong behaviour in ordinary use, or visible to a user
+    - data loss or wrong state on a path the task implements
+    - a test that cannot fail for the requirement it is tied to, or that
+      checks the wrong layer
+    - work that follows the plan and breaks the spec
+
+    Everything else on the shared list blocks a task as it blocks a branch:
+    a regression of existing behaviour, a security or permissions defect,
+    unsafe command execution.
+
+    **Carried** (the task passes; the final review rules on the item):
+    - a defect that needs a rare condition to show, such as a race, a retry,
+      a crash at a particular moment or malformed outside input, unless it
+      falls under data loss or wrong state above
+    - a missing behaviour or test that is nice to have and that no
+      requirement asks for
+
+    Every carried item states the condition that triggers it and what goes
+    wrong. A security defect is never carried, whatever triggers it. When you
+    cannot tell whether a condition is ordinary or rare, carry the item.
+
+    **Minor**: style, naming and polish.
+
+    If the plan or brief explicitly mandates something this standard calls a
     defect (a test that asserts nothing, verbatim duplication of a logic
-    block), that IS a finding — report it as Important, labeled
+    block), that IS a finding — report it as Blocking, labeled
     plan-mandated. The plan's authorship does not grade its own work; the
     controller rules on it with the spec as the authority.
     Acknowledge what was done well before listing issues — accurate praise
@@ -233,12 +262,13 @@ Subagent (general-purpose):
 
     ### Issues
 
-    #### Critical (Must Fix)
-    #### Important (Should Fix)
-    #### Minor (Nice to Have)
+    #### Blocking
+    #### Carried
+    #### Minor
 
     For each issue: file:line, what's wrong, why it matters, how to fix
-    (if not obvious).
+    (if not obvious). For each carried item, also the condition that
+    triggers it and what goes wrong.
 
     ### Tests
 
@@ -248,7 +278,8 @@ Subagent (general-purpose):
 
     ### Assessment
 
-    **Task quality:** [Approved | Needs fixes]
+    **Task quality:** [Approved | Needs fixes] — Approved when nothing is
+    Blocking; Carried and Minor items do not prevent approval.
 
     **Reasoning:** [1-2 sentence technical assessment]
 ```
@@ -263,10 +294,12 @@ Subagent (general-purpose):
   report to
 - `[BASE_SHA]` — commit before this task
 - `[HEAD_SHA]` — current commit
+- `[STANDARD_FILE]` — REQUIRED: the absolute path of this skill's
+  `references/blocking-standard.md`
 - `[DIFF_FILE]` — REQUIRED: the path printed by
   `bash <skill directory>/scripts/review-package --task N PLAN_FILE BASE HEAD` (run by its
   absolute path, from the working tree you're executing in; the package never
   enters the controller's context)
 
 **Reviewer returns:** Spec Compliance verdict (✅/❌/⚠️), Strengths, Issues
-(Critical/Important/Minor), per-test counterexamples, Task quality verdict
+(Blocking/Carried/Minor), per-test counterexamples, Task quality verdict

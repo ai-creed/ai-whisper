@@ -1,7 +1,7 @@
 ---
 name: writing-implementation-plans
 description: "Use when the user or an autonomous workflow asks to write an implementation plan from an approved spec, revise a plan after review findings, or review a plan against its spec — 'write the implementation plan for this spec', 'turn this spec into a plan', 'review this plan against the spec', a workflow's plan-writing phase. Ties every spec requirement to a task and a test in a coverage table. Not for executing a plan, writing a spec, or general planning such as schedules and roadmaps."
-version: 0.1.0
+version: 0.2.0
 ---
 
 # writing-implementation-plans
@@ -130,6 +130,14 @@ three rows.
 - Requirement: quote or cite the spec, with its own numbering if it has any.
 - Task, Test: the task and the test that prove it. If the proof is not a
   test (a manual check, a documentation change), say what it is.
+- Owner check: when the proof needs the owner (a real account sign-in, a
+  physical device, a paid service, the owner's own judgement of a result),
+  write the Test cell as `Owner check: <what the owner runs and what they
+  should see>`. The row still names a task. That task delivers everything an
+  agent can do toward the criterion: unit tests of the parts, and the
+  written procedure the owner will follow. When the requirement's wording
+  calls for a Rejects cell, its Rejects cell names a wrong implementation
+  that the row's agent-doable tests fail.
 - Rejects: required when the requirement uses a quantifier or exactness
   word, for example every, each, all, both, same, exactly, only, never,
   at least, no more than, nothing else. Name a wrong implementation the
@@ -205,7 +213,8 @@ spec is a conflict (step 2).
 2. Run every check in [references/checks.md](references/checks.md).
 3. Treat each Coverage row as a claim, not evidence. Open the named test in
    the plan and decide for yourself whether a wrong implementation would
-   pass it.
+   pass it. For a row whose Test cell starts `Owner check:`, ask check 1's
+   owner-check question.
 4. Read each Plan decisions entry. A choice the spec's words already settle
    is a narrowing. A conflict filed there is a finding, not an escalation.
 5. Decide what blocks. A finding blocks only when a builder who follows
@@ -223,8 +232,8 @@ spec is a conflict (step 2).
 
 - **Writer:** one plan file in the format of step 4, or, on a conflict in a
   workflow, no plan and a handback that opens with `CANNOT PROCEED`.
-- **Reviewer, workflow:** the format the handoff prompt gives. If the prompt
-  gives none, use the session format.
+- **Reviewer, workflow:** the handoff prompt's format, else the session
+  format.
 - **Reviewer, session:** the first line is the verdict.
   - `Approved.` with one or two sentences, when nothing blocks.
   - `Findings:` followed by one terse, standalone line per blocking
@@ -248,7 +257,7 @@ test("English page has no Vietnamese installer link", () => {
 ```
 
 It passes when only the first of three links is updated and the others
-still point at `#`. Code review later found exactly that.
+still point at `#`.
 
 Output, as writer: the Coverage row and the test.
 
@@ -278,18 +287,10 @@ Findings:
 - Adding a tolerance, limit or subset the spec does not state ("0.4 s
   forgiven at the ends" where the spec says "exactly"), then asserting it in
   a test.
-- A Rejects cell that restates the requirement instead of naming a wrong
-  implementation.
-- Summarising the spec's listed test cases as "tests for the above".
-- Writing a command, flag, path or signature into the plan without opening
-  the code to confirm it exists.
 - An interface that cannot tell apart two states the spec distinguishes, or
   a map keyed by an id that two sources can both issue.
-- Leaving a project rule (a required end-to-end test, a README update) out
-  of Global Constraints because the spec did not repeat it.
 - Planning around a spec conflict by quietly choosing one reading, or
   filing it under Plan decisions.
 - As reviewer: trusting the Coverage table, rewriting the plan, blocking on
   style, or listing minor remarks as findings so that a sound plan is not
   approved.
-- Using this skill to execute a plan or to write a spec.

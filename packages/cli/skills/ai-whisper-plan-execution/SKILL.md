@@ -1,7 +1,7 @@
 ---
 name: ai-whisper-plan-execution
 description: Use when executing an approved implementation plan as the implementer inside an active ai-whisper autonomous workflow (the SDD plan-execution phase, or a fix round after its code review), never as the reviewer or outside a workflow. Runs a per-task loop of scripted briefs, fresh implementer subagents, controller-run checks, spec-first reviews and a ledger, or the same rules inline when the session has no subagent tool.
-version: 1.0.0
+version: 1.1.0
 ---
 
 # ai-whisper-plan-execution
@@ -21,8 +21,8 @@ subagents.
   tree, where the skill directory is the folder this file was loaded from.
   Only the controller runs them; subagents read the files they produce. If the
   scripts cannot be found, copy the task text out of the plan unchanged, build
-  each package from `git log --oneline`, `git diff --stat` and `git diff -U10`
-  for the range into one file, and say so in the ledger and the report.
+  each package as one file from `git log --oneline`, `git diff --stat` and
+  `git diff -U10` for the range; say so in the ledger and the report.
 
 ## Preconditions
 
@@ -34,31 +34,28 @@ subagents.
 
 Choose by whether this session has a subagent tool, never by the harness's
 name: look for the Agent/Task tool in Claude Code and `spawn_agent` in Codex.
-With none, see "No subagent tool". The escape: a plan of one or two tasks, or
-purely mechanical single-concern work, may be executed inline with per-task
-checks; with a subagent tool, the whole-branch review still goes to a
-subagent.
+With none, see "No subagent tool". A plan of one or two tasks, or purely
+mechanical single-concern work, may run inline with per-task checks; with a
+subagent tool, the whole-branch review still goes to a subagent.
 
 ### Setup
 
 1. Run `scripts/workspace PLAN_FILE`.
 2. If `<workspace>/progress.md` exists, read
    [references/resuming.md](references/resuming.md) first. Otherwise create
-   it: first line `# Plan-execution ledger — plan: <plan file path>`,
-   then `## Departures from the plan`, then `## Log` with
-   `Build base: <sha>` for `HEAD`. Log lines are not list items.
+   it with `Build base: <sha>` for `HEAD`, as
+   [references/ledger.md](references/ledger.md) says.
 3. Read the plan once and keep one todo per task; read the spec. A plan with
-   no reachable spec gets a ledger note, and its rulings are provisional.
+   no reachable spec gets a ledger note, so its rulings are provisional.
 4. Run the scan in [references/preflight.md](references/preflight.md). It is
    not optional.
-5. Baseline: run every project gate (commands the plan's Global Constraints or
-   the project instructions name) with
-   `scripts/run-check PLAN_FILE baseline '<command>'`, and write
-   `Baseline: <command> — green` or
-   `Baseline: <command> — red: <failure>; <failure>`, failures one by one.
+5. Baseline: run every project gate (named by the plan's Global Constraints or
+   the project instructions) with
+   `scripts/run-check PLAN_FILE baseline '<command>'`, and write one
+   `Baseline:` line per gate, each failure listed on its own.
 
-After a lost context, trust the ledger and `git log` over memory. A
-`git clean -fdx` deletes the workspace; recover from `git log`.
+After a lost context, trust the ledger and `git log` over memory; after a
+`git clean -fdx` deleted the workspace, recover from `git log`.
 
 ### The task loop
 
@@ -73,53 +70,58 @@ them, list the live subagents and chase any that finished without reporting.
 1. **Record the starting commit**: `Task <N>: base <sha>`, before dispatching.
 2. **Build the brief** with `scripts/task-brief PLAN_FILE <N>`, then dispatch
    a fresh implementer with [implementer-prompt.md](implementer-prompt.md),
-   following its Dispatch rules. Write `Task <N>: implementer <agent identity>`;
+   following its Dispatch rules. If the brief opens with `WARNING:`, find the
+   rows by hand and record that in the ledger, or record that the task has
+   none. Write `Task <N>: implementer <agent identity>`;
    fix round 1 resumes it.
 3. **Handle the report** as
    [references/handling-reports.md](references/handling-reports.md) says, for
-   every status. A report that says it could not read the spec is a failed
-   dispatch and is not acted on. Its departures and skipped steps are copied
-   to the ledger.
+   every status. A report or review that says it could not read the spec is a
+   failed dispatch and is not acted on. Departures, from the report or reviewer,
+   are copied to the ledger.
 4. **Run the checks** the task names and the project gates with
    `scripts/run-check PLAN_FILE <N> '<command>'`.
 5. **Build the review package** with
    `scripts/review-package --task <N> PLAN_FILE <base> HEAD` and dispatch a
    fresh reviewer with [task-reviewer-prompt.md](task-reviewer-prompt.md),
-   following its Dispatch rules. A review that says it could not read the spec
-   is a failed dispatch too. A review is accepted only when it has both
+   following its Dispatch rules. A review is accepted only when it has both
    verdicts: spec compliance and task quality. The implementer's self-review
    never replaces it. Settle cannot-verify items with
-   [references/cannot-verify.md](references/cannot-verify.md). A departure the
-   reviewer finds that the report omits is ledgered as decided by reviewer
-   finding.
-6. **Fix loop**: on a failed spec verdict, a Critical or Important finding, or
+   [references/cannot-verify.md](references/cannot-verify.md).
+6. **Fix loop**: on a failed spec verdict, a Blocking finding, or
    a cannot-verify item confirmed as a real gap, follow
    [references/fix-loop.md](references/fix-loop.md); read it again before
-   every round. The controller does not fix a task's findings itself.
+   every round. The controller does not fix a task's findings itself. A
+   Carried item is ledgered and the task passes; the standard is
+   [references/blocking-standard.md](references/blocking-standard.md).
 7. **Complete the task**: Never move to the next task while the review has an
-   open Critical or Important finding that is neither fixed nor parked with a
+   open Blocking finding that is neither fixed nor parked with a
    ruling at the cap. Append
    `Task <N>: complete (commits <base7>..<head7>, review clean)` or
    `… <K> parked)`, and mark the todo done.
 
-Every task gets a review, including one the controller did itself (it then
-writes the report file).
+Every task gets a review, including one the controller did itself (it writes
+the report file).
 
 ### Evidence
 
-The controller runs the commands the task names plus the project gates. A red
-result goes back to the implementer (resume it with the failing output; not a
-fix round); only green goes to review.
+A red result goes back to the implementer (resume it with the failing output;
+not a fix round) unless every failure in it is covered: on the baseline list,
+or validated in isolation. Only a green or fully covered result goes to
+review.
 
-The baseline rule: a red gate is excused only when every failure in its
-output is on the baseline list. A failure not on the list, or one that cannot
-be matched, goes back. A check the task itself names is never excused. An
-excused gate is never called green: it is recorded as
-`red — failures present before task 1 only`, in the ledger line
-`Task <N>: gate red — failures present before task 1 only — <command> — <failures>`,
-written before step 5.
+A red gate goes to review only when every failure in its output is on the
+baseline list or validated in isolation
+([references/isolated-failures.md](references/isolated-failures.md)). A
+failure that is neither goes back. A check the task itself names is never
+excused by the baseline rule; a failure of it that passes alone is covered by
+the isolation rule. An excused gate is never called green: a baseline case is
+recorded as `red — failures present before task 1 only` in a
+`Task <N>: gate red` line, a validated test as a
+`Validated in isolation (<N>):` line
+([references/ledger.md](references/ledger.md)), both written before step 5.
 
-An implementer's skipped "watch the test fail" step gets a
+A skipped "watch the test fail" step gets a
 `Task <N>: skipped — <what>` line and is not redone.
 
 ### The spec wins over the plan
@@ -154,23 +156,12 @@ after the last fix. The whole-branch package is built with
 
 ### Fix rounds
 
-When the workflow returns code-review findings:
-
-1. Record `Fix round <K>: base <sha>`, the head the workflow reviewed, before
-   changing anything.
-2. Check each finding against the code. A finding judged wrong is not applied;
-   the report says so with the evidence.
-3. Fix inline, in new commits on top of that base; never amend or rebase the
-   reviewed commits. The whole fix diff runs from that base to the new head.
-4. Run the affected checks and the full suite with
-   `scripts/run-check PLAN_FILE fix '<command>'`. An excused gate gets a
-   `Fix: gate red` line.
-5. Run `scripts/review-package --checks fix PLAN_FILE <base> HEAD` and
-   dispatch one strongest-tier reviewer over the whole fix diff with the
-   package, the findings, the spec and the plan, told to look at what else
-   the change touches, not only at the findings.
-6. If it finds a problem, fix it and have the diff reviewed once more, then
-   report anything still open.
+When the workflow returns code-review findings, record
+`Fix round <K>: base <sha>`, the head the workflow reviewed, before changing
+anything. With a subagent tool, dispatch one fixer on the strongest tier with
+[fixer-prompt.md](fixer-prompt.md) and follow
+[references/fix-rounds.md](references/fix-rounds.md); read it again before
+every round. The controller does not fix the findings itself then.
 
 If every finding was rejected there is no fix diff: build no package,
 dispatch no reviewer, and report each rejected finding. A fix that needs a new design neither the plan nor the spec covers is a stop.
@@ -179,13 +170,10 @@ dispatch no reviewer, and report each rejected finding. A fix that needs a new d
 
 Execute inline, task by task in plan order, keeping the workspace, ledger,
 per-task checks and gates, the spec-wins rule with its departures list, and
-the full suite at the end. Then do one self-review pass over the whole diff
-against the plan's Coverage table and the spec, as a separate step, and fix
-what it finds. In a fix round, it is a separate pass over the fix diff.
+the full suite at the end. Do one self-review pass over the whole diff
+against the plan's Coverage table and the spec, as a separate step. Then do the acceptance pass yourself, as a separate step after the self-review pass, and fix both passes' findings together once ([references/final-review.md](references/final-review.md)). In a fix round, check, fix and review in separate passes.
 
 ### Models
-
-Tiers are the rule; names are examples.
 
 | Role | Tier | Claude Code example | Codex example |
 | --- | --- | --- | --- |
@@ -193,6 +181,10 @@ Tiers are the rule; names are examples.
 | Per-task reviewer and re-reviewer | strongest | `opus` | GPT-6.3-Astra, high reasoning |
 | Whole-branch reviewer | strongest | `opus` | GPT-6.3-Astra, high reasoning |
 | Fix-diff reviewer | strongest | `opus` | GPT-6.3-Astra, high reasoning |
+| Acceptance reviewer | strongest | `opus` | GPT-6.3-Astra, high reasoning |
+| Fixer (fix round, final fix wave, new full-suite failure) | strongest | `opus` | GPT-6.3-Astra, high reasoning |
+
+This table applies even when a general instruction names a default model for subagents.
 
 - A reviewer is never below its implementer's tier.
 - After a second failed review of the same task, the implementer moves to the
@@ -203,23 +195,16 @@ Tiers are the rule; names are examples.
   context explicitly; `spawn_agent` takes optional `model` and
   `reasoning_effort`.
 
-### Commands an unattended run can run
+### Unattended commands
 
-An auto-run denies every permission prompt. Follow these rules and pass them
-on:
-
-- Make file edits with the Edit/Write tools, never through python, sed, perl
-  or a heredoc.
-- Put any script longer than one line in a file and run that file.
-- Keep each Bash command short and single-purpose.
-- Always set the Bash `description`.
-
-If a command is denied, do not retry it as written. Redo it within these rules.
+An auto-run denies every permission prompt. Follow the rules in the
+"Commands" section of [implementer-prompt.md](implementer-prompt.md) yourself
+(file edits through the Edit/Write tools, always the Bash `description`) and
+pass them on to every subagent.
 
 ### Failure handling
 
-- A subagent that dies or hangs is retried once, then done by the controller;
-  the task still gets its review.
+- A subagent that dies or hangs is retried once, then done by the controller.
 - A plan with no task headings is executed inline, and the report says so.
 
 ## Workflow-only rules
@@ -232,42 +217,41 @@ If a command is denied, do not retry it as written. Redo it within these rules.
   shows), and a fix needs a new design (name the open question). For an
   operational stop, name the action, the plan task and step that call for it,
   and what is already committed.
-- Fix rounds arrive from the workflow's code review; the workflow's reviewer
-  follows the handback.
+- The workflow's code review sends the fix rounds and follows each handback.
 - The handback adds: `Execution mode: subagent-driven` or
-  `Execution mode: inline (<reason>)`; the Departures from the plan list, or a
-  line saying there are none; the `Ruling:` lines; known skipped steps; Minor
-  findings left unfixed, one line each; each gate that ended red with only
-  failures present before task 1, with the command and failures, reported as
-  red; and after a fix round, that the fix diff was reviewed and by what, or
-  that there was no fix diff because every finding was rejected.
+  `Execution mode: inline (<reason>)`; known skipped steps; and after a fix
+  round, that the fix diff was reviewed and by what, or that there was no fix
+  diff because every finding was rejected.
+- Run `scripts/handback PLAN_FILE` as the last step before every handback,
+  the first and each fix round's, after the last commit. From the ledger it
+  prints the Departures from the plan list, each gate
+  red only from before task 1 (reported as red), the count of Minor findings
+  left unfixed and the other sections, and writes the same text to
+  `<workspace>/report.md`. Paste its output and add only prose. The sections
+  and line formats: [references/ledger.md](references/ledger.md).
+- Owner checks: for each Coverage row whose Test cell starts `Owner check:`,
+  write `Owner check: <criterion> — run: <what the owner runs> — expect: <what
+  they should see>` when its task completes. A step you cannot do that the plan
+  did not mark gets `Owner check (not foreseen): <step> — evidence: <evidence>`.
+  It is not a CANNOT PROCEED unless the rest of the plan depends on the step.
 
 ## Output
 
-Commits on the branch, the workspace record, and the report items listed
-under "Workflow-only rules".
+Commits, the workspace record, and the report items under "Workflow-only
+rules".
 
 ## Examples
 
-Input: a three-task plan whose Task 2 stores tokens in plain text; the spec
-says "Tokens are stored hashed"; the session has a subagent tool.
+Input: a three-task plan whose Task 2 stores plain-text tokens; the spec
+says "Tokens are stored hashed".
 
 Output: "3/3 tasks complete, commits a1b2c3d..9f8e7d6. Execution mode:
 subagent-driven. Departures from the plan: Task 2 step 3 — Tokens are stored
 hashed — built hashed storage — decided by reviewer finding."
 
-Input: a two-task plan; the session has no subagent tool.
-
-Output: "2/2 tasks complete, commits 4c5d6e7..8a9b0c1. Self-review pass added
-one missing test. Departures from the plan: none. Execution mode: inline (no
-subagent tool)."
 
 ## Anti-patterns
 
-- Pasting task text by hand when the scripts exist.
-- Sending a red or unrun check to review.
-- Passing a spec-breaking result because the plan says so.
-- Calling an excused gate green.
-- Performing a publish or push because the plan lists it.
-- Batching tasks.
-- Fixing workflow findings without the fix-diff review.
+- Sending a check with an uncovered failure, or an unrun check, to review.
+- Fixing workflow findings in the controller session when a subagent tool
+  exists, or without the fix-diff review.

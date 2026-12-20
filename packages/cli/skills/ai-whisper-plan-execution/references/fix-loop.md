@@ -2,16 +2,25 @@
 
 Part of ai-whisper-plan-execution. Ported from the superpowers project
 (subagent-driven-development v7.0.2, MIT; see LICENSE-superpowers). The task
-review reported spec ❌, a Critical or Important finding, or a ⚠️ item you
+review reported spec ❌, a Blocking finding, or a ⚠️ item you
 confirmed as a real gap.
 
-Before the loop starts, two routes leave it immediately:
+## Contents
+
+- Routes that skip the loop: Minor, Carried, plan-mandated
+- Rounds 1 to 5, every round, the scoped re-review
+- The breaker
+
+Before the loop starts, these routes leave it immediately:
 
 - Record Minor findings in the progress ledger as you go
-  (`Task <N>: minor (deferred): <one-liner>`), and point the final
-  whole-branch review at that list so it can triage which must be fixed
-  before merge. A roll-up nobody reads is a silent discard. Minor findings
-  never enter the loop.
+  (`Task <N>: minor (deferred): <one-liner>`; the fix wave and a fix round
+  write `Final:` and `Fix round <K>:` in place of `Task <N>:`, as
+  [ledger.md](ledger.md) gives them). The final review is given the
+  Minor lines for information only. Minor findings never enter the loop.
+- Record each Carried item as
+  `Carried C<k> (Task <N>): <finding> — when: <condition> — effect: <what goes wrong>`.
+  Carried items never enter the loop; the final review rules on each.
 - A finding labeled plan-mandated — or any finding that conflicts with
   what the plan's text requires — is yours to rule on: weigh the finding
   against the plan text, decide with the spec as the binding authority, and
@@ -53,7 +62,7 @@ whole suite. When the implementer reports back, run the task's checks again,
 and the project gates, with
 `bash <skill directory>/scripts/run-check PLAN_FILE N '<command>'`
 before the re-review. A new or unmatched failure goes back to the
-implementer. A gate excused under the baseline rule gets its
+implementer, unless [isolated-failures.md](isolated-failures.md) validates it. A gate excused under the baseline rule gets its
 `Task <N>: gate red — failures present before task 1 only — <command> —
 <failures>` ledger line before the package is built.
 
@@ -61,11 +70,16 @@ implementer. A gate excused under the baseline rule gets its
 `bash <skill directory>/scripts/review-package --task N PLAN_FILE FIX_BASE HEAD`, where FIX_BASE
 is the head the previous review saw, after the task's checks and the project gates have run again.
 Dispatch [re-review-prompt.md](../re-review-prompt.md), as its "Per-task fix
-round" use says, with the findings list, the brief, the report file, and the
-printed diff path. The re-reviewer verdicts each finding ADDRESSED or NOT
-ADDRESSED and flags new breakage in the fix diff only. New Critical/Important
-breakage in the fix diff joins the open findings list. Out-of-scope
-observations go to the ledger as deferred minors — they never extend the loop.
+round" use says, with the findings list, the brief, the report file, the
+printed diff path, and the absolute path of `task-reviewer-prompt.md` as
+`[TASK_REVIEWER_FILE]`, so the re-reviewer sorts new problems by the task
+review's Calibration. The re-reviewer verdicts each finding ADDRESSED or NOT
+ADDRESSED and flags new breakage in the fix diff only. New Blocking
+breakage in the fix diff joins the open findings list. New Carried and Minor
+items in the fix diff are ledgered as such. An out-of-scope observation is
+ledgered by class: a style, naming or polish one as a Minor line, any other as
+a `Carried C<k> (Task <N>): … — when: … — effect: …` line, so the final review
+rules on it; they never extend the loop.
 
 **After each round,** append to the ledger:
 `Task <N>: fix round <R>/5 (<X> addressed, <Y> open — <finding one-liners>; commits <a7>..<b7>)`
@@ -79,13 +93,20 @@ the cross-task context the reviewer lacks:
 
 - **The reviewer is wrong, or the point is contestable:** park it —
   `Task <N>: parked — <finding> — Ruling: <why the code stands>`. The final
-  review sees both sides.
+  review sees both sides. Also write a
+  `Carried C<k> (Task <N>, parked): <finding> — when: <condition> — effect: <what goes wrong>`
+  line, so the final review rules on it.
 - **Real, but nothing downstream builds on it:** park it the same way, with
-  a ruling that says it's real and deferred.
+  a ruling that says it's real and deferred. Also write a
+  `Carried C<k> (Task <N>, parked): <finding> — when: <condition> — effect: <what goes wrong>`
+  line, so the final review rules on it.
 - **Real and load-bearing** — a later task builds on it, or it reveals a
   plan defect: rule on the smallest change that unblocks the dependent work,
   ledger it as `Task <N>: Ruling: <finding> — <what you decided and why>`,
-  and carry it into the next task's dispatch. Parking a structural failure
+  and carry it into the next task's dispatch. Also write a
+  `Carried C<k> (Task <N>, parked): <finding> — when: <condition> — effect: <what goes wrong>`
+  line, so the final review rules on it; your ruling unblocks the dependent
+  work, and the line puts that ruling in front of the final review. Parking a structural failure
   silently lets every dependent task build on it. Stop only when the spec
   itself cannot be met as written.
 

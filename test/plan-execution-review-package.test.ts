@@ -84,6 +84,35 @@ describe("review-package script", () => {
 		);
 	});
 
+	it("review package carries the same coverage rows", () => {
+		const { repo, base } = withEvidence("task-column-forms-plan.md");
+		const r = run("review-package", [
+			"-C",
+			repo,
+			"--task",
+			"3",
+			"docs/plan.md",
+			base,
+			"HEAD",
+		]);
+		expect(r.status).toBe(0);
+		const text = read(pkgPath(r.stdout));
+		for (const req of [
+			"R-BARE",
+			"R-WORD",
+			"R-RANGE",
+			"R-LIST",
+			"R-BOLD",
+			"R-BARE-LIST",
+			"R-TICK",
+			"R-UNDER",
+			"R-BOLD-BARE",
+		])
+			expect(text).toContain(`| ${req} |`);
+		for (const absent of ["R-THIRTY", "R-THREE-B", "R-PROSE"])
+			expect(text).not.toContain(absent);
+	});
+
 	it("every package carries Global Constraints", () => {
 		const { repo, base } = withEvidence();
 		const task = read(
@@ -160,6 +189,35 @@ describe("review-package script", () => {
 			"HEAD",
 		]);
 		expect(r.status).toBe(3);
+	});
+
+	it("review package shows the empty-coverage warning above its title", () => {
+		const warning =
+			"WARNING: the plan has a Coverage table, but no row names Task 7. Find this task's rows by hand, or record in the ledger that it has none.";
+		const { repo, base } = withEvidence("task-column-forms-plan.md", "7");
+		const r = run("review-package", [
+			"-C",
+			repo,
+			"--task",
+			"7",
+			"docs/plan.md",
+			base,
+			"HEAD",
+		]);
+		expect(r.status).toBe(0);
+		const lines = read(pkgPath(r.stdout)).split("\n");
+		expect(lines[0]).toBe(warning);
+		expect(lines[1]).toBe("");
+		expect(lines[2]).toMatch(/^# Review package: /);
+		const ctx = run("task-brief", [
+			"-C",
+			repo,
+			"--context-only",
+			"docs/plan.md",
+			"7",
+		]);
+		expect(ctx.stdout.split("\n")[0]).toBe(warning);
+		expect(ctx.stderr.trim()).toBe(warning);
 	});
 
 	it("old-format plan still gets checks and report", () => {
@@ -271,6 +329,134 @@ describe("review-package script", () => {
 		expect(text).not.toContain("OTHER-TASK-GATE");
 	});
 
+	describe("tests validated in isolation", () => {
+		const mine =
+			"Validated in isolation (3): test/a.test.ts — test: loads the cache — full run: Test timed out in 5000ms — alone: pnpm vitest run test/a.test.ts — not carried: timeout, test unchanged by the branch";
+		// the name of test/import-recovery.test.ts:297, which holds the field separator
+		const mine2 =
+			"Validated in isolation (3): test/a.test.ts — test: is idempotent — second run imports nothing — full run: expected 2 to be 3 — alone: pnpm vitest run test/a.test.ts — carried C1";
+		// label 30 must not match task 3, and a name that mentions " — 3 — " must not make a task-30 line match
+		const other =
+			"Validated in isolation (30): test/z.test.ts — test: retries — 3 — times — full run: Test timed out in 5000ms — alone: pnpm vitest run test/z.test.ts — not carried: timeout, test unchanged by the branch";
+		const fin =
+			"Validated in isolation (final): test/f.test.ts — test: closes the pool — full run: Test timed out in 5000ms — alone: pnpm vitest run test/f.test.ts — not carried: timeout, test unchanged by the branch";
+		const ledger = `${LEDGER_TITLE}\n${mine}\n${other}\n${fin}\n${mine2}\n`;
+		const validated = (text: string) =>
+			text
+				.slice(
+					text.indexOf("## Tests validated in isolation"),
+					text.indexOf("## Checks run by the controller"),
+				)
+				.split("\n")
+				.filter((l) => l.startsWith("Validated"));
+
+		it("review package carries the validated-in-isolation lines of its label", () => {
+			const { repo, base, ws } = withEvidence();
+			run("run-check", ["-C", repo, "docs/plan.md", "final", "true"]);
+			writeFileSync(join(ws, "progress.md"), ledger);
+			const task = read(
+				pkgPath(
+					run("review-package", [
+						"-C",
+						repo,
+						"--task",
+						"3",
+						"docs/plan.md",
+						base,
+						"HEAD",
+					]).stdout,
+				),
+			);
+			expect(validated(task)).toEqual([mine, mine2]);
+			expect(task).not.toContain("test/z.test.ts");
+			expect(task).not.toContain("test/f.test.ts");
+			const finalPkg = read(
+				pkgPath(
+					run("review-package", [
+						"-C",
+						repo,
+						"--checks",
+						"final",
+						"docs/plan.md",
+						base,
+						"HEAD",
+					]).stdout,
+				),
+			);
+			expect(validated(finalPkg)).toEqual([fin]);
+		});
+
+		it("a package with no validated line has no such section", () => {
+			const { repo, base, ws } = withEvidence();
+			writeFileSync(join(ws, "progress.md"), `${LEDGER_TITLE}\n${other}\n`);
+			const text = read(
+				pkgPath(
+					run("review-package", [
+						"-C",
+						repo,
+						"--task",
+						"3",
+						"docs/plan.md",
+						base,
+						"HEAD",
+					]).stdout,
+				),
+			);
+			expect(text).not.toContain("## Tests validated in isolation");
+		});
+
+		it("the section sits after the gates and before the checks", () => {
+			const { repo, base, ws } = withEvidence();
+			writeFileSync(
+				join(ws, "progress.md"),
+				`${LEDGER_TITLE}\nTask 3: gate red — failures present before task 1 only — npm test — x\n${mine}\n`,
+			);
+			const text = read(
+				pkgPath(
+					run("review-package", [
+						"-C",
+						repo,
+						"--task",
+						"3",
+						"docs/plan.md",
+						base,
+						"HEAD",
+					]).stdout,
+				),
+			);
+			const at = (s: string) => text.indexOf(s);
+			expect(at("## Gates red before task 1")).toBeGreaterThan(-1);
+			expect(at("## Tests validated in isolation")).toBeGreaterThan(
+				at("## Gates red before task 1"),
+			);
+			expect(at("## Checks run by the controller")).toBeGreaterThan(
+				at("## Tests validated in isolation"),
+			);
+		});
+
+		it("the check log shows the red full run and the green one-file run", () => {
+			const { repo, base } = taskRepo();
+			writeFileSync(join(repo, "r.md"), "r\n");
+			run("run-check", ["-C", repo, "docs/plan.md", "3", "exit 1"]);
+			run("run-check", ["-C", repo, "docs/plan.md", "3", "exit 0"]);
+			writeFileSync(join(workspaceOf(repo), "task-3-report.md"), "report\n");
+			const text = read(
+				pkgPath(
+					run("review-package", [
+						"-C",
+						repo,
+						"--task",
+						"3",
+						"docs/plan.md",
+						base,
+						"HEAD",
+					]).stdout,
+				),
+			);
+			expect(text).toMatch(/=== exit: 1 ===[\s\S]*=== exit: 0 ===/);
+		});
+	});
+
 	it("final package carries the full-suite output and the excused failures", () => {
 		const { repo, base, ws } = taskRepo(); // no task evidence at all
 		const red = run("run-check", [
@@ -320,7 +506,7 @@ describe("review-package script", () => {
 			mkdirSync(taken, { recursive: true });
 			if (marker !== null) writeFileSync(join(taken, "plan-path"), marker);
 			const foreign =
-				"# Plan-execution ledger — plan: other/plan.md\nFinal: gate red — x — y — FOREIGN-EXEMPTION\n";
+				"# Plan-execution ledger — plan: other/plan.md\nFinal: gate red — x — y — FOREIGN-EXEMPTION\nValidated in isolation (final): test/x.test.ts — test: t — full run: f — alone: c — carried C1 FOREIGN-VALIDATED\n";
 			writeFileSync(join(taken, "progress.md"), foreign);
 			const ws = run("workspace", ["-C", repo, "docs/plan.md"]);
 			expect(ws.status).toBe(0);
@@ -339,6 +525,7 @@ describe("review-package script", () => {
 			]);
 			expect(r.status).toBe(0);
 			expect(read(pkgPath(r.stdout))).not.toContain("FOREIGN-EXEMPTION");
+			expect(read(pkgPath(r.stdout))).not.toContain("FOREIGN-VALIDATED");
 			expect(read(join(taken, "progress.md"))).toBe(foreign);
 			expect(readdirSync(taken).sort()).toEqual(
 				marker === null ? ["progress.md"] : ["plan-path", "progress.md"],

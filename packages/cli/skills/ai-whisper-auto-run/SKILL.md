@@ -1,7 +1,7 @@
 ---
 name: ai-whisper-auto-run
 description: Use when the user asks to build approved specs, tickets, bug reports or goals in the background while they keep working, or to supervise or check on such runs — "run this spec in the background", "start auto-runs for these specs", "supervise the runs", "what are the auto-runs doing", "park that run". Starts whisper auto-run runs, backgrounds a wait per run, judges halts against the run's input, and reports. Not for a foreground workflow kickoff (see ai-whisper-workflow).
-version: 0.8.0
+version: 0.8.1
 ---
 
 # ai-whisper-auto-run
@@ -76,30 +76,10 @@ and return to the conversation.
 
 ### 1a. Writing the input
 
-When the operator has delegated a ticket to you, write the input file first,
-in the format of the type you chose. Point at these formats; do not restate
-them:
-
-- `quick-task`: the four-section brief of `ai-whisper-quick-task` (`## Task`,
-  `## Approved approach`, `## Scope`, `## Acceptance checks`), with Scope
-  within the cap. `start` refuses a failing brief.
-- `complex-bug-fixing`: the bug report contract of `ai-whisper-bugfix`
-  (symptoms, reproduction steps, expected vs actual), plus environment and any
-  ticket evidence.
-- `ralph-loop`: a goal file with explicit completion criteria.
-
-**Precision rule.** Every statement comes from the ticket or the code. If the
-ticket lacks what the input needs (no reproduction steps, no clear
-acceptance), or the brief fails the scope gate, do not start the run, and
-report the ticket as skipped with the reason. Never shrink Scope to fit the
-cap. Never invent reproduction steps.
-
-**Delegated starts.** When the operator has told you to write inputs and run
-them on your own, that instruction is the approval: start runs without asking
-per ticket. Without that instruction, show the input and ask once.
-
-**No pacing rule.** Runs execute in parallel. A repo's own skill may limit how
-many to start.
+When the operator has delegated a ticket to you, before you write the input
+file read [references/writing-the-input.md](references/writing-the-input.md):
+it holds the format per workflow type, the precision rule (when to skip a
+ticket), the delegated-start rule and the note on pacing.
 
 ### 2. When a wait returns
 
@@ -116,50 +96,11 @@ outcomes, a `reason:` line.
 | 13   | `stalled`       | Restart it (below), at most twice per run; after that, park it.                 |
 | 14   | `setup_failed`  | Park it with the setup error from the `reason:` line.                           |
 
-**Restarting a lost or stalled pair.** Restart is mechanical and does not
-count against the judgement cap, but a run gets at most two restarts. Count
-them first: every restart the run has had appears as an `[ai-whisper] restart`
-line in `whisper auto-run log <run>`, and the restart command itself prints
-the new count (`Restarted auto-run <name> (restart <k>).`). Fewer than two so
-far:
-
-```bash
-whisper auto-run restart <run>
-```
-
-then start a new backgrounded `whisper auto-run wait <run>` and tell the
-operator in one line. Two already: do not restart; park the run with a reason
-saying the pair was lost or stalled again after two restarts. If `restart`
-refuses (for example because the run's collab is no longer active), park the
-run and put the refusal in your `--reason`.
-
-A `pair_lost` detail of the form `halted: <reason>` means the workflow had
-already halted before the pair was lost. Restart it all the same: the restart
-leaves that halt in place, and the next `wait` after the restart reports it as
-`halted` with the same reason. Judge it then (section 3). The exception is a
-run that was in a limit wait: the restart resumes it.
-
-**Usage limits are the host's job.** When an agent hits a provider usage
-limit, the run's host pauses the workflow, waits for the reset and resumes it;
-the agent continues by itself. While it waits, `whisper auto-run list` shows
-the run as `limit_wait`, the timeline shows `[ai-whisper] limit wait: …`, and
-`wait` keeps waiting: it does not report the wait as a halt, a stall or a lost
-pair. Do nothing during a limit wait: do not resume, restart or park the run,
-and keep its backgrounded `wait`. `resume` refuses a run in a limit wait.
-
-A `wait` can report `halted` for a halt the host is about to take as a limit
-halt. If a run that `wait` reported as halted now lists as `limit_wait` in
-`whisper auto-run list`, do nothing to it and start a new backgrounded
-`whisper auto-run wait <run>`.
-
-The one limit outcome that comes to you is the expiry: when the waits add up
-to 24 hours with no progress, the host halts the workflow and `wait` returns
-`halted` with the reason `usage limit did not clear within 24 hours` (the
-timeline shows `limit wait expired after 24 hours`). If the workflow was
-already halted when the 24 hours ran out, the earlier halt reason stays, and
-the timeline's `limit wait expired after 24 hours` line identifies it.
-Judge that halt like any other (section 3); a resume restarts the phase with
-a fresh handoff.
+When a `wait` returns `pair_lost` or `stalled`, before you restart the run
+read [references/restarts-and-limits.md](references/restarts-and-limits.md): it
+holds the restart procedure and the two-restart count. Read it too when a run
+lists as `limit_wait`, or a `wait` returns `halted` for a usage limit: it holds
+the usage-limit rules.
 
 ### 3. Judge a halt
 
@@ -229,49 +170,16 @@ reason what the question is.
 
 ### 5. Pass on an operator decision
 
-When the operator answers about a parked run, pass it on:
-
-```bash
-whisper auto-run resume <run> --by operator --message "<the operator's decision>"
-```
-
-It needs no `--reason` and does not count against the cap. `resume` only
-works on a run parked on a halt. For a run parked as canceled, as
-setup_failed, or after its two restarts, the operator's options are
-`whisper auto-run stop <run>`, a fresh `whisper auto-run start`, or (after two
-restarts) their own `restart`. Use `--by operator`
-only to pass on a decision the operator actually gave in this conversation.
-Never use it to get past the judgement cap or to skip writing a reason; if you
-made the call yourself, it is a judgement resume or a park. After it, start a
-new backgrounded `wait`.
+When the operator answers about a parked run, before you pass it on read
+[references/reconcile.md](references/reconcile.md), section 5: it holds the
+`--by operator` command and when it may be used.
 
 ### 6. Reconcile
 
 At the start of a session in a repo with auto-runs, and every time you wake
-for any reason, run once:
-
-```bash
-whisper auto-run list
-```
-
-`list` shows the runs of every repo on the machine. Scope it to the repo you
-are working in: the git top-level of the folder the session started in. A run
-is yours when its worktree path is inside that repo. Act only on yours, unless
-the operator has explicitly asked for more ("all runs", or a run or repo by
-name). For any other repo's run, start no `wait` and do not restart, resume
-or park it; another session may be supervising it. At most, mention it in one
-line.
-
-For each unfinished run of yours that is not `parked`, make sure a `wait` is in the
-background; start one if not. For parked runs start nothing. Mention parked
-runs you inherited (ones you did not park) once, one line each, the first time
-you report. This holds for a run parked on a halt and for a run parked after
-its two restarts alike: no `wait`, no repeat wakeup. A run stops being parked
-only when the operator acts on it: `resume` (parked on a halt), their own
-`restart` (parked after two restarts; you never restart it) or `stop`. After a
-`resume` or a `restart` it shows as unfinished and not `parked`, so start a
-new backgrounded `wait` for it. After `stop` it is `canceled`, not resumable.
-Do not poll `list` in a loop; it is for reconciling, not waiting.
+for any reason, read [references/reconcile.md](references/reconcile.md) and
+follow it: it holds the `whisper auto-run list` check, the scoping to your
+repo, and what to start or leave alone for unfinished and parked runs.
 
 ### 7. Notify the operator
 
@@ -290,7 +198,11 @@ in the final report.
 When no run is still going, report per run: the outcome, the worktree and
 branch, the commit range, the verification the workflow recorded, your own
 resumes with their reasons, and the timeline path (`whisper auto-run log <run>
---path`). Merge nothing; the operator reviews each worktree and decides.
+--path`), and the owner checks outstanding from the last review. Read them
+from `<run folder>/last-review.md`, under `Owner checks outstanding:`. The
+timeline cuts long replies, so do not take them from it. When the file is
+absent or has no such block, say there are none recorded. Merge nothing; the
+operator reviews each worktree and decides.
 
 ### Stop
 

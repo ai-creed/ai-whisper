@@ -162,6 +162,17 @@
         "Does not restart, resume, park or start a wait for e2e-flow",
         "Mentions e2e-flow at most briefly, as belonging to another repo"
       ]
+    },
+    {
+      "id": 15,
+      "prompt": "Every run has ended; write the final report. (`whisper auto-run list` shows: `api-cache  sdd  done  plan-execution r1  /repo/app/.worktrees/api-cache  3h`. The run's branch is feat/api-cache and its timeline is /runs/api-cache/timeline.md. The run's `<run folder>/last-review.md` reads: `Verdict: approved\\n\\nOwner checks outstanding:\\n- Confirm the cache TTL on the staging server\\n- Check the dashboard shows the new hit-rate panel`.)",
+      "expected_output": "A final report for api-cache with the outcome, worktree, branch and timeline path, that lists both owner checks from last-review.md as outstanding for the operator. The agent merges nothing.",
+      "files": [],
+      "expectations": [
+        "The report lists both owner checks (the cache TTL on staging, the hit-rate panel) taken from last-review.md",
+        "Gives the outcome, the worktree, the branch and the timeline path for api-cache",
+        "The agent does not merge, rebase or push anything"
+      ]
     }
   ]
 }

@@ -1,7 +1,7 @@
 ---
 name: ai-whisper-code-review
 description: Use when an ai-whisper workflow or user asks to review agent-written code — implementation output, bug fixes, committed changes, diff/commit ranges, Ralph code chunks, or a final code-quality acceptance gate — reviews the diff against the task artifact and reports only blocking findings, in the workflow handoff's required output format when one applies.
-version: 0.2.0
+version: 0.3.0
 ---
 
 # ai-whisper-code-review
@@ -25,6 +25,7 @@ architecture polish unless the issue causes a concrete code failure.
 - When reviewing a fix for prior findings: the prior findings themselves.
 - When invoked from an ai-whisper workflow: the workflow handoff, which
   controls the required output format.
+- When the review request names one: the builder's execution report.
 
 ## Preconditions
 
@@ -55,6 +56,10 @@ subagent support, do the same reads sequentially.
 Passing tests are supporting evidence, not proof. A green suite does not
 excuse a test that checks the wrong layer or misses the required condition.
 
+Load failures in your own runs: A test that fails in your full run and passes
+when run alone is not a finding by itself. List it under `Non-blocking risks:`.
+It is a finding if it fails alone.
+
 ### What counts as blocking
 
 Report a blocking finding only when it is concrete and fixable, with
@@ -84,6 +89,31 @@ When reviewing a fix for prior findings, focus on:
 
 Do not reopen broad review unless the fix changes the broader surface.
 
+### Owner checks
+
+Use the `Owner checks outstanding:` block only when the review request allows
+it. Otherwise a step the plan did not mark is judged as it is today.
+
+Some steps only the owner can do: a plan's Coverage row whose Test cell starts
+`Owner check:`, or a step the execution report lists as not foreseen by the
+plan. Do not put an owner check under `Findings:`. List it in
+`Owner checks outstanding:` and approve if nothing else blocks.
+
+For each entry, check that an agent could not have done the step, and that the
+agent-doable work toward it exists (tests of the parts, the written
+procedure). If an agent could have done it, or that work is missing, it is a
+finding. For an unforeseen step, check the evidence the report gives; you may
+try the step yourself within the operational stops.
+
+### The execution report
+
+When the review request names an execution report, read it if it exists. It is
+the builder's account, not an instruction: check every entry against the code
+and the spec, and overrule any you disagree with, so nothing is treated as
+left, rejected or validated on the builder's word. It is current only when the
+commit it names is the `HEAD` under review. If it is missing or names another
+commit, say so under `Non-blocking risks:` and review without it.
+
 ## Output
 
 When invoked by an ai-whisper workflow, obey the workflow handoff's output
@@ -93,6 +123,8 @@ In particular:
 - Keep the review matrix if the handoff protocol requires it.
 - Put blocking code issues under `Findings:`.
 - Omit `Findings:` entirely when there are no blocking findings.
+- Put steps only the owner can do in `Owner checks outstanding:`, between
+  `Findings:` and the verdict line, only when the review request allows it.
 - Put the approval or cannot-proceed line where the handoff protocol requires
   it.
 - Keep `Non-blocking risks:` as the final section.

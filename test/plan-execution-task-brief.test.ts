@@ -435,6 +435,174 @@ describe("task-brief script", () => {
 	});
 });
 
+describe("task-brief coverage matching", () => {
+	const repo = planRepo(read(join(fixtures, "task-column-forms-plan.md")));
+	const reqs = (text: string) =>
+		text
+			.slice(text.indexOf("## Coverage rows for Task"))
+			.split("\n")
+			.filter((l) => l.startsWith("| R-"))
+			.map((l) => l.split("|")[1]!.trim());
+
+	it.each([
+		"R-BARE",
+		"R-WORD",
+		"R-RANGE",
+		"R-LIST",
+		"R-BOLD",
+		"R-BARE-LIST",
+		"R-TICK",
+		"R-UNDER",
+		"R-BOLD-BARE",
+	])("coverage rows match each allowed form of the Task column (%s)", (req) =>
+		expect(reqs(brief(repo, "3").text)).toContain(req),
+	);
+	it("task 3 gets exactly its nine rows, in table order", () => {
+		expect(reqs(brief(repo, "3").text)).toEqual([
+			"R-BARE",
+			"R-WORD",
+			"R-RANGE",
+			"R-LIST",
+			"R-BOLD",
+			"R-BARE-LIST",
+			"R-TICK",
+			"R-UNDER",
+			"R-BOLD-BARE",
+		]);
+	});
+	it("tasks 30, 3b, 5 and 2 get only their own rows", () => {
+		expect(reqs(brief(repo, "30").text)).toEqual(["R-THIRTY", "R-THIRTY-WORD"]);
+		expect(reqs(brief(repo, "3b").text)).toEqual([
+			"R-THREE-B",
+			"R-BARE-THREE-B",
+		]);
+		expect(reqs(brief(repo, "5").text)).toEqual([
+			"R-LIST",
+			"R-BARE-LIST",
+			"R-FIVE",
+		]);
+		expect(reqs(brief(repo, "2").text)).toEqual(["R-RANGE"]);
+	});
+});
+
+describe("task-brief empty-coverage warning", () => {
+	const WARNING =
+		"WARNING: the plan has a Coverage table, but no row names Task 7. Find this task's rows by hand, or record in the ledger that it has none.";
+	const fixturePlan = read(join(fixtures, "task-column-forms-plan.md"));
+
+	it("a task no coverage row names gets the same warning on both channels", () => {
+		const { r, text } = brief(planRepo(fixturePlan), "7");
+		expect(r.status).toBe(0);
+		expect(r.stderr.split("\n").filter((l) => l !== "")).toEqual([WARNING]);
+		expect(text.split("\n")[0]).toBe(WARNING);
+		expect(text.split("\n")[1]).toBe("### Task 7");
+	});
+	it("--context-only puts the same warning first and on stderr", () => {
+		const r = run("task-brief", [
+			"-C",
+			planRepo(fixturePlan),
+			"--context-only",
+			"docs/plan.md",
+			"7",
+		]);
+		expect(r.status).toBe(0);
+		expect(r.stderr.split("\n").filter((l) => l !== "")).toEqual([WARNING]);
+		expect(r.stdout.split("\n")[0]).toBe(WARNING);
+	});
+	it("a task with rows gets no warning", () => {
+		const { r, text } = brief(planRepo(fixturePlan), "3");
+		expect(r.stderr).toBe("");
+		expect(text).not.toContain("WARNING:");
+	});
+	it("a plan with no Coverage section gets the notice and no warning", () => {
+		const repo = makeRepo("old-format-plan.md");
+		const { r, text } = brief(repo, "1");
+		expect(r.stderr).toBe("");
+		expect(text.split("\n")[0]).toMatch(/^> Plan sections not found: /);
+		expect(text).not.toContain("WARNING:");
+	});
+	it("the warning comes before the sections-not-found notice", () => {
+		const plan = fixturePlan.replace(
+			/## Plan decisions\n\n.*\n\n---\n/,
+			"---\n",
+		);
+		expect(plan).not.toContain("## Plan decisions");
+		const lines = brief(planRepo(plan), "7").text.split("\n");
+		expect(lines[0]).toBe(WARNING);
+		expect(lines[1]).toMatch(/^> Plan sections not found: Plan decisions$/);
+	});
+});
+
+describe("task-brief Coverage table forms", () => {
+	const fixturePlan = read(join(fixtures, "task-column-forms-plan.md"));
+	const WARNING_7 =
+		"WARNING: the plan has a Coverage table, but no row names Task 7. Find this task's rows by hand, or record in the ledger that it has none.";
+	/** The fixture with the optional outer pipes of every table line removed. */
+	const bare = fixturePlan.replace(/^\| (.*) \|$/gm, "$1");
+	const reqs = (text: string) =>
+		text
+			.slice(text.indexOf("## Coverage rows for Task"))
+			.split("\n")
+			.filter((l) => /^\|? ?R-/.test(l))
+			.map((l) => l.replace(/^\| /, "").split("|")[0]!.trim());
+
+	it("a table without outer pipes gives task 3 its rows", () => {
+		expect(bare).toContain(
+			"\nRequirement | Task | Test | Rejects\n--- | --- | --- | ---\n",
+		);
+		const { r, text } = brief(planRepo(bare), "3");
+		expect(r.stderr).toBe("");
+		expect(text).toContain(
+			"Requirement | Task | Test | Rejects\n--- | --- | --- | ---\nR-BARE | 3 | t | r\n",
+		);
+		expect(reqs(text)).toEqual([
+			"R-BARE",
+			"R-WORD",
+			"R-RANGE",
+			"R-LIST",
+			"R-BOLD",
+			"R-BARE-LIST",
+			"R-TICK",
+			"R-UNDER",
+			"R-BOLD-BARE",
+		]);
+	});
+
+	it("a table without outer pipes still warns a task no row names", () => {
+		const { r, text } = brief(planRepo(bare), "7");
+		expect(r.status).toBe(0);
+		expect(r.stderr.split("\n").filter((l) => l !== "")).toEqual([WARNING_7]);
+		expect(text.split("\n")[0]).toBe(WARNING_7);
+	});
+
+	it.each([
+		["a blank line", "\n\n"],
+		["no blank line", "\n"],
+	])(
+		"a prose line with a pipe above the table is not the table (%s)",
+		(_, gap) => {
+			const plan = fixturePlan.replace(
+				"## Coverage\n\n",
+				`## Coverage\n\nRows read \`Task 3 | Task 5\` when a row has two tasks.${gap}`,
+			);
+			expect(plan).toContain("Task 5` when a row has two tasks.");
+			expect(reqs(brief(planRepo(plan), "3").text)).toHaveLength(9);
+			const seven = brief(planRepo(plan), "7");
+			expect(seven.text.split("\n")[0]).toBe(WARNING_7);
+		},
+	);
+
+	it("a prose line with a pipe over a horizontal rule is not a table", () => {
+		const plan = fixturePlan.replace(
+			/## Coverage\n\n[\s\S]*?\n\n## Plan decisions/,
+			"## Coverage\n\nSee a | b below.\n---\n\n## Plan decisions",
+		);
+		const { r, text } = brief(planRepo(plan), "7");
+		expect(r.stderr).toBe("");
+		expect(text).not.toContain("WARNING:");
+	});
+});
+
 describe("task-brief with unusual paths", () => {
 	/** A repo with a copy of the fixture plan at `name`. */
 	function namedPlan(name: string, at?: string) {

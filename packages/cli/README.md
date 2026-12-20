@@ -85,7 +85,7 @@ pnpm install
 pnpm build
 ```
 
-Install the bundled agent skills once (they let the agents verify, kick off, and report on workflows). This also installs `ai-whisper-code-review`, the skill workflow code-review handoffs use to evaluate agent-written code, `ai-whisper-plan-execution`, the skill plan-execution handoffs use to run an approved plan task by task, with checks run by the builder itself, a review of every task against the spec, and a whole-branch review before the hand-over, and `writing-implementation-plans`, the skill plan-writing handoffs use to write and review an implementation plan against its spec:
+Install the bundled agent skills once (they let the agents verify, kick off, and report on workflows). This also installs `ai-whisper-code-review`, the skill workflow code-review handoffs use to evaluate agent-written code, `ai-whisper-plan-execution`, the skill plan-execution handoffs use to run an approved plan task by task, with checks run by the builder itself, a review of every task against the spec, and before the hand-over a whole-branch review and an acceptance pass that exercises the spec's acceptance criteria, and `writing-implementation-plans`, the skill plan-writing handoffs use to write and review an implementation plan against its spec:
 
 ```bash
 whisper skill install
@@ -156,7 +156,7 @@ The commands (every one takes a run id or the run's name):
 
 `--pretty` indents the JSON for reading; it only works with `--json`. The JSON shape is a versioned contract: see [Auto-run JSON contract](docs/auto-run-json-contract.md).
 
-**The run folder.** Each run keeps its history in `<state root>/auto-runs/<run id>/` (the state root is `~/.ai-whisper` unless `AI_WHISPER_STATE_ROOT` is set), outside the worktree. It holds `run.json` (the run record), `events.jsonl`, `timeline.md`, copies of each agent's session transcript in `transcripts/`, and `host.log` plus `mount-<agent>.log` for debugging. There is no new database table; the workflow's state stays in the shared database.
+**The run folder.** Each run keeps its history in `<state root>/auto-runs/<run id>/` (the state root is `~/.ai-whisper` unless `AI_WHISPER_STATE_ROOT` is set), outside the worktree. It holds `run.json` (the run record), `events.jsonl`, `timeline.md`, `plan-execution/` (a copy of the builder's workspace) and `last-review.md` (the last review reply in full), copies of each agent's session transcript in `transcripts/`, and `host.log` plus `mount-<agent>.log` for debugging. There is no new database table; the workflow's state stays in the shared database.
 
 **Reading the timeline.** `whisper auto-run log <run>` merges the database, the run's events and both agents' transcripts into one time-ordered file. Lines start with a time and a tag: `[ai-whisper]` for kickoff, handoffs, verdicts and halts, `[ai-whisper -> claude]` for what was sent to an agent, `[claude]` and `[codex]` for what the agents said and the tools they ran, and `[supervisor]` for every judgement resume and park, with its reason. Tool results and hidden reasoning are left out; search `transcripts/` for those.
 

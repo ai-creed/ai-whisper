@@ -1,0 +1,235 @@
+#!/usr/bin/env bash
+# Print the execution report the controller pastes into every handback, built
+# from the plan's ledger (progress.md), and write the same bytes to
+# <workspace>/report.md, which the workflow's reviewer reads. The report is
+# computed from the ledger, so a handback cannot leave out a ruling, a
+# departure, a carried item or an owner check the ledger holds.
+#
+# Usage: handback [-C DIR] PLAN_FILE
+# The workspace is the one the workspace script names; -C DIR runs as if
+# started in DIR, as in the workspace script. The line types the report reads
+# are in references/ledger.md.
+#
+# Report layout, in this order, every section always present ("None." when
+# empty): the title "# Execution report — plan: <plan as the ledger's first
+# line has it>", HEAD, the handback (first, or fix round <K> for the highest
+# K that has a "Fix round <K>: base" line), then ## Tasks (done of total; the
+# total is the number of task headings task-brief --task-ids finds, the done
+# count the distinct ids on "Task <N>: complete" lines), ## Departures from
+# the plan, ## Rulings, ## Carried items (each with its final ruling), ##
+# Tests validated in isolation, ## Gates red from the baseline, ## Owner
+# checks outstanding:, ## Minor findings, ## Fix rounds.
+# A line is classified by its prefix first; only a line that matches none of
+# the other line types is tested for "Ruling:". A carried item with no final
+# ruling is printed as "no ruling recorded" and warned about on stderr; the
+# exit code stays 0, so an unattended run can still hand back.
+#
+# Exit codes: 2 usage, a missing plan, or a workspace or repository failure;
+# 5 the workspace has no progress.md, or its ledger names another plan.
+# Nothing is written to report.md on a failure.
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+if [ "${1:-}" = "-C" ]; then
+  [ -d "${2:-}" ] || { echo "bad -C directory: ${2:-}" >&2; exit 2; }
+  cd "$2"
+  shift 2
+fi
+
+if [ $# -ne 1 ]; then
+  echo "usage: handback [-C DIR] PLAN_FILE" >&2
+  exit 2
+fi
+
+plan=$1
+[ -f "$plan" ] || { echo "no such plan file: $plan" >&2; exit 2; }
+# A bare file name gains ./, so no script or tool it reaches takes it for an
+# option (-x.md) or an awk assignment (a=b.md).
+case "$plan" in */*) ;; *) plan="./$plan" ;; esac
+
+# Invoke via bash rather than direct exec: some extractors strip Unix exec
+# bits when unpacking packages.
+dir=$("${BASH:-bash}" "$here/workspace" "$plan") || exit 2
+repo=$("${BASH:-bash}" "$here/repo" --with-commit) || exit 2
+
+ledger="$dir/progress.md"
+if [ ! -f "$ledger" ]; then
+  echo "handback: no ledger at $ledger; there is nothing to report" >&2
+  exit 5
+fi
+owner=$("${BASH:-bash}" "$here/workspace" --ledger-owner "$plan" "$ledger") || exit 2
+case "$owner" in
+  foreign*)
+    echo "handback: $ledger names another plan (${owner#foreign }); refusing to report from it" >&2
+    exit 5
+    ;;
+esac
+
+total=$("${BASH:-bash}" "$here/task-brief" --task-ids "$plan" | wc -l | tr -d ' ') || exit 2
+head_sha=$(git -C "$repo" rev-parse HEAD) || exit 2
+
+# The plan as the ledger's first line names it, found the way the workspace
+# script finds it; the plan argument stands in for a ledger with no title.
+IFS= read -r first < "$ledger" || true
+first=${first%$'\r'}
+title=$plan
+case "$first" in
+  "#"*"plan:"*)
+    title=${first#*plan:}
+    title=${title#"${title%%[![:space:]]*}"}
+    title=${title%"${title##*[![:space:]]}"}
+    ;;
+esac
+
+emdash=$'\xe2\x80\x94'
+tmp=$(mktemp "$dir/.handback.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+
+REPORT_TITLE=$title REPORT_HEAD=$head_sha awk -v total="$total" -v dash="$emdash" '
+function line_after(s, prefix) { return substr(s, length(prefix) + 1) }
+{ sub(/\r$/, "") }
+NR == 1 { next }
+/^## / { sec = $0; next }
+sec == "## Departures from the plan" {
+  if (index($0, "- ") == 1) dep[nd++] = $0
+  next
+}
+index($0, "Carried C") == 1 {
+  rest = line_after($0, "Carried ")
+  id = substr(rest, 1, index(rest, " ") - 1)
+  if (!(id in carried_seen)) { carried_seen[id] = 1; corder[nc++] = id }
+  carried[id] = rest
+  next
+}
+index($0, "Final ruling C") == 1 {
+  rest = line_after($0, "Final ruling ")
+  id = substr(rest, 1, index(rest, ":") - 1)
+  ruling[id] = substr(rest, index(rest, ": ") + 2)
+  next
+}
+index($0, "Validated in isolation (") == 1 {
+  rest = line_after($0, "Validated in isolation ")
+  iso[ni++] = "- " rest
+  next
+}
+index($0, "Owner check (not foreseen): ") == 1 {
+  owner[no++] = "- not foreseen by the plan: " line_after($0, "Owner check (not foreseen): ")
+  next
+}
+index($0, "Owner check: ") == 1 {
+  owner[no++] = "- " line_after($0, "Owner check: ")
+  next
+}
+index($0, "Fix round ") == 1 {
+  rest = line_after($0, "Fix round ")
+  k = substr(rest, 1, index(rest, ":") - 1)
+  body = substr(rest, index(rest, ": ") + 2)
+  known = index(body, "base ") == 1 || index(body, "commits ") == 1 \
+    || index(body, "finding F") == 1 || index(body, "ruling F") == 1
+  # Any other "Fix round" line (a Ruling:, say) falls through to the tests below.
+  if (known) {
+    if (!(k in round_seen)) { round_seen[k] = 1; rorder[nr++] = k }
+    if (index(body, "base ") == 1) {
+      base[k] = substr(substr(body, 6), 1, 7)
+      if (!have_fix || k + 0 > maxk + 0) { maxk = k; have_fix = 1 }
+    } else if (index(body, "commits ") == 1) {
+      commits[k] = substr(body, 9)
+    } else if (index(body, "finding F") == 1) {
+      rest = substr(body, 9)
+      f = substr(rest, 1, index(rest, ":") - 1)
+      fcount[k]++
+      flist[k, fcount[k]] = f
+      ftext[k, f] = substr(rest, index(rest, ": ") + 2)
+    } else {
+      rest = substr(body, 8)
+      f = substr(rest, 1, index(rest, ":") - 1)
+      frule[k, f] = substr(rest, index(rest, ": ") + 2)
+    }
+    next
+  }
+}
+/^Task [^ :]+: complete/ {
+  match($0, /^Task [^ :]+/)
+  done_ids[substr($0, 6, RLENGTH - 5)] = 1
+  next
+}
+/^(Task [^ :]+|Final|Fix round [0-9]+): minor \(deferred\):/ { minors++; next }
+index($0, "gate red " dash " failures present before task 1 only") > 0 {
+  gates[ng++] = "- " $0
+  next
+}
+index($0, "Ruling:") > 0 { rul[nrul++] = $0; next }
+
+function section(title) { printf "\n## %s\n", title }
+END {
+  for (id in done_ids) done++
+  print "# Execution report " dash " plan: " ENVIRON["REPORT_TITLE"]
+  print ""
+  print "HEAD: " ENVIRON["REPORT_HEAD"]
+  print "Handback: " (have_fix ? "fix round " maxk : "first")
+
+  section("Tasks")
+  printf "%d of %d tasks complete.\n", done, total
+
+  section("Departures from the plan")
+  if (nd == 0) print "None."
+  for (i = 0; i < nd; i++) print dep[i]
+
+  section("Rulings")
+  if (nrul == 0) print "None."
+  for (i = 0; i < nrul; i++) print "- " rul[i]
+
+  section("Carried items")
+  if (nc == 0) print "None."
+  for (i = 0; i < nc; i++) {
+    id = corder[i]
+    if (id in ruling) r = ruling[id]
+    else {
+      r = "no ruling recorded"
+      printf "handback: warning: carried item %s has no final ruling\n", id > "/dev/stderr"
+    }
+    print "- " carried[id] " " dash " ruling: " r
+  }
+
+  section("Tests validated in isolation")
+  if (ni == 0) print "None."
+  for (i = 0; i < ni; i++) print iso[i]
+
+  section("Gates red from the baseline")
+  if (ng == 0) print "None."
+  for (i = 0; i < ng; i++) print gates[i]
+
+  section("Owner checks outstanding:")
+  if (no == 0) print "None."
+  for (i = 0; i < no; i++) print owner[i]
+
+  section("Minor findings")
+  if (minors == 0) print "None."
+  else printf "%d recorded, not fixed.\n", minors
+
+  section("Fix rounds")
+  if (nr == 0) print "None."
+  for (i = 0; i < nr; i++) {
+    k = rorder[i]
+    h = "### Fix round " k
+    if ((k in base) || (k in commits)) {
+      h = h " ("
+      if (k in base) h = h "base " base[k]
+      if ((k in base) && (k in commits)) h = h ", "
+      if (k in commits) h = h "commits " commits[k]
+      h = h ")"
+    }
+    print ""
+    print h
+    for (j = 1; j <= fcount[k]; j++) {
+      f = flist[k, j]
+      l = "- " f ": " ftext[k, f]
+      if ((k, f) in frule) l = l " " dash " ruling: " frule[k, f]
+      print l
+    }
+  }
+}
+' "$ledger" > "$tmp"
+
+mv -f "$tmp" "$dir/report.md"
+cat "$dir/report.md"

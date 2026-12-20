@@ -14,15 +14,18 @@
 # workspace script.
 #
 # Package layout, in this order:
-#   - the notice line of task-brief (only with --task, only when the plan lacks
-#     sections), then "# Review package: BASE..HEAD" (" -- Task N" under --task)
+#   - the warning line and the notice line of task-brief (only with --task,
+#     the warning when no coverage row names the task, the notice when the plan
+#     lacks sections), in that order, then "# Review package: BASE..HEAD" (" -- Task N" under --task)
 #   - ## Commits, ## Files changed
 #   - the plan context: with --task the whole task-brief --context-only output
-#     minus its notice line (it holds the Global Constraints); without --task
+#     minus its warning and notice lines (it holds the Global Constraints); without --task
 #     the task-brief --constraints-only output, so every package carries the
 #     Global Constraints once when the plan has them
 #   - with --task or --checks, ## Gates red before task 1 (only when the ledger
-#     progress.md has matching lines, copied unchanged) and
+#     progress.md has matching lines, copied unchanged), then
+#     ## Tests validated in isolation (the ledger's "Validated in isolation
+#     (<task id or LABEL>): " lines, likewise only when there are any) and
 #     ## Checks run by the controller (every check and exit line of the log,
 #     its path, then the log whole when it has 200 lines or fewer, otherwise
 #     its last 200 lines); the log is task-<N>-checks.log or <LABEL>-checks.log
@@ -155,8 +158,16 @@ if [ -n "$task" ]; then
   "${BASH:-bash}" "$here/task-brief" --context-only "$plan" "$task" > "$tmp/context" || rc=$?
   [ "$rc" -eq 0 ] || exit "$rc"
   case "$(head -n 1 "$tmp/context")" in
-    "> Plan sections not found:"*)
+    "WARNING: the plan has a Coverage table"*)
       notice=$(head -n 1 "$tmp/context")
+      tail -n +2 "$tmp/context" > "$tmp/context.rest"
+      mv -f "$tmp/context.rest" "$tmp/context"
+      ;;
+  esac
+  case "$(head -n 1 "$tmp/context")" in
+    "> Plan sections not found:"*)
+      if [ -n "$notice" ]; then notice="$notice"$'\n'; fi
+      notice="$notice$(head -n 1 "$tmp/context")"
       tail -n +2 "$tmp/context" > "$tmp/context.rest"
       mv -f "$tmp/context.rest" "$tmp/context"
       ;;
@@ -169,15 +180,21 @@ fi
 # --task, "Final: gate red" or "Fix: gate red" under --checks.
 gates="$tmp/gates"
 : > "$gates"
+# The "Validated in isolation (<label>): " lines of the same label. The label
+# sits in the prefix so a test name containing " — " cannot confuse the match.
+validated="$tmp/validated"
+: > "$validated"
 if [ -n "$task" ]; then
   prefix="Task ${task}: gate red"
+  vprefix="Validated in isolation (${task}): "
 elif [ -n "$checks" ]; then
   case "$checks" in
-    final) prefix="Final: gate red" ;;
-    *) prefix="Fix: gate red" ;;
+    final) prefix="Final: gate red"; vprefix="Validated in isolation (final): " ;;
+    *) prefix="Fix: gate red"; vprefix="Validated in isolation (fix): " ;;
   esac
 else
   prefix=
+  vprefix=
 fi
 
 # The workspace script never hands out a workspace whose ledger names another
@@ -193,6 +210,7 @@ if [ -n "$prefix" ] && [ -f "$dir/progress.md" ]; then
     echo "review-package: warning: $dir/progress.md names another plan ($foreign); its gate-red lines are left out" >&2
   else
     awk -v p="$prefix" 'index($0, p) == 1' "$dir/progress.md" > "$gates"
+    awk -v p="$vprefix" 'index($0, p) == 1' "$dir/progress.md" > "$validated"
   fi
 fi
 
@@ -222,6 +240,12 @@ fi
     echo "## Gates red before task 1"
     echo
     cat "$gates"
+    echo
+  fi
+  if [ -s "$validated" ]; then
+    echo "## Tests validated in isolation"
+    echo
+    cat "$validated"
     echo
   fi
   if [ -n "$log" ]; then

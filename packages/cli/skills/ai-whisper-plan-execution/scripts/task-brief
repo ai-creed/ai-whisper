@@ -10,18 +10,21 @@
 # Usage: task-brief [-C DIR] [--context-only] PLAN_FILE TASK_NUMBER [OUTFILE]
 #        task-brief [-C DIR] --constraints-only PLAN_FILE
 #        task-brief [-C DIR] --spec-path PLAN_FILE
+#        task-brief [-C DIR] --task-ids PLAN_FILE
 #        task-brief [-C DIR] --is-input PLAN_FILE OUTFILE [INPUT...]
 # Default OUTFILE: <repo-root>/.ai-whisper/plan-execution/<plan-basename>/task-<N>-brief.md
 # (per plan and per worktree; concurrent runs of the same plan in the same
 # working tree share it). -C DIR runs as if started in DIR, as in the
 # workspace script.
 #
-# Brief layout: when the plan lacks any of the sections Global Constraints,
-# Coverage, Plan decisions or a **Spec:** line, line 1 names the missing ones.
-# Then the task text exactly as the plan has it, then a line ---, then
+# Brief layout: when the plan has a Coverage table and no row names the task,
+# line 1 is a WARNING line, also printed to stderr (the exit code stays 0).
+# Then, when the plan lacks any of the sections Global Constraints, Coverage,
+# Plan decisions or a **Spec:** line, a line names the missing ones. Then the
+# task text exactly as the plan has it, then a line ---, then
 # "# Plan context for Task <N>" and the context sections the plan has.
 #
-# --context-only prints the notice line and the context (everything but the
+# --context-only prints the warning and notice lines and the context (everything but the
 # task text) to standard output and writes no file; it still refuses an
 # unknown task or a hiding fence with the same exit codes. --constraints-only
 # prints "## Global Constraints" and that section's body as the plan has it,
@@ -30,7 +33,8 @@
 # under the plan's directory, as written), whether or not it exists or can be
 # read, or nothing when the plan has no Spec line; the brief reads the first
 # readable one. A path holding a newline cannot be carried in that list, so
-# it is refused (exit 2). --is-input exits 0 when OUTFILE is the plan, its
+# it is refused (exit 2). --task-ids prints each task id, one per line in plan
+# order, for the task headings outside code fences. --is-input exits 0 when OUTFILE is the plan, its
 # spec file or one of the INPUT paths by the rule below, 1 when it is not,
 # writing nothing; review-package asks it, so the two guards agree.
 # Other scripts call these modes, so the brief and a review package cannot
@@ -62,6 +66,7 @@ case "${1:-}" in
   --context-only) mode=context; shift ;;
   --constraints-only) mode=constraints; shift ;;
   --spec-path) mode=spec; shift ;;
+  --task-ids) mode=ids; shift ;;
   --is-input) mode=input; shift ;;
 esac
 
@@ -69,18 +74,19 @@ usage() {
   echo "usage: task-brief [-C DIR] [--context-only] PLAN_FILE TASK_NUMBER [OUTFILE]" >&2
   echo "       task-brief [-C DIR] --constraints-only PLAN_FILE" >&2
   echo "       task-brief [-C DIR] --spec-path PLAN_FILE" >&2
+  echo "       task-brief [-C DIR] --task-ids PLAN_FILE" >&2
   echo "       task-brief [-C DIR] --is-input PLAN_FILE OUTFILE [INPUT...]" >&2
   exit 2
 }
 
 case "${1:-}" in
-  --context-only | --constraints-only | --spec-path | --is-input) usage ;;
+  --context-only | --constraints-only | --spec-path | --task-ids | --is-input) usage ;;
 esac
 case "$mode" in
   brief) { [ $# -ge 2 ] && [ $# -le 3 ]; } || usage ;;
   context) [ $# -eq 2 ] || usage ;;
   input) [ $# -ge 2 ] || usage ;;
-  constraints | spec) [ $# -eq 1 ] || usage ;;
+  constraints | spec | ids) [ $# -eq 1 ] || usage ;;
 esac
 
 plan=$1
@@ -103,6 +109,14 @@ case "$plan" in */*) ;; *) plan="./$plan" ;; esac
 # names every number in it (Tasks 2-5 names 3). Any other word ends the
 # list, so "Task 5 retries 3 times" names only 5. Sets task_seen when the
 # text names any task at all.
+#
+# cell_names_task(cell, n): names_task for a Coverage Task cell, which may
+# also be bare ids ("3", "3, 5") or wrapped in emphasis or code ("**Task 3**",
+# "_Task 3_", "`3`"). It strips every *, _ and backtick, then asks names_task;
+# failing that, only when the whole cell is a list of ids (nothing else) does
+# it ask names_task about "Tasks " plus the cell. Prose such as "retries 3
+# times" names no task. Only coverage() uses it, because the Plan decisions
+# pass reads prose, where a bare number must not count as a task.
 #
 # fence_step(line): code-fence tracking as Markdown defines it, for every
 # pass. Call it on each line in order; it returns 1 when the line opens or
@@ -202,6 +216,32 @@ function names_task(text, n,  i, k, pos, prev, rest, id, last, range, hit) {
   }
   return hit
 }
+function cell_names_task(cell, n,  s, rest, id) {
+  gsub(/[*_`]/, "", cell)
+  s = trim(cell)
+  if (names_task(s, n)) return 1
+  rest = s
+  if (rest == "") return 0
+  while (1) {
+    if (!match(rest, /^[A-Za-z0-9]+(\.[A-Za-z0-9]+)*/)) return 0
+    id = substr(rest, 1, RLENGTH)
+    if (id !~ /[0-9]/) return 0
+    rest = substr(rest, RLENGTH + 1)
+    sub(/^[ \t]+/, "", rest)
+    if (rest == "") break
+    if (substr(rest, 1, 1) == "-" || substr(rest, 1, 1) == "," || substr(rest, 1, 1) == "&")
+      rest = substr(rest, 2)
+    else if (substr(rest, 1, length(endash)) == endash)
+      rest = substr(rest, length(endash) + 1)
+    else if (rest ~ /^and[ \t]/)
+      rest = substr(rest, 4)
+    else
+      return 0
+    sub(/^[ \t]+/, "", rest)
+    sub(/^and[ \t]+/, "", rest)
+  }
+  return names_task("Tasks " s, n)
+}
 '
 endash=$'\xe2\x80\x93'
 ldquo=$'\xe2\x80\x9c'
@@ -235,6 +275,21 @@ section_body() {
     END { exit state == 1 ? 0 : 1 }
   ' "$plan"
 }
+
+# Every task id, one per line in plan order, by the heading rule the brief
+# extraction uses; handback counts tasks with it.
+if [ "$mode" = ids ]; then
+  awk "$awk_lib"'
+    fence_step($0) || infence { next }
+    is_task_heading($0) {
+      id = $0
+      sub(/^#+[ \t]+Task[ \t]+/, "", id)
+      match(id, /^[A-Za-z0-9]+(\.[A-Za-z0-9]+)*/)
+      print substr(id, 1, RLENGTH)
+    }
+  ' "$plan"
+  exit 0
+fi
 
 if [ "$mode" = constraints ]; then
   # The x keeps the body's trailing blank lines from command substitution.
@@ -514,25 +569,35 @@ coverage() {
       }
       return k
     }
+    # A cell separator: a pipe not escaped as \|.
+    function has_pipe(line,  s) {
+      s = line
+      gsub(/\\\|/, "", s)
+      return s ~ /\|/
+    }
     state == 3 { next }
     state == 2 {
-      if ($0 !~ /^[ \t]*\|/) { state = 3; next }
+      if (!has_pipe($0)) { state = 3; next }
       cells($0, cell)
-      if (taskcol && names_task(cell[taskcol], n)) {
+      if (taskcol && cell_names_task(cell[taskcol], n)) {
         if (what == "rows") print
         else print cell[reqcol]
       }
       next
     }
+    # The outer pipes are optional, so a header is any line with a cell
+    # separator. A pipe-less delimiter such as --- is a horizontal rule unless
+    # the header has a leading pipe.
     state == 1 {
-      if ($0 ~ /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t\r]*$/) {
+      if ($0 ~ /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t\r]*$/ \
+        && (has_pipe($0) || header ~ /^[ \t]*\|/)) {
         state = 2
         if (what == "rows") { print header; print }
         next
       }
       state = 0
     }
-    state == 0 && /^[ \t]*\|/ {
+    state == 0 && has_pipe($0) {
       header = $0
       k = cells($0, cell)
       taskcol = 0
@@ -700,7 +765,22 @@ build_context() {
   fi
 }
 
+# A Coverage table with no row for this task is easy to mistake for a task
+# with no requirements, so say so on both channels from one string. Stderr
+# for the caller running the script, the brief's first line for the reader of
+# the file. The rows output is header and delimiter alone when nothing matched;
+# no output at all means no table, which the missing-sections notice covers.
+warning=
+if [ "$has_coverage" = true ]; then
+  coverage_lines=$(section_body "Coverage" | coverage rows 2>/dev/null | wc -l)
+  if [ "$coverage_lines" -gt 0 ] && [ "$coverage_lines" -le 2 ]; then
+    warning="WARNING: the plan has a Coverage table, but no row names Task ${n}. Find this task's rows by hand, or record in the ledger that it has none."
+    printf '%s\n' "$warning" >&2
+  fi
+fi
+
 {
+  if [ -n "$warning" ]; then printf '%s\n' "$warning"; fi
   if [ -n "$missing" ]; then printf '> Plan sections not found: %s\n' "${missing#, }"; fi
   if [ "$mode" = brief ]; then cat "$task_tmp"; fi
   build_context
