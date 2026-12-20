@@ -158,10 +158,10 @@ after the last fix. The whole-branch package is built with
 
 When the workflow returns code-review findings, record
 `Fix round <K>: base <sha>`, the head the workflow reviewed, before changing
-anything. Then dispatch one fixer on the strongest tier with
+anything. With a subagent tool, dispatch one fixer on the strongest tier with
 [fixer-prompt.md](fixer-prompt.md) and follow
 [references/fix-rounds.md](references/fix-rounds.md); read it again before
-every round. The controller does not fix the findings itself.
+every round. The controller does not fix the findings itself then.
 
 If every finding was rejected there is no fix diff: build no package,
 dispatch no reviewer, and report each rejected finding. A fix that needs a new design neither the plan nor the spec covers is a stop.

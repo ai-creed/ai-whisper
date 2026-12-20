@@ -16,11 +16,14 @@ its own session when it has a subagent tool: one fixer does.
    verdict for each before changing anything: confirmed, with the file and
    line that shows the defect, or disputed, with the reason. Disputing is a
    valid result. Write one ledger line per finding:
-   `Fix round <K>: finding F<i>: …`.
+   `Fix round <K>: finding F<i>: …`, in the full forms
+   [ledger.md](ledger.md) gives (`— confirmed — <file:line>`,
+   `— disputed — <reason>`).
 4. The controller rules on the disputed findings only, and may read code to do
    so. A fixer disputes a finding once. A finding the controller upholds is
    final for that round. Write one line per ruling:
-   `Fix round <K>: ruling F<i>: …`.
+   `Fix round <K>: ruling F<i>: …` (`upheld — <reason>` or
+   `rejected — <reason>`, as [ledger.md](ledger.md) gives them).
    - Upheld: the finding goes back to the fixer.
    - Rejected: the finding is not applied. It goes in the report with its
      reason, so the workflow reviewer can overrule it.
@@ -56,4 +59,4 @@ no reviewer, and report each rejected finding with its reason. A fix that
 needs a new design neither the plan nor the spec covers is a stop.
 
 With no subagent tool, the controller checks, fixes and reviews in separate
-passes.
+passes, and still writes the per-finding verdict and ruling lines.

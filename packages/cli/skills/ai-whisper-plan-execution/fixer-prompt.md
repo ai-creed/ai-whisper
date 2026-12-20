@@ -73,13 +73,14 @@ Subagent (general-purpose):
     gets one ruling from the controller and you dispute it once. Report the
     verdicts as a list, one line per finding, with no code changes.
 
-    Wait for the controller's rulings before fixing a disputed finding. Fix
-    the confirmed findings now. A disputed finding the controller upholds
-    comes back to you; one it rejects is not applied.
+    Wait for the controller's rulings before fixing a disputed finding. A
+    disputed finding the controller upholds comes back to you; one it
+    rejects is not applied.
 
     ## Phase 2: Fixes
 
-    Fix the confirmed and the upheld findings in new commits on top of
+    Once the rulings are in, fix the confirmed and the upheld findings in
+    new commits on top of
     [BASE_SHA]; never amend or rebase the reviewed commits. Look at what else
     each change touches, not only at the line a finding names. Run the tests
     that cover the amended code and report the command and its output. Do not
@@ -118,9 +119,9 @@ Subagent (general-purpose):
 
     ## Report
 
-    Your final message is the report: phase 1 returns the verdicts; phase 2
-    returns the commit SHAs, the covering tests with the command and output,
-    and any concerns.
+    Write the full report to [REPORT_FILE] and make your final message
+    short: phase 1 returns the verdicts; phase 2 returns the commit SHAs, the
+    covering tests with the command and output, and any concerns.
 ```
 
 ## Placeholders
@@ -131,6 +132,8 @@ Subagent (general-purpose):
 - `[DIFF_FILE]` — REQUIRED: the path of the branch diff or the review package
 - `[BASE_SHA]` — REQUIRED: the head the workflow reviewed, from the ledger's
   `Fix round <K>: base` line
+- `[REPORT_FILE]` — REQUIRED: the file the controller names for the report;
+  the final fix wave uses `<workspace>/final-fix-report.md`
 - `[IMPLEMENTER_PROMPT_FILE]` — REQUIRED: the absolute path of this skill's
   `implementer-prompt.md`
 
