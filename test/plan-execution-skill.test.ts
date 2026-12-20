@@ -423,6 +423,19 @@ describe("ai-whisper-plan-execution SKILL.md", () => {
 		expect(outside).not.toMatch(/hand(s|ed|ing)?[ -]?back/i);
 	});
 
+	it("SKILL.md handles owner checks and unforeseen steps", () => {
+		const wf = section("Workflow-only rules");
+		expect(wf).toContain(
+			"Owner check: <criterion> — run: <what the owner runs> — expect: <what they should see>",
+		);
+		expect(wf).toContain(
+			"Owner check (not foreseen): <step> — evidence: <evidence>",
+		);
+		expect(wf).toContain(
+			"It is not a CANNOT PROCEED unless the rest of the plan depends on the step",
+		);
+	});
+
 	it("SKILL.md runs the handback script before every handback", () => {
 		expect(txt).toContain("scripts/handback PLAN_FILE");
 		expect(txt).toContain(

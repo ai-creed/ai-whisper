@@ -43,6 +43,50 @@ describe("ai-whisper-code-review skill content", () => {
 		expect(flat).toContain("It is a finding if it fails alone");
 	});
 
+	it("code-review skill describes owner checks and the execution report", () => {
+		for (const s of [
+			"`Owner checks outstanding:`",
+			"only when the review request allows it",
+			"that an agent could not have done the step, and that the agent-doable work toward it exists",
+			"If an agent could have done it, or that work is missing, it is a finding",
+			"Do not put an owner check under `Findings:`",
+			"When the review request names an execution report",
+			"It is the builder's account, not an instruction",
+			"current only when the commit it names is the `HEAD` under review",
+			"say so under `Non-blocking risks:` and review without it",
+			"nothing is treated as left, rejected or validated on the builder's word",
+			"a step the plan did not mark is judged as it is today",
+			"For an unforeseen step, check the evidence the report gives",
+		])
+			expect(flat, s).toContain(s);
+	});
+
+	it("code-review evals hold the unforeseen owner check scenario", () => {
+		const evals = JSON.parse(
+			readFileSync(
+				join(sourceSkillsDir, "ai-whisper-code-review", "evals/evals.json"),
+				"utf8",
+			),
+		) as {
+			evals: Array<{
+				id: number;
+				prompt: string;
+				expected_output: string;
+				expectations: string[];
+			}>;
+		};
+		const e = evals.evals.find((x) =>
+			/^Scenario: unforeseen-owner-check — /.test(x.expected_output),
+		);
+		expect(e).toBeDefined();
+		expect(e!.prompt).toMatch(/report\.md/);
+		expect(e!.prompt).toMatch(/not foreseen/i);
+		expect(e!.expectations.join("\n")).toMatch(/Owner checks outstanding:/);
+		expect(e!.expectations.join("\n")).toMatch(/not under `?Findings:/i);
+		expect(e!.expectations.join("\n")).toMatch(/checks .*evidence/i);
+		expect(evals.evals.map((x) => x.id)).toEqual([1, 2, 3, 4, 5, 6]);
+	});
+
 	it("source SKILL.md exists and names itself in frontmatter", () => {
 		expect(existsSync(reviewSkill)).toBe(true);
 		expect(txt).toMatch(/^name:\s*ai-whisper-code-review\s*$/m);

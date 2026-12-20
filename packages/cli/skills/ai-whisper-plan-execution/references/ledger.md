@@ -7,6 +7,10 @@ plan` (list items), then `## Log` (one line each, not list items). Fields in a
 line are separated by ` — ` (space, em dash, space). `scripts/handback` reads
 the lines below by their literal prefix, so write them exactly. The ids `C<k>`
 and `F<i>` are given by the controller in the order written and never reused.
+The report it prints has these sections, each present with "None." when empty:
+Tasks, Departures from the plan, Rulings, Carried items (each with its final
+ruling), Tests validated in isolation, Gates red from the baseline, Owner
+checks outstanding, Minor findings, Fix rounds.
 
 ## Creating the ledger
 

@@ -9,6 +9,8 @@ Part of ai-whisper-plan-execution. Ported from the superpowers project
 
 **BLOCKED on an operational stop:** A BLOCKED report that names an operational stop is not retried, re-dispatched with more context, or done by the controller. You stop under the operational stops in SKILL.md and report the action, the plan task and step that call for it, and the commits so far, in the stop handback, opening `CANNOT PROCEED`, that SKILL.md's "Workflow-only rules" define. Nothing resumes until that is answered.
 
+**BLOCKED on a step only the owner can do:** A BLOCKED report that names such a step, one the plan did not mark as an owner check, is not a stop and is not retried: ledger it as SKILL.md's "Workflow-only rules" say under Owner checks, with the report's evidence, and go on unless the rest of the plan depends on the step.
+
 **BLOCKED:** The implementer cannot complete the task. Assess the blocker:
 1. If it's a context problem, provide more context and re-dispatch with the same model
 2. If the task requires more reasoning, re-dispatch with a more capable model

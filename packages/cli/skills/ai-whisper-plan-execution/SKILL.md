@@ -152,8 +152,7 @@ Read [references/final-review.md](references/final-review.md). The full suite
 runs once after the last task and before the whole-branch review, and again
 after the last fix. The whole-branch package is built with
 `review-package --checks final`, so the reviewer sees the suite output and any
-`Final: gate red` line. The final review has two parts, the whole-branch
-review and the acceptance pass, then one fix wave.
+`Final: gate red` line.
 
 ### Fix rounds
 
@@ -208,14 +207,12 @@ This table applies even when a general instruction names a default model for sub
   context explicitly; `spawn_agent` takes optional `model` and
   `reasoning_effort`.
 
-### Commands an unattended run can run
+### Unattended commands
 
-An auto-run denies every permission prompt. Follow these rules and pass them
-on: make file edits with the Edit/Write tools, never through python, sed,
-perl or a heredoc; put any script longer than one line in a file and run that
-file; keep each Bash command short and single-purpose; always set the
-Bash `description`. A denied command is redone within these rules, never
-retried as written.
+An auto-run denies every permission prompt. Make file edits with the
+Edit/Write tools and always set the Bash `description`; pass these and the
+other rules in the "Commands" section of
+[implementer-prompt.md](implementer-prompt.md) on to every subagent.
 
 ### Failure handling
 
@@ -232,20 +229,23 @@ retried as written.
   shows), and a fix needs a new design (name the open question). For an
   operational stop, name the action, the plan task and step that call for it,
   and what is already committed.
-- Fix rounds arrive from the workflow's code review; the workflow's reviewer
-  follows the handback.
+- The workflow's code review sends the fix rounds and follows each handback.
 - The handback adds: `Execution mode: subagent-driven` or
   `Execution mode: inline (<reason>)`; known skipped steps; and after a fix
   round, that the fix diff was reviewed and by what, or that there was no fix
   diff because every finding was rejected.
 - Run `scripts/handback PLAN_FILE` as the last step before every handback,
   the first and each fix round's, after the last commit. From the ledger it
-  prints the Departures from the plan list (or that there are none), the
-  `Ruling:` lines, carried items, validated tests, each gate red only from
-  before task 1 (reported as red), owner checks, the count of Minor findings
-  left unfixed, and the fix rounds. It writes the same text to
-  `<workspace>/report.md`. Paste its output and add only prose. Line formats:
-  [references/ledger.md](references/ledger.md).
+  prints the Departures from the plan list, each gate
+  red from before task 1 (reported as red), the count of Minor findings
+  left unfixed and the other sections, and writes the same text to
+  `<workspace>/report.md`. Paste its output and add only prose. The sections
+  and line formats: [references/ledger.md](references/ledger.md).
+- Owner checks: for each Coverage row whose Test cell starts `Owner check:`,
+  write `Owner check: <criterion> — run: <what the owner runs> — expect: <what
+  they should see>` when its task completes. A step you cannot do that the plan
+  did not mark gets `Owner check (not foreseen): <step> — evidence: <evidence>`.
+  It is not a CANNOT PROCEED unless the rest of the plan depends on the step.
 
 ## Output
 
@@ -265,4 +265,3 @@ hashed — built hashed storage — decided by reviewer finding."
 ## Anti-patterns
 
 - Sending a check with an uncovered failure, or an unrun check, to review.
-- Fixing workflow findings without the fix-diff review.

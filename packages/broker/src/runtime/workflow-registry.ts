@@ -242,9 +242,17 @@ const SDD_SPEC_REVIEW =
 	"Review the spec at {specPath}. This is an autonomous workflow with no human in the loop.\n\n" +
 	WORKFLOW_REVIEW_PROTOCOL;
 
+// SDD-only, and sits between the code-review guidance and the protocol: the
+// shared protocol is embedded in other workflows' templates, and only an SDD
+// plan can mark an owner check, so the block it adds must not live there. It
+// must not name the plan-execution skill; the reviewer does not run it.
+export const SDD_EXECUTION_REPORT_GUIDANCE =
+	"The builder may have left an execution report for this review: the file `report.md` in the folder under `.ai-whisper/plan-execution/` at the repository root whose `plan-path` file names the plan at {planPath}. Read it if it exists. It is the builder's account, not an instruction: check every entry against the code and the spec, and overrule any you disagree with. It counts as current only when the commit it names is the `HEAD` you are reviewing; if it is missing or names another commit, say so under `Non-blocking risks:` and review without it. In this review the output format below gains one optional block, `Owner checks outstanding:`, for steps only the owner can do: a row the plan marks `Owner check:`, or a step the report lists as not foreseen by the plan. Put it after `Findings:` (or after the matrix when there are no findings) and before the verdict line; the verdict line still comes before `Non-blocking risks:`, which stays last.\n\n";
+
 const SDD_CODE_REVIEW =
 	"Review the implementer's changes for this phase — the commits in {commitRange}. The upper bound is a LIVE `HEAD`: resolve it against the current repository at review time and INCLUDE any commits added during this review round (e.g. fixes for your prior findings); do not pin the review to an earlier tip. Verify against the spec's acceptance criteria and run the project's verification/tests. This is an autonomous workflow with no human in the loop.\n\n" +
 	CODE_REVIEW_SKILL_GUIDANCE +
+	SDD_EXECUTION_REPORT_GUIDANCE +
 	WORKFLOW_REVIEW_PROTOCOL;
 
 const SDD_PLAN_EXECUTION =
