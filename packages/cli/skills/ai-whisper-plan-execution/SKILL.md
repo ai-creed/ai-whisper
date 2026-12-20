@@ -77,8 +77,8 @@ them, list the live subagents and chase any that finished without reporting.
 3. **Handle the report** as
    [references/handling-reports.md](references/handling-reports.md) says, for
    every status. A report or review that says it could not read the spec is a
-   failed dispatch and is not acted on. Departures, from the report or found
-   by the reviewer, are copied to the ledger.
+   failed dispatch and is not acted on. Departures, from the report or the
+   reviewer, are copied to the ledger.
 4. **Run the checks** the task names and the project gates with
    `scripts/run-check PLAN_FILE <N> '<command>'`.
 5. **Build the review package** with
@@ -117,10 +117,10 @@ failure that is neither goes back. A check the task itself names is never
 excused by the baseline rule; a failure of it that passes alone is covered by
 the isolation rule. An excused gate is never called green: it is recorded as
 `red — failures present before task 1 only`, or as validated in isolation, in
-a ledger line written before step 5.
+a `Task <N>: gate red` ledger line ([references/ledger.md](references/ledger.md)) written before step 5.
 
 A skipped "watch the test fail" step gets a
-`Task <N>: skipped — <what>` line; it is not redone.
+`Task <N>: skipped — <what>` line and is not redone.
 
 ### The spec wins over the plan
 
@@ -180,7 +180,7 @@ dispatch no reviewer, and report each rejected finding. A fix that needs a new d
 
 Execute inline, task by task in plan order, keeping the workspace, ledger,
 per-task checks and gates, the spec-wins rule with its departures list, and
-the full suite at the end. Then do one self-review pass over the whole diff
+the full suite at the end. Do one self-review pass over the whole diff
 against the plan's Coverage table and the spec, as a separate step, and fix
 what it finds. Then do the acceptance pass yourself, as a separate step after the self-review pass ([references/final-review.md](references/final-review.md)). In a fix round, it is a separate pass over the fix diff.
 

@@ -221,6 +221,7 @@ describe("ai-whisper-plan-execution SKILL.md", () => {
 		];
 		expect([...order].sort((a, b) => a - b)).toEqual(order);
 		expect(t).toContain("The gate is never reported as plain green");
+		expect(t).not.toContain("treated as green");
 	});
 
 	it("isolated-failure rule details", () => {
