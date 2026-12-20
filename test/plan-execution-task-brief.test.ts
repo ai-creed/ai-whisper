@@ -435,6 +435,56 @@ describe("task-brief script", () => {
 	});
 });
 
+describe("task-brief coverage matching", () => {
+	const repo = planRepo(read(join(fixtures, "task-column-forms-plan.md")));
+	const reqs = (text: string) =>
+		text
+			.slice(text.indexOf("## Coverage rows for Task"))
+			.split("\n")
+			.filter((l) => l.startsWith("| R-"))
+			.map((l) => l.split("|")[1]!.trim());
+
+	it.each([
+		"R-BARE",
+		"R-WORD",
+		"R-RANGE",
+		"R-LIST",
+		"R-BOLD",
+		"R-BARE-LIST",
+		"R-TICK",
+		"R-UNDER",
+		"R-BOLD-BARE",
+	])("coverage rows match each allowed form of the Task column (%s)", (req) =>
+		expect(reqs(brief(repo, "3").text)).toContain(req),
+	);
+	it("task 3 gets exactly its nine rows, in table order", () => {
+		expect(reqs(brief(repo, "3").text)).toEqual([
+			"R-BARE",
+			"R-WORD",
+			"R-RANGE",
+			"R-LIST",
+			"R-BOLD",
+			"R-BARE-LIST",
+			"R-TICK",
+			"R-UNDER",
+			"R-BOLD-BARE",
+		]);
+	});
+	it("tasks 30, 3b, 5 and 2 get only their own rows", () => {
+		expect(reqs(brief(repo, "30").text)).toEqual(["R-THIRTY", "R-THIRTY-WORD"]);
+		expect(reqs(brief(repo, "3b").text)).toEqual([
+			"R-THREE-B",
+			"R-BARE-THREE-B",
+		]);
+		expect(reqs(brief(repo, "5").text)).toEqual([
+			"R-LIST",
+			"R-BARE-LIST",
+			"R-FIVE",
+		]);
+		expect(reqs(brief(repo, "2").text)).toEqual(["R-RANGE"]);
+	});
+});
+
 describe("task-brief with unusual paths", () => {
 	/** A repo with a copy of the fixture plan at `name`. */
 	function namedPlan(name: string, at?: string) {

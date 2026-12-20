@@ -84,6 +84,35 @@ describe("review-package script", () => {
 		);
 	});
 
+	it("review package carries the same coverage rows", () => {
+		const { repo, base } = withEvidence("task-column-forms-plan.md");
+		const r = run("review-package", [
+			"-C",
+			repo,
+			"--task",
+			"3",
+			"docs/plan.md",
+			base,
+			"HEAD",
+		]);
+		expect(r.status).toBe(0);
+		const text = read(pkgPath(r.stdout));
+		for (const req of [
+			"R-BARE",
+			"R-WORD",
+			"R-RANGE",
+			"R-LIST",
+			"R-BOLD",
+			"R-BARE-LIST",
+			"R-TICK",
+			"R-UNDER",
+			"R-BOLD-BARE",
+		])
+			expect(text).toContain(`| ${req} |`);
+		for (const absent of ["R-THIRTY", "R-THREE-B", "R-PROSE"])
+			expect(text).not.toContain(absent);
+	});
+
 	it("every package carries Global Constraints", () => {
 		const { repo, base } = withEvidence();
 		const task = read(

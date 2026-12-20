@@ -1,7 +1,7 @@
 ---
 name: ai-whisper-plan-execution
 description: Use when executing an approved implementation plan as the implementer inside an active ai-whisper autonomous workflow (the SDD plan-execution phase, or a fix round after its code review), never as the reviewer or outside a workflow. Runs a per-task loop of scripted briefs, fresh implementer subagents, controller-run checks, spec-first reviews and a ledger, or the same rules inline when the session has no subagent tool.
-version: 1.0.0
+version: 1.1.0
 ---
 
 # ai-whisper-plan-execution

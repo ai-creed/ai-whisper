@@ -104,6 +104,14 @@ case "$plan" in */*) ;; *) plan="./$plan" ;; esac
 # list, so "Task 5 retries 3 times" names only 5. Sets task_seen when the
 # text names any task at all.
 #
+# cell_names_task(cell, n): names_task for a Coverage Task cell, which may
+# also be bare ids ("3", "3, 5") or wrapped in emphasis or code ("**Task 3**",
+# "_Task 3_", "`3`"). It strips every *, _ and backtick, then asks names_task;
+# failing that, only when the whole cell is a list of ids (nothing else) does
+# it ask names_task about "Tasks " plus the cell. Prose such as "retries 3
+# times" names no task. Only coverage() uses it, because the Plan decisions
+# pass reads prose, where a bare number must not count as a task.
+#
 # fence_step(line): code-fence tracking as Markdown defines it, for every
 # pass. Call it on each line in order; it returns 1 when the line opens or
 # closes a fence and keeps infence set while inside one. A fence opens on up
@@ -201,6 +209,32 @@ function names_task(text, n,  i, k, pos, prev, rest, id, last, range, hit) {
     }
   }
   return hit
+}
+function cell_names_task(cell, n,  s, rest, id) {
+  gsub(/[*_`]/, "", cell)
+  s = trim(cell)
+  if (names_task(s, n)) return 1
+  rest = s
+  if (rest == "") return 0
+  while (1) {
+    if (!match(rest, /^[A-Za-z0-9]+(\.[A-Za-z0-9]+)*/)) return 0
+    id = substr(rest, 1, RLENGTH)
+    if (id !~ /[0-9]/) return 0
+    rest = substr(rest, RLENGTH + 1)
+    sub(/^[ \t]+/, "", rest)
+    if (rest == "") break
+    if (substr(rest, 1, 1) == "-" || substr(rest, 1, 1) == "," || substr(rest, 1, 1) == "&")
+      rest = substr(rest, 2)
+    else if (substr(rest, 1, length(endash)) == endash)
+      rest = substr(rest, length(endash) + 1)
+    else if (rest ~ /^and[ \t]/)
+      rest = substr(rest, 4)
+    else
+      return 0
+    sub(/^[ \t]+/, "", rest)
+    sub(/^and[ \t]+/, "", rest)
+  }
+  return names_task("Tasks " s, n)
 }
 '
 endash=$'\xe2\x80\x93'
@@ -518,7 +552,7 @@ coverage() {
     state == 2 {
       if ($0 !~ /^[ \t]*\|/) { state = 3; next }
       cells($0, cell)
-      if (taskcol && names_task(cell[taskcol], n)) {
+      if (taskcol && cell_names_task(cell[taskcol], n)) {
         if (what == "rows") print
         else print cell[reqcol]
       }

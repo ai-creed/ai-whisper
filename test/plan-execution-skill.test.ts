@@ -53,9 +53,9 @@ describe("ai-whisper-plan-execution SKILL.md", () => {
 		return start < 0 ? "" : norm(raw.slice(start, next < 0 ? undefined : next));
 	};
 
-	it("version is 1.0.0", () => {
+	it("version is 1.1.0", () => {
 		expect(raw).toMatch(/^name:\s*ai-whisper-plan-execution\s*$/m);
-		expect(raw).toMatch(/^version:\s*1\.0\.0\s*$/m);
+		expect(raw).toMatch(/^version:\s*1\.1\.0\s*$/m);
 		const desc =
 			raw.split("\n").find((l) => l.startsWith("description:")) ?? "";
 		expect(desc).toMatch(/autonomous workflow/i);
