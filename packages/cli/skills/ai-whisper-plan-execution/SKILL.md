@@ -46,7 +46,8 @@ subagent.
    [references/resuming.md](references/resuming.md) first. Otherwise create
    it: first line `# Plan-execution ledger — plan: <plan file path>`,
    then `## Departures from the plan`, then `## Log` with
-   `Build base: <sha>` for `HEAD`.
+   `Build base: <sha>` for `HEAD`. Line formats:
+   [references/ledger.md](references/ledger.md).
 3. Read the plan once and keep one todo per task; read the spec. A plan with
    no reachable spec gets a ledger note, so its rulings are provisional.
 4. Run the scan in [references/preflight.md](references/preflight.md). It is
@@ -127,7 +128,8 @@ A skipped "watch the test fail" step gets a
 If doing a task as the plan says would break the spec, build what the spec
 requires. Each goes in the ledger's "Departures from the plan" list: the plan
 task and step, the spec requirement, what was built instead,
-and who decided (reviewer finding or controller ruling). What the spec leaves open is decided,
+and who decided (reviewer finding or controller ruling). Controller rulings
+against the plan's text go there too. What the spec leaves open is decided,
 not escalated, as a ledger line
 `Ruling: <what you decided> — <why> — <what it costs if wrong>`.
 
@@ -241,13 +243,11 @@ If a command is denied, do not retry it as written. Redo it within these rules.
 - Run `scripts/handback PLAN_FILE` as the last step before every handback,
   the first and each fix round's, after the last commit. From the ledger it
   prints the Departures from the plan list or a line saying there are none,
-  the `Ruling:` lines, carried items with their rulings, tests validated in
-  isolation, each gate that ended red with only failures present before task
-  1 (reported as red), owner checks outstanding, the count of Minor findings
-  left unfixed, and the fix rounds. It writes the same text to
-  `<workspace>/report.md`, which the workflow's reviewer reads. Paste its
-  output and add only prose. Line formats:
-  [references/ledger.md](references/ledger.md).
+  the `Ruling:` lines, carried items, tests validated in isolation, each
+  gate red only from before task 1 (reported as red), owner checks, the
+  count of Minor findings left unfixed, and the fix rounds. It writes the
+  same text to `<workspace>/report.md`. Paste its output and add only prose.
+  Line formats: [references/ledger.md](references/ledger.md).
 
 ## Output
 

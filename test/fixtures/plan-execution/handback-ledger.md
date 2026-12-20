@@ -35,3 +35,4 @@ Fix round 1: finding F1: null check missing — confirmed — src/p.ts:14
 Fix round 1: finding F2: rename helper — disputed — the spec names it this way
 Fix round 1: ruling F2: rejected — spec §3 fixes the name
 Fix round 1: commits 1111111..2222222
+Fix round 2: Ruling: keep the old API — spec silent — one caller breaks

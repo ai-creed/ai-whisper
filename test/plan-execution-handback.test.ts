@@ -66,7 +66,18 @@ describe("handback script", () => {
 		expect(bullets(section(out, "Rulings"))).toEqual([
 			"- Ruling: keep the retry count at 3 — the spec leaves it open — one extra request if wrong",
 			"- Task 2: parked — helper name is unclear — Ruling: the name follows the plan",
+			"- Fix round 2: Ruling: keep the old API — spec silent — one caller breaks",
 		]);
+		// a ruling-only "Fix round" line opens no round of its own
+		expect(section(out, "Fix rounds")).not.toContain("### Fix round 2");
+	});
+
+	it("says None. for Minor findings when the ledger has no minor line", () => {
+		const noMinor = LEDGER.replace("PLAN", "docs/plan.md")
+			.split("\n")
+			.filter((l) => !l.includes(": minor (deferred):"))
+			.join("\n");
+		expect(section(handback(noMinor).out, "Minor findings").trim()).toBe("None.");
 	});
 
 	it("says None. for empty departures and rulings, never an empty bullet", () => {

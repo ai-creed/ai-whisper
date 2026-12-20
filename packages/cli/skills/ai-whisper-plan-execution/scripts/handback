@@ -124,24 +124,29 @@ index($0, "Fix round ") == 1 {
   rest = line_after($0, "Fix round ")
   k = substr(rest, 1, index(rest, ":") - 1)
   body = substr(rest, index(rest, ": ") + 2)
-  if (!(k in round_seen)) { round_seen[k] = 1; rorder[nr++] = k }
-  if (index(body, "base ") == 1) {
-    base[k] = substr(substr(body, 6), 1, 7)
-    if (!have_fix || k + 0 > maxk + 0) { maxk = k; have_fix = 1 }
-  } else if (index(body, "commits ") == 1) {
-    commits[k] = substr(body, 9)
-  } else if (index(body, "finding F") == 1) {
-    rest = substr(body, 9)
-    f = substr(rest, 1, index(rest, ":") - 1)
-    fcount[k]++
-    flist[k, fcount[k]] = f
-    ftext[k, f] = substr(rest, index(rest, ": ") + 2)
-  } else if (index(body, "ruling F") == 1) {
-    rest = substr(body, 8)
-    f = substr(rest, 1, index(rest, ":") - 1)
-    frule[k, f] = substr(rest, index(rest, ": ") + 2)
+  known = index(body, "base ") == 1 || index(body, "commits ") == 1 \
+    || index(body, "finding F") == 1 || index(body, "ruling F") == 1
+  # Any other "Fix round" line (a Ruling:, say) falls through to the tests below.
+  if (known) {
+    if (!(k in round_seen)) { round_seen[k] = 1; rorder[nr++] = k }
+    if (index(body, "base ") == 1) {
+      base[k] = substr(substr(body, 6), 1, 7)
+      if (!have_fix || k + 0 > maxk + 0) { maxk = k; have_fix = 1 }
+    } else if (index(body, "commits ") == 1) {
+      commits[k] = substr(body, 9)
+    } else if (index(body, "finding F") == 1) {
+      rest = substr(body, 9)
+      f = substr(rest, 1, index(rest, ":") - 1)
+      fcount[k]++
+      flist[k, fcount[k]] = f
+      ftext[k, f] = substr(rest, index(rest, ": ") + 2)
+    } else {
+      rest = substr(body, 8)
+      f = substr(rest, 1, index(rest, ":") - 1)
+      frule[k, f] = substr(rest, index(rest, ": ") + 2)
+    }
+    next
   }
-  next
 }
 /^Task [^ :]+: complete/ {
   match($0, /^Task [^ :]+/)
