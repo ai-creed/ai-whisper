@@ -156,6 +156,18 @@ describe("handback script", () => {
 		);
 	});
 
+	it("counts the final review's and a fix round's Minor lines with the tasks'", () => {
+		const mixed = `${LEDGER.replace("PLAN", "docs/plan.md")}
+Final: minor (deferred): the wave left a long line
+Fix round 1: minor (deferred): MINOR-IN-ROUND
+Note: minor (deferred): not a stage this script knows
+`;
+		const { out } = handback(mixed);
+		expect(section(out, "Minor findings")).toContain("6 recorded, not fixed.");
+		// a fix round's Minor line opens no round and is not a ruling
+		expect(out).not.toContain("MINOR-IN-ROUND");
+	});
+
 	it("writes the same text to report.md in the workspace", () => {
 		const { repo, r } = handback();
 		expect(read(join(workspaceOf(repo), "report.md"))).toBe(r.stdout);

@@ -153,7 +153,7 @@ index($0, "Fix round ") == 1 {
   done_ids[substr($0, 6, RLENGTH - 5)] = 1
   next
 }
-/^Task [^ :]+: minor \(deferred\):/ { minors++; next }
+/^(Task [^ :]+|Final|Fix round [0-9]+): minor \(deferred\):/ { minors++; next }
 index($0, "gate red " dash " failures present before task 1 only") > 0 {
   gates[ng++] = "- " $0
   next
