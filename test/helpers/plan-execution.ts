@@ -14,6 +14,13 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { afterEach } from "vitest";
+
+// These tests block in spawnSync, so a file's worker never returns to its
+// event loop to read the runner's reply to a task update. Past 60 s of that,
+// vitest reports `Timeout calling "onTaskUpdate"` and the run exits 1 with
+// every test green. One full turn of the loop after each test lets the reply in.
+afterEach(() => new Promise<void>((resolve) => setImmediate(resolve)));
 
 const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
 export const scriptsDir = join(
