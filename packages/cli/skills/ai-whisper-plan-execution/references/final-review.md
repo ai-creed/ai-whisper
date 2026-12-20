@@ -66,12 +66,14 @@ in the report to the workflow.
 
 ### Finish
 
-Collect every ledger line containing `Ruling:` — preflight rulings, parked
-findings, breaker adjudications, all of them — and the ledger's Departures
-from the plan list into your report, under "Rulings I made" and "Departures
-from the plan", in the order you made them, each ruling with what it costs if
-wrong. The list is exhaustive: if the ledger holds a ruling, the list holds
-it. That list is the only place the decisions you took on the workflow's
-behalf reach it. A ruling that is not reported was a decision made in secret.
+Run `bash <skill directory>/scripts/handback PLAN_FILE` after the last
+commit and paste its output into your report. It prints every ledger line
+containing `Ruling:` — preflight rulings, parked findings, breaker
+adjudications, all of them — and the ledger's Departures from the plan list,
+in the order you made them. Each ruling carries what it costs if wrong, so
+write that into the ledger line when you rule. The list is exhaustive: if the
+ledger holds a ruling, the report holds it. That report is the only place the
+decisions you took on the workflow's behalf reach the owner. A ruling that is
+not reported was a decision made in secret.
 
 Keep the workspace. It is the record of the build and is git-ignored.

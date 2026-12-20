@@ -322,6 +322,33 @@ describe("ai-whisper-plan-execution SKILL.md", () => {
 		expect(outside).not.toMatch(/hand(s|ed|ing)?[ -]?back/i);
 	});
 
+	it("SKILL.md runs the handback script before every handback", () => {
+		expect(txt).toContain("scripts/handback PLAN_FILE");
+		expect(txt).toContain(
+			"as the last step before every handback, the first and each fix round's",
+		);
+		expect(section("Workflow-only rules")).toContain(
+			"Paste its output and add only prose",
+		);
+	});
+
+	it("ledger reference lists every line type the handback script reads", () => {
+		const ledger = file("references/ledger.md");
+		for (const prefix of [
+			"Carried C",
+			"Final ruling C",
+			"Validated in isolation (<label>):",
+			"Owner check:",
+			"Owner check (not foreseen):",
+			"Fix round <K>: finding F",
+			"Fix round <K>: ruling F",
+			"Fix round <K>: commits",
+			"minor (deferred)",
+		]) {
+			expect(ledger, prefix).toContain(prefix);
+		}
+	});
+
 	it("SKILL.md says what to do with an empty-coverage warning", () => {
 		expect(txt).toContain(
 			"find the rows by hand and record that in the ledger, or record that the task has none",
@@ -859,6 +886,8 @@ describe("ai-whisper-plan-execution evals", () => {
 			"scripts/task-brief",
 			"scripts/review-package",
 			"scripts/run-check",
+			"scripts/handback",
+			"references/ledger.md",
 			"evals/evals.json",
 			"evals/triggers.json",
 		];
@@ -869,10 +898,12 @@ describe("ai-whisper-plan-execution evals", () => {
 			"final-review.md",
 			"fix-loop.md",
 			"handling-reports.md",
+			"ledger.md",
 			"preflight.md",
 			"resuming.md",
 		]);
 		expect(readdirSync(join(skillDir, "scripts")).sort()).toEqual([
+			"handback",
 			"repo",
 			"review-package",
 			"run-check",

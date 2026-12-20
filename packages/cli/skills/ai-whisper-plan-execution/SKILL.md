@@ -46,7 +46,7 @@ subagent.
    [references/resuming.md](references/resuming.md) first. Otherwise create
    it: first line `# Plan-execution ledger — plan: <plan file path>`,
    then `## Departures from the plan`, then `## Log` with
-   `Build base: <sha>` for `HEAD`. Log lines are not list items.
+   `Build base: <sha>` for `HEAD`.
 3. Read the plan once and keep one todo per task; read the spec. A plan with
    no reachable spec gets a ledger note, so its rulings are provisional.
 4. Run the scan in [references/preflight.md](references/preflight.md). It is
@@ -80,8 +80,7 @@ them, list the live subagents and chase any that finished without reporting.
 3. **Handle the report** as
    [references/handling-reports.md](references/handling-reports.md) says, for
    every status. A report that says it could not read the spec is a failed
-   dispatch and is not acted on. Its departures and skipped steps are copied
-   to the ledger.
+   dispatch and is not acted on. Its departures are copied to the ledger.
 4. **Run the checks** the task names and the project gates with
    `scripts/run-check PLAN_FILE <N> '<command>'`.
 5. **Build the review package** with
@@ -120,16 +119,15 @@ excused gate is never called green: it is recorded as
 `Task <N>: gate red — failures present before task 1 only — <command> — <failures>`,
 written before step 5.
 
-An implementer's skipped "watch the test fail" step gets a
-`Task <N>: skipped — <what>` line and is not redone.
+A skipped "watch the test fail" step gets a
+`Task <N>: skipped — <what>` line; it is not redone.
 
 ### The spec wins over the plan
 
 If doing a task as the plan says would break the spec, build what the spec
 requires. Each goes in the ledger's "Departures from the plan" list: the plan
 task and step, the spec requirement, what was built instead,
-and who decided (reviewer finding or controller ruling). Controller rulings
-against the plan's text go there too. What the spec leaves open is decided,
+and who decided (reviewer finding or controller ruling). What the spec leaves open is decided,
 not escalated, as a ledger line
 `Ruling: <what you decided> — <why> — <what it costs if wrong>`.
 
@@ -186,7 +184,7 @@ what it finds. In a fix round, it is a separate pass over the fix diff.
 
 ### Models
 
-Tiers are the rule; names are examples.
+Tiers are the rule.
 
 | Role | Tier | Claude Code example | Codex example |
 | --- | --- | --- | --- |
@@ -236,12 +234,20 @@ If a command is denied, do not retry it as written. Redo it within these rules.
 - Fix rounds arrive from the workflow's code review; the workflow's reviewer
   follows the handback.
 - The handback adds: `Execution mode: subagent-driven` or
-  `Execution mode: inline (<reason>)`; the Departures from the plan list, or a
-  line saying there are none; the `Ruling:` lines; known skipped steps; Minor
-  findings left unfixed, one line each; each gate that ended red with only
-  failures present before task 1, with the command and failures, reported as
-  red; and after a fix round, that the fix diff was reviewed and by what, or
-  that there was no fix diff because every finding was rejected.
+  `Execution mode: inline (<reason>)`; the output of `scripts/handback
+  PLAN_FILE`; known skipped steps; and after a fix round, that the fix diff
+  was reviewed and by what, or that there was no fix diff because every
+  finding was rejected.
+- Run `scripts/handback PLAN_FILE` as the last step before every handback,
+  the first and each fix round's, after the last commit. From the ledger it
+  prints the Departures from the plan list or a line saying there are none,
+  the `Ruling:` lines, carried items with their rulings, tests validated in
+  isolation, each gate that ended red with only failures present before task
+  1 (reported as red), owner checks outstanding, the count of Minor findings
+  left unfixed, and the fix rounds. It writes the same text to
+  `<workspace>/report.md`, which the workflow's reviewer reads. Paste its
+  output and add only prose. Line formats:
+  [references/ledger.md](references/ledger.md).
 
 ## Output
 
@@ -264,9 +270,4 @@ subagent tool)."
 
 ## Anti-patterns
 
-- Pasting task text by hand when the scripts exist.
-- Sending a red or unrun check to review.
-- Passing a spec-breaking result because the plan says so.
-- Calling an excused gate green.
-- Performing a publish or push because the plan lists it.
 - Fixing workflow findings without the fix-diff review.
