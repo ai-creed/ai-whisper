@@ -247,18 +247,21 @@ export const LAST_REVIEW_FILE = "last-review.md";
 export const WORKSPACE_COPY_NOTE =
 	"note: the plan-execution workspace could not be copied; an earlier copy, if any, is unchanged.";
 
+/** False for a missing path or a non-directory; any other lookup error, such as EACCES, throws. */
 function isRealDirectory(dir: string): boolean {
 	try {
 		return lstatSync(dir).isDirectory();
-	} catch {
-		return false;
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		if (code === "ENOENT" || code === "ENOTDIR") return false;
+		throw error;
 	}
 }
 
 /**
  * Copies the worktree's plan-execution workspace into the run folder, so it outlives the worktree.
  * Never deletes: a file removed from the worktree stays in the copy. A missing source counts as
- * success; any other error returns false.
+ * success; any other error, including a source that cannot be looked up, returns false.
  */
 export function copyPlanWorkspace(runId: string, record: RunRecord): boolean {
 	const base = path.join(record.worktree, ".ai-whisper");

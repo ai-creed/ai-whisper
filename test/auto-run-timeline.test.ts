@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
+	chmodSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -788,6 +789,25 @@ describe("rebuildTimeline", () => {
 			expect(() => rebuild()).not.toThrow();
 			expect(readFileSync(rebuild(), "utf8").split("\n")).toContain(WORKSPACE_COPY_NOTE);
 		});
+
+		// Root ignores directory permissions, so the lookup cannot fail there.
+		it.skipIf(process.getuid?.() === 0)(
+			"a source that cannot be looked up adds a note",
+			() => {
+				mkdirSync(ws(), { recursive: true });
+				writeFileSync(path.join(ws(), "progress.md"), "ledger v1");
+				const base = path.join(wt, ".ai-whisper");
+				chmodSync(base, 0o000);
+				try {
+					const file = rebuild();
+					expect(readFileSync(file, "utf8").split("\n")).toContain(
+						WORKSPACE_COPY_NOTE,
+					);
+				} finally {
+					chmodSync(base, 0o755);
+				}
+			},
+		);
 
 		it("last-review.md holds the whole reply", () => {
 			const block = "Owner checks outstanding:\n- AC7: run whisper login with a real account";
