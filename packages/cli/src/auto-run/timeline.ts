@@ -1,4 +1,4 @@
-import { renameSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
 	AUTO_RUN_AGENTS,
@@ -242,9 +242,48 @@ function unavailableNote(agent: AutoRunAgent): string {
 
 const HISTORY_NOTE = "note: the workflow's history could not be read; its entries are not shown.";
 
+export const WORKSPACE_COPY_DIR = "plan-execution";
+export const LAST_REVIEW_FILE = "last-review.md";
+export const WORKSPACE_COPY_NOTE =
+	"note: the plan-execution workspace could not be copied; an earlier copy, if any, is unchanged.";
+
 /**
- * Copies the transcripts, merges the three sources and writes `timeline.md`. A transcript or
- * database problem never throws: what is available is written, with note lines for the rest.
+ * Copies the worktree's plan-execution workspace into the run folder, so it outlives the worktree.
+ * Never deletes: a file removed from the worktree stays in the copy. A missing source counts as
+ * success; any other error returns false.
+ */
+export function copyPlanWorkspace(runId: string, record: RunRecord): boolean {
+	const src = path.join(record.worktree, ".ai-whisper", "plan-execution");
+	try {
+		if (!existsSync(src)) return true;
+		cpSync(src, path.join(runDir(runId), WORKSPACE_COPY_DIR), { recursive: true, force: true });
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Writes the newest review reply whole to `last-review.md`: the timeline cuts long handoffs, and
+ * the owner checks sit at the end of the reply. Writes nothing when no review has been answered.
+ */
+export function writeLastReview(runId: string, history: WorkflowHistory): void {
+	const last = [...history.handoffs].reverse().find((h) => h.step === "review" && h.handbackText !== null);
+	if (!last) return;
+	const target = path.join(runDir(runId), LAST_REVIEW_FILE);
+	const tmp = `${target}.${process.pid}.tmp`;
+	writeFileSync(
+		tmp,
+		`# Last review — handoff ${last.handoffId} · ${last.phaseName}, round ${last.round}\n\n${last.handbackText}\n`,
+	);
+	renameSync(tmp, target);
+}
+
+/**
+ * Copies the transcripts and the plan-execution workspace, writes `last-review.md`, merges the
+ * three sources and writes `timeline.md`. A transcript, workspace or database problem never
+ * throws: what is available is written, with note lines for the rest. It runs only for an
+ * auto-run record, so a foreground workflow copies nothing.
  */
 export function rebuildTimeline(
 	runId: string,
@@ -259,6 +298,7 @@ export function rebuildTimeline(
 	} catch {
 		// Whatever was copied before is still read below.
 	}
+	if (!copyPlanWorkspace(runId, record)) notes.push(WORKSPACE_COPY_NOTE);
 
 	const events = readRunEvents(runId);
 	let history: WorkflowHistory | null = null;
@@ -269,6 +309,14 @@ export function rebuildTimeline(
 			history = null;
 		}
 		if (history === null) notes.push(HISTORY_NOTE);
+	}
+
+	if (history !== null) {
+		try {
+			writeLastReview(runId, history);
+		} catch {
+			// An earlier last-review.md, if any, stays.
+		}
 	}
 
 	let transcripts: { entries: TimelineEntry[]; unavailable: AutoRunAgent[] };

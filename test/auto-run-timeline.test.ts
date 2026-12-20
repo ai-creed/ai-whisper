@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createBrokerRuntime } from "../packages/broker/src/index.ts";
@@ -18,6 +18,9 @@ import {
 } from "../packages/cli/src/auto-run/state-reader.ts";
 import {
 	HANDOFF_CUT,
+	LAST_REVIEW_FILE,
+	WORKSPACE_COPY_DIR,
+	WORKSPACE_COPY_NOTE,
 	mergeTimeline,
 	rebuildTimeline,
 	renderTimeline,
@@ -670,6 +673,129 @@ describe("rebuildTimeline", () => {
 		expect(readFileSync(rebuildTimeline(RUN_ID, { reader: missing, home }), "utf8")).toContain(
 			"10:02:00 [ai-whisper] host started",
 		);
+	});
+
+	describe("run folder copies", () => {
+		let wt: string;
+		beforeEach(() => {
+			wt = path.join(root, "wt");
+			writeRunRecord(makeRecord({ worktree: wt }));
+		});
+
+		const ws = () => path.join(wt, ".ai-whisper", "plan-execution", "plan");
+		const rebuild = (reader: WorkflowHistoryReader = stubReader(emptyHistory())): string =>
+			rebuildTimeline(RUN_ID, { reader, home });
+		const runDir = (): string => path.dirname(rebuild());
+		const review = (id: string, text: string | null, t: string): WorkflowHistory["handoffs"][number] => ({
+			handoffId: id,
+			phaseName: "code-review",
+			round: 1,
+			step: "review",
+			sender: "claude",
+			target: "codex",
+			requestText: "Review.",
+			createdAt: at(t),
+			handbackText: text,
+			handedBackAt: text === null ? null : at(t),
+			verdict: null,
+			verdictAt: null,
+		});
+		const withReviews = (...handoffs: WorkflowHistory["handoffs"]): WorkflowHistoryReader =>
+			stubReader(emptyHistory({ handoffs }));
+
+		it("copies the plan-execution workspace", () => {
+			mkdirSync(ws(), { recursive: true });
+			writeFileSync(path.join(ws(), "progress.md"), "ledger v1");
+			writeFileSync(path.join(ws(), "report.md"), "report");
+			const dir = runDir();
+			expect(readFileSync(path.join(dir, WORKSPACE_COPY_DIR, "plan", "progress.md"), "utf8")).toBe("ledger v1");
+			expect(readFileSync(path.join(dir, WORKSPACE_COPY_DIR, "plan", "report.md"), "utf8")).toBe("report");
+		});
+
+		it("a second copy replaces changed files and deletes nothing", () => {
+			mkdirSync(ws(), { recursive: true });
+			writeFileSync(path.join(ws(), "progress.md"), "ledger v1");
+			writeFileSync(path.join(ws(), "report.md"), "report");
+			const dir = runDir();
+			writeFileSync(path.join(ws(), "progress.md"), "ledger v2");
+			rmSync(path.join(ws(), "report.md"));
+			rebuild();
+			expect(readFileSync(path.join(dir, WORKSPACE_COPY_DIR, "plan", "progress.md"), "utf8")).toBe("ledger v2");
+			expect(readFileSync(path.join(dir, WORKSPACE_COPY_DIR, "plan", "report.md"), "utf8")).toBe("report");
+		});
+
+		it("keeps the earlier copy when the worktree is gone", () => {
+			mkdirSync(ws(), { recursive: true });
+			writeFileSync(path.join(ws(), "progress.md"), "ledger v1");
+			const dir = runDir();
+			rmSync(wt, { recursive: true });
+			const timeline = readFileSync(rebuild(), "utf8");
+			expect(readFileSync(path.join(dir, WORKSPACE_COPY_DIR, "plan", "progress.md"), "utf8")).toBe("ledger v1");
+			expect(timeline).not.toContain(WORKSPACE_COPY_NOTE);
+		});
+
+		it("a missing source is silent", () => {
+			const file = rebuild();
+			expect(readFileSync(file, "utf8")).not.toContain(WORKSPACE_COPY_NOTE);
+			expect(existsSync(path.join(path.dirname(file), WORKSPACE_COPY_DIR))).toBe(false);
+		});
+
+		it("a copy error adds a note and does not throw", () => {
+			mkdirSync(ws(), { recursive: true });
+			writeFileSync(path.join(ws(), "progress.md"), "ledger v1");
+			mkdirSync(path.join(root, "state", "auto-runs", RUN_ID), { recursive: true });
+			writeFileSync(path.join(root, "state", "auto-runs", RUN_ID, WORKSPACE_COPY_DIR), "not a folder");
+			expect(() => rebuild()).not.toThrow();
+			expect(readFileSync(rebuild(), "utf8").split("\n")).toContain(WORKSPACE_COPY_NOTE);
+		});
+
+		it("last-review.md holds the whole reply", () => {
+			const block = "Owner checks outstanding:\n- AC7: run whisper login with a real account";
+			const reply = `Review matrix:\n${"| r | e | t | Pass |\n".repeat(300)}\n${block}\n\nApproved. Two sentences here.\n`;
+			expect(reply.indexOf(block)).toBeGreaterThan(HANDOFF_CUT);
+			const file = rebuild(withReviews(review("ho_1", reply, "10:10:00")));
+			const last = readFileSync(path.join(path.dirname(file), LAST_REVIEW_FILE), "utf8");
+			expect(last).toBe(`# Last review — handoff ho_1 · code-review, round 1\n\n${reply}\n`);
+			const timeline = readFileSync(file, "utf8");
+			expect(timeline).not.toContain("AC7: run whisper login");
+			expect(timeline).toContain("… (cut; run whisper handoff show ho_1 for the rest)");
+		});
+
+		it("holds the newer of two reviews", () => {
+			const file = rebuild(
+				withReviews(
+					review("ho_1", "Findings:\n- x\n\nCannot approve.", "10:10:00"),
+					review("ho_2", "Approved. Second review.", "10:30:00"),
+				),
+			);
+			const last = readFileSync(path.join(path.dirname(file), LAST_REVIEW_FILE), "utf8");
+			expect(last).toContain("handoff ho_2");
+			expect(last).toContain("Approved. Second review.");
+			expect(last).not.toContain("Cannot approve");
+		});
+
+		it("keeps the last answered review while a newer one has no reply", () => {
+			const file = rebuild(
+				withReviews(review("ho_1", "Approved. First.", "10:10:00"), review("ho_2", null, "10:30:00")),
+			);
+			expect(readFileSync(path.join(path.dirname(file), LAST_REVIEW_FILE), "utf8")).toContain("handoff ho_1");
+		});
+
+		it("an unreadable history leaves the earlier file", () => {
+			const file = rebuild(withReviews(review("ho_1", "Approved. First.", "10:10:00")));
+			const throwing: WorkflowHistoryReader = {
+				readWorkflowHistory: () => {
+					throw new Error("database is locked");
+				},
+			};
+			expect(() => rebuild(throwing)).not.toThrow();
+			expect(readFileSync(path.join(path.dirname(file), LAST_REVIEW_FILE), "utf8")).toContain("handoff ho_1");
+		});
+
+		it("a history with no review reply writes no file", () => {
+			const file = rebuild(withReviews(review("ho_1", null, "10:10:00")));
+			expect(existsSync(path.join(path.dirname(file), LAST_REVIEW_FILE))).toBe(false);
+		});
 	});
 
 	it("auto-run log rebuilds and prints the file, or only its path with --path", () => {
