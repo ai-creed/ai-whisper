@@ -79,7 +79,7 @@ Borderline cases:
 ### 3. Map files and tasks
 
 Before writing tasks, list the files to create or change and what each is
-responsible for.
+responsible for. Follow the codebase's existing patterns.
 
 A task is the smallest unit that has its own test cycle and that a reviewer
 could reject while approving its neighbor. Fold setup, configuration and
@@ -232,8 +232,8 @@ spec is a conflict (step 2).
 
 - **Writer:** one plan file in the format of step 4, or, on a conflict in a
   workflow, no plan and a handback that opens with `CANNOT PROCEED`.
-- **Reviewer, workflow:** the format the handoff prompt gives. If the prompt
-  gives none, use the session format.
+- **Reviewer, workflow:** the handoff prompt's format, else the session
+  format.
 - **Reviewer, session:** the first line is the verdict.
   - `Approved.` with one or two sentences, when nothing blocks.
   - `Findings:` followed by one terse, standalone line per blocking

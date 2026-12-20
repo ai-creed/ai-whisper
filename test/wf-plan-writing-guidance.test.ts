@@ -169,7 +169,7 @@ describe("owner checks in the plan-writing skill", () => {
 	const skill = readFileSync(join(dir, "SKILL.md"), "utf8").replace(/\s+/g, " ");
 	const checks = readFileSync(join(dir, "references/checks.md"), "utf8").replace(/\s+/g, " ");
 	it("plan-writing skill has the owner-check form", () => {
-		expect(skill).toMatch(/^.*version: 0\.2\.0/);
+		expect(skill).toMatch(/^--- name: [\w-]+ description: ".*?" version: 0\.2\.0 ---/);
 		expect(skill).toContain("`Owner check: <what the owner runs and what they should see>`");
 		expect(skill).toContain("a real account sign-in, a physical device, a paid service, the owner's own judgement of a result");
 		expect(skill).toContain("The row still names a task. That task delivers everything an agent can do toward the criterion: unit tests of the parts, and the written procedure the owner will follow");
