@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { EXECUTION_SYSTEM_PROMPT, REVIEW_SYSTEM_PROMPT } from "../packages/cli/src/runtime/relay-orchestrator-evaluator.ts";
+import {
+	EXECUTION_SYSTEM_PROMPT,
+	REVIEW_SYSTEM_PROMPT,
+} from "../packages/cli/src/runtime/relay-orchestrator-evaluator.ts";
 
 const RULE =
 	'- Reported non-green that still passes: a report that names every remaining full-run test failure as "validated in isolation" (the test passed when run alone, and the command is given), or that reports a gate as red only from failures present before task 1, is "execution-pass" when nothing else failed. A full-run failure reported without either is "execution-fail".';

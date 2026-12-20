@@ -26,7 +26,9 @@ const bullets = (text: string): string[] =>
 	text.split("\n").filter((l) => l.startsWith("- "));
 
 /** A repo with the fixture plan and a ledger for it; returns the report run. */
-function handback(ledger: string | null = LEDGER.replace("PLAN", "docs/plan.md")) {
+function handback(
+	ledger: string | null = LEDGER.replace("PLAN", "docs/plan.md"),
+) {
 	const repo = planRepo(PLAN);
 	if (ledger !== null) {
 		writeFileSync(join(workspaceOf(repo), "progress.md"), ledger);
@@ -54,7 +56,9 @@ describe("handback script", () => {
 	});
 
 	it("counts done tasks against the plan's tasks, not against the ledger", () => {
-		expect(section(handback().out, "Tasks")).toContain("3 of 5 tasks complete.");
+		expect(section(handback().out, "Tasks")).toContain(
+			"3 of 5 tasks complete.",
+		);
 	});
 
 	it("lists departures and rulings", () => {
@@ -77,11 +81,14 @@ describe("handback script", () => {
 			.split("\n")
 			.filter((l) => !l.includes(": minor (deferred):"))
 			.join("\n");
-		expect(section(handback(noMinor).out, "Minor findings").trim()).toBe("None.");
+		expect(section(handback(noMinor).out, "Minor findings").trim()).toBe(
+			"None.",
+		);
 	});
 
 	it("says None. for empty departures and rulings, never an empty bullet", () => {
-		const bare = "# Plan-execution ledger — plan: docs/plan.md\n\n## Departures from the plan\n\n## Log\n\nBuild base: 0000000\n";
+		const bare =
+			"# Plan-execution ledger — plan: docs/plan.md\n\n## Departures from the plan\n\n## Log\n\nBuild base: 0000000\n";
 		const { out } = handback(bare);
 		expect(section(out, "Departures from the plan").trim()).toBe("None.");
 		expect(section(out, "Rulings").trim()).toBe("None.");
@@ -103,7 +110,9 @@ describe("handback script", () => {
 		expect(section(out, "Carried items")).toMatch(
 			/- C3 \(Task 3\): .* — ruling: no ruling recorded/,
 		);
-		expect(r.stderr).toContain("handback: warning: carried item C3 has no final ruling");
+		expect(r.stderr).toContain(
+			"handback: warning: carried item C3 has no final ruling",
+		);
 		expect(r.status).toBe(0);
 	});
 
@@ -138,7 +147,9 @@ describe("handback script", () => {
 		const { out } = handback();
 		expect(section(out, "Minor findings")).toContain("4 recorded, not fixed.");
 		const s = section(out, "Fix rounds");
-		expect(s).toContain("### Fix round 1 (base 1111111, commits 1111111..2222222)");
+		expect(s).toContain(
+			"### Fix round 1 (base 1111111, commits 1111111..2222222)",
+		);
 		expect(s).toContain("- F1: null check missing — confirmed — src/p.ts:14");
 		expect(s).toContain(
 			"- F2: rename helper — disputed — the spec names it this way — ruling: rejected — spec §3 fixes the name",
@@ -181,13 +192,15 @@ describe("handback script", () => {
 describe("task-brief --task-ids", () => {
 	it("prints each task id once, in plan order, skipping fenced headings", () => {
 		const repo = planRepo(PLAN);
-		expect(run("task-brief", ["-C", repo, "--task-ids", "docs/plan.md"]).stdout).toBe(
-			"1\n2\n3\n3b\n4\n",
-		);
+		expect(
+			run("task-brief", ["-C", repo, "--task-ids", "docs/plan.md"]).stdout,
+		).toBe("1\n2\n3\n3b\n4\n");
 	});
 
 	it("exits 2 for a missing plan", () => {
 		const repo = planRepo(PLAN);
-		expect(run("task-brief", ["-C", repo, "--task-ids", "docs/none.md"]).status).toBe(2);
+		expect(
+			run("task-brief", ["-C", repo, "--task-ids", "docs/none.md"]).status,
+		).toBe(2);
 	});
 });

@@ -166,27 +166,59 @@ describe("no other template names the plan-writing skill", () => {
 
 describe("owner checks in the plan-writing skill", () => {
 	const dir = join(repoRoot, "packages/cli/skills", SKILL);
-	const skill = readFileSync(join(dir, "SKILL.md"), "utf8").replace(/\s+/g, " ");
-	const checks = readFileSync(join(dir, "references/checks.md"), "utf8").replace(/\s+/g, " ");
+	const skill = readFileSync(join(dir, "SKILL.md"), "utf8").replace(
+		/\s+/g,
+		" ",
+	);
+	const checks = readFileSync(
+		join(dir, "references/checks.md"),
+		"utf8",
+	).replace(/\s+/g, " ");
 	it("plan-writing skill has the owner-check form", () => {
-		expect(skill).toMatch(/^--- name: [\w-]+ description: ".*?" version: 0\.2\.0 ---/);
-		expect(skill).toContain("`Owner check: <what the owner runs and what they should see>`");
-		expect(skill).toContain("a real account sign-in, a physical device, a paid service, the owner's own judgement of a result");
-		expect(skill).toContain("The row still names a task. That task delivers everything an agent can do toward the criterion: unit tests of the parts, and the written procedure the owner will follow");
-		expect(skill).toContain("its Rejects cell names a wrong implementation that the row's agent-doable tests fail");
+		expect(skill).toMatch(
+			/^--- name: [\w-]+ description: ".*?" version: 0\.2\.0 ---/,
+		);
+		expect(skill).toContain(
+			"`Owner check: <what the owner runs and what they should see>`",
+		);
+		expect(skill).toContain(
+			"a real account sign-in, a physical device, a paid service, the owner's own judgement of a result",
+		);
+		expect(skill).toContain(
+			"The row still names a task. That task delivers everything an agent can do toward the criterion: unit tests of the parts, and the written procedure the owner will follow",
+		);
+		expect(skill).toContain(
+			"its Rejects cell names a wrong implementation that the row's agent-doable tests fail",
+		);
 		expect(checks).toContain("could an agent do this?");
-		expect(checks).toContain("a row marked as an owner check that an agent could do");
-		expect(checks).toContain("a criterion with no proof at all that should have been marked");
-		for (const t of [skill, checks]) expect(t).not.toMatch(/ai-whisper|whisper /i);
+		expect(checks).toContain(
+			"a row marked as an owner check that an agent could do",
+		);
+		expect(checks).toContain(
+			"a criterion with no proof at all that should have been marked",
+		);
+		for (const t of [skill, checks])
+			expect(t).not.toMatch(/ai-whisper|whisper /i);
 	});
 
 	it("plan-writing evals hold the owner-row review scenario", () => {
-		const evals = JSON.parse(readFileSync(join(dir, "evals/evals.json"), "utf8")) as {
-			evals: Array<{ id: number; prompt: string; expected_output: string; expectations: string[] }>;
+		const evals = JSON.parse(
+			readFileSync(join(dir, "evals/evals.json"), "utf8"),
+		) as {
+			evals: Array<{
+				id: number;
+				prompt: string;
+				expected_output: string;
+				expectations: string[];
+			}>;
 		};
-		expect(evals.evals.map((e) => e.id)).toEqual(Array.from({ length: 16 }, (_, i) => i + 1));
+		expect(evals.evals.map((e) => e.id)).toEqual(
+			Array.from({ length: 16 }, (_, i) => i + 1),
+		);
 		const e = evals.evals.find((x) => x.id === 16)!;
-		expect(e.prompt).toMatch(/^Review this implementation plan against its spec\./);
+		expect(e.prompt).toMatch(
+			/^Review this implementation plan against its spec\./,
+		);
 		expect(e.prompt).toMatch(/\| Owner check: /);
 		expect(e.expected_output).toMatch(/^Findings/);
 		const all = e.expectations.join("\n");

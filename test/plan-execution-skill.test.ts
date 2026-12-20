@@ -193,7 +193,9 @@ describe("ai-whisper-plan-execution SKILL.md", () => {
 	});
 
 	it("SKILL.md evidence rules", () => {
-		expect(txt).toContain("Only a green or fully covered result goes to review");
+		expect(txt).toContain(
+			"Only a green or fully covered result goes to review",
+		);
 		expect(txt).toContain("A check the task itself names is never excused");
 		expect(txt).toContain("red — failures present before task 1 only");
 		expect(txt).toContain("never called green");
@@ -735,7 +737,10 @@ describe("ported prompts and references", () => {
 
 	it("blocking standard copy has the same items as the code-review skill", () => {
 		const bullets = (raw: string, from: string, to: string) => {
-			const s = raw.slice(raw.indexOf(from), raw.indexOf(to, raw.indexOf(from)));
+			const s = raw.slice(
+				raw.indexOf(from),
+				raw.indexOf(to, raw.indexOf(from)),
+			);
 			return s
 				.replace(/\n {2,}/g, " ")
 				.split("\n")
@@ -743,7 +748,10 @@ describe("ported prompts and references", () => {
 				.map((l) => l.trim());
 		};
 		const theirs = bullets(
-			readFileSync(join(sourceSkillsDir, "ai-whisper-code-review/SKILL.md"), "utf8"),
+			readFileSync(
+				join(sourceSkillsDir, "ai-whisper-code-review/SKILL.md"),
+				"utf8",
+			),
 			"### What counts as blocking",
 			"Do not block on style",
 		);
@@ -864,13 +872,13 @@ describe("ported prompts and references", () => {
 			t.indexOf("The breaker."),
 			t.indexOf("Adjudicate only at the cap"),
 		);
-		expect(
-			breaker.match(/Carried C<k> \(Task <N>, parked\):/g),
-		).toHaveLength(3);
+		expect(breaker.match(/Carried C<k> \(Task <N>, parked\):/g)).toHaveLength(
+			3,
+		);
 		expect(breaker).toContain("Real and load-bearing");
-		expect(
-			breaker.slice(breaker.indexOf("Real and load-bearing")),
-		).toContain("Carried C<k> (Task <N>, parked):");
+		expect(breaker.slice(breaker.indexOf("Real and load-bearing"))).toContain(
+			"Carried C<k> (Task <N>, parked):",
+		);
 	});
 
 	it("prompts send the subagent to the spec file", () => {
@@ -1292,9 +1300,7 @@ describe("ai-whisper-plan-execution evals", () => {
 				expect(existsSync(join(skillDir, f)), f).toBe(true);
 		});
 		// two cases must not share a prompt
-		expect(new Set(evals.evals.map((e) => e.prompt)).size).toBe(
-			slugs.length,
-		);
+		expect(new Set(evals.evals.map((e) => e.prompt)).size).toBe(slugs.length);
 	});
 
 	it("trigger set has the required size, balance and negative classes", () => {
