@@ -63,6 +63,7 @@ import { captureCursorHandback } from "./cursor-transcript-capture.js";
 import { appendCursorCaptureLog } from "./cursor-capture-log.js";
 import { makeChangeCountReader } from "./clipboard-change-count.js";
 import {
+	frameInjectedProviderInput,
 	submitInjectedProviderInput,
 	type CodexSubmitStrategy,
 } from "./provider-submit-strategy.js";
@@ -607,7 +608,10 @@ export function createMountSessionRuntime(input: {
 					// the operator slash-command seam. See injectedWrite.
 					injectedWrite(interactiveSession, value);
 				};
-				const submitInjectedInput = async (text: string) => {
+				const submitInjectedInput = async (
+					text: string,
+					options?: { control?: boolean },
+				) => {
 					debugLog({
 						type: "programmatic-submit",
 						channel: "mounted-submit",
@@ -620,6 +624,7 @@ export function createMountSessionRuntime(input: {
 							writeInjectedInput("mounted-submit", value),
 						bracketedPasteEnabled: bracketedPaste.enabled,
 						strategyOverride: codexStrategyOverride,
+						control: options?.control,
 					});
 				};
 				interactiveSession.onProviderOutput?.((data: string) => {
@@ -874,7 +879,17 @@ export function createMountSessionRuntime(input: {
 					noticeStrict: parseNoticeStrict(),
 					noticeCapMs: parseNoticeCapMs(),
 					writeLocalMessage: (text) => interactiveSession.sendLocalMessage(text),
-					writeUserInput: (text) => writeInjectedInput("mounted-inject", text),
+					// Unsubmitted text (the operator-amended request): same framing
+					// as a submitted request, no "\r".
+					writeUserInput: (text) =>
+						writeInjectedInput(
+							"mounted-inject",
+							frameInjectedProviderInput({
+								target: input.target,
+								text,
+								bracketedPasteEnabled: bracketedPaste.enabled,
+							}),
+						),
 					submitUserInput: submitInjectedInput,
 					isPausedInput: () => liveSession?.isPaused() ?? false,
 					onHandoffAccepted: () => {
@@ -947,7 +962,7 @@ export function createMountSessionRuntime(input: {
 								leaseOptions: { ttlMs: captureLeaseTtlMs },
 								runCapture: () =>
 									captureClipboardHandback({
-										triggerCopy: () => submitInjectedInput("/copy"),
+										triggerCopy: () => submitInjectedInput("/copy", { control: true }),
 										// Some provider versions show a picker after /copy (e.g. Claude
 										// Code's content-type picker). Send Enter to confirm the default
 										// selection if the clipboard has not changed yet after the delay.

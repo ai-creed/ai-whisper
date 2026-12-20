@@ -703,3 +703,155 @@ describe("cli mount wiring", () => {
 		expect(collab?.commands.map((command) => command.name())).toContain("mount");
 	});
 });
+
+// Issue #3: request text reaches a claude pane framed as a bracketed paste once
+// claude has advertised paste mode, on both relay write seams.
+describe("mount session runtime — claude paste framing wiring", () => {
+	async function mountWithRelaySeams(target: "claude" | "codex") {
+		const prevRoot = process.env["AI_WHISPER_STATE_ROOT"];
+		process.env["AI_WHISPER_STATE_ROOT"] = mkdtempSync(join(tmpdir(), "aiw-mount-paste-"));
+		const workspaceRoot = mkdtempSync(join(tmpdir(), "aiw-ws-paste-"));
+		const writes: string[] = [];
+		let emitProviderOutput: (data: string) => void = () => {};
+		let relayInput: Parameters<typeof createMountedTurnOwnedRelay>[0] | undefined;
+		const runtime = createMountSessionRuntime({
+			target,
+			ttyPath: "/dev/ttys034",
+			workspaceRoot,
+			claimId: "claim_paste",
+			secret: "secret_paste",
+			turnEventsEnablement: { claude: false, codex: false, agy: false },
+			broker: {
+				control: {
+					completeAttachClaim: vi.fn(() => ({
+						collabId: "collab_paste",
+						sessionId: "session_paste",
+						agentType: target,
+					})),
+					listSessionBindings: () => [],
+					listSessions: () => [],
+					markSessionDegraded: vi.fn(),
+					getRelayTurnState: () => ({
+						collabId: "collab_paste",
+						turnOwner: "none" as const,
+						waitingAgent: null,
+						unresolvedHandoffId: null,
+						handoffState: "idle" as const,
+						handoffAgeMs: null,
+					}),
+					getRelayHandoff: () => null,
+				},
+				stop: () => Promise.resolve(),
+			} as never,
+			createInteractiveSession: () => ({
+				start: () => Promise.resolve(),
+				stop: () => Promise.resolve(),
+				writeUserInput: (data: string) => {
+					writes.push(data);
+				},
+				sendLocalMessage: vi.fn(),
+				onProviderOutput: (handler: (data: string) => void) => {
+					emitProviderOutput = handler;
+				},
+				onExit: vi.fn(),
+			}),
+			createProvider: () =>
+				({
+					getIdentity: () => ({ providerId: target, toolFamily: target, providerVersion: "1" }),
+					getCapabilities: () => ({
+						supportsDirectPackets: false,
+						supportsNormalization: false,
+						supportsRelayInterception: false,
+						supportsLocalBuffering: false,
+						supportsLaunchHooks: false,
+						extensions: {},
+					}),
+				}) as never,
+			createLiveSession: () =>
+				({
+					start: () => Promise.resolve(),
+					stop: () => Promise.resolve(),
+					withPausedInput: async <T>(fn: () => Promise<T>) => fn(),
+					isPaused: () => false,
+				}) as never,
+			runLoop: () => Promise.resolve(() => Promise.resolve()),
+			createTurnRelay: (input) => {
+				relayInput = input;
+				return fakeRelayApi();
+			},
+		});
+		void runtime.start();
+		await vi.advanceTimersByTimeAsync(1_100);
+		if (!relayInput) throw new Error("relay was never created");
+		return {
+			writes,
+			relayInput,
+			emitProviderOutput: (data: string) => emitProviderOutput(data),
+			restore: () => {
+				if (prevRoot === undefined) delete process.env["AI_WHISPER_STATE_ROOT"];
+				else process.env["AI_WHISPER_STATE_ROOT"] = prevRoot;
+			},
+		};
+	}
+
+	const request = ["You are the implementer.", "x".repeat(2400), "--- end operator control ---"].join("\n");
+
+	it("submits a request framed once claude advertises paste mode (toggle split across chunks)", async () => {
+		vi.useFakeTimers();
+		const mount = await mountWithRelaySeams("claude");
+		try {
+			mount.emitProviderOutput("chrome\x1b[?200");
+			mount.emitProviderOutput("4h");
+			const submitted = mount.relayInput.submitUserInput?.(request);
+			await vi.advanceTimersByTimeAsync(200);
+			await submitted;
+			expect(mount.writes).toEqual([`\x1b[200~${request}\x1b[201~`, "\r"]);
+		} finally {
+			vi.useRealTimers();
+			mount.restore();
+		}
+	});
+
+	it("writes an operator-amended request framed and WITHOUT a submit", async () => {
+		vi.useFakeTimers();
+		const mount = await mountWithRelaySeams("claude");
+		try {
+			mount.emitProviderOutput("\x1b[?2004h");
+			mount.relayInput.writeUserInput(request);
+			await vi.advanceTimersByTimeAsync(200);
+			expect(mount.writes).toEqual([`\x1b[200~${request}\x1b[201~`]);
+		} finally {
+			vi.useRealTimers();
+			mount.restore();
+		}
+	});
+
+	it("falls back to raw writes before claude has advertised paste mode", async () => {
+		vi.useFakeTimers();
+		const mount = await mountWithRelaySeams("claude");
+		try {
+			mount.relayInput.writeUserInput("amended");
+			const submitted = mount.relayInput.submitUserInput?.(request);
+			await vi.advanceTimersByTimeAsync(200);
+			await submitted;
+			expect(mount.writes).toEqual(["amended", request, "\r"]);
+		} finally {
+			vi.useRealTimers();
+			mount.restore();
+		}
+	});
+
+	it("leaves a codex mount's unsubmitted write unframed", async () => {
+		vi.useFakeTimers();
+		const mount = await mountWithRelaySeams("codex");
+		try {
+			mount.emitProviderOutput("\x1b[?2004h");
+			mount.relayInput.writeUserInput(request);
+			await vi.advanceTimersByTimeAsync(200);
+			expect(mount.writes).toEqual([request]);
+		} finally {
+			vi.useRealTimers();
+			mount.restore();
+		}
+	});
+});

@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { submitInjectedProviderInput } from "../packages/cli/src/runtime/provider-submit-strategy.ts";
+import {
+	frameInjectedProviderInput,
+	submitInjectedProviderInput,
+} from "../packages/cli/src/runtime/provider-submit-strategy.ts";
+import { computeContainment } from "../packages/cli/src/runtime/mounted-turn-owned-relay.ts";
 
 describe("provider submit strategy", () => {
 	it("types Codex input as a short keystream before submitting (default fallback)", async () => {
@@ -74,6 +78,72 @@ describe("provider submit strategy", () => {
 			});
 
 			expect(writes).toEqual([`\x1b[200~${oneLine}\x1b[201~`, "\r"]);
+		});
+
+		it("frames a short one-line notice and waits 100ms before submitting", async () => {
+			const writes: string[] = [];
+			const sleep = vi.fn(() => Promise.resolve());
+
+			await submitInjectedProviderInput({
+				target: "claude",
+				text: "[ai-whisper] Next task: run `whisper handoff show ho_1`",
+				bracketedPasteEnabled: true,
+				writeUserInput: (chunk) => { writes.push(chunk); },
+				sleep,
+			});
+
+			expect(writes).toEqual([
+				"\x1b[200~[ai-whisper] Next task: run `whisper handoff show ho_1`\x1b[201~",
+				"\r",
+			]);
+			expect(sleep).toHaveBeenCalledTimes(1);
+			expect(sleep).toHaveBeenCalledWith(100);
+		});
+
+		it("types control input (a slash command) raw even when paste mode is on", async () => {
+			const writes: string[] = [];
+			const sleep = vi.fn(() => Promise.resolve());
+
+			await submitInjectedProviderInput({
+				target: "claude",
+				text: "/copy",
+				control: true,
+				bracketedPasteEnabled: true,
+				writeUserInput: (chunk) => { writes.push(chunk); },
+				sleep,
+			});
+
+			expect(writes).toEqual(["/copy", "\r"]);
+			expect(sleep).toHaveBeenCalledWith(75);
+		});
+
+		it("falls back to the raw write when paste mode is NOT advertised", async () => {
+			const writes: string[] = [];
+
+			await submitInjectedProviderInput({
+				target: "claude",
+				text: handoff,
+				bracketedPasteEnabled: false,
+				writeUserInput: (chunk) => { writes.push(chunk); },
+				sleep: () => Promise.resolve(),
+			});
+
+			expect(writes).toEqual([handoff, "\r"]);
+		});
+
+		it("ignores the codex strategy override", async () => {
+			const writes: string[] = [];
+
+			await submitInjectedProviderInput({
+				target: "claude",
+				text: "hi",
+				bracketedPasteEnabled: true,
+				strategyOverride: "keystream",
+				writeUserInput: (chunk) => { writes.push(chunk); },
+				sleep: () => Promise.resolve(),
+			});
+
+			expect(writes).toEqual(["\x1b[200~hi\x1b[201~", "\r"]);
 		});
 
 		it("strips any embedded end-marker so the paste cannot be closed early", async () => {
@@ -194,6 +264,55 @@ describe("provider submit strategy", () => {
 		});
 	});
 
+	it("keeps codex control input on the codex strategy (the flag is claude-only)", async () => {
+		const writes: string[] = [];
+		await submitInjectedProviderInput({
+			target: "codex",
+			text: "/copy",
+			control: true,
+			bracketedPasteEnabled: true,
+			writeUserInput: (chunk) => { writes.push(chunk); },
+			sleep: () => Promise.resolve(),
+		});
+		expect(writes).toEqual(["\x1b[200~/copy\x1b[201~", "\r"]);
+	});
+
+	it("keeps agy on the raw write even when paste mode is on", async () => {
+		const writes: string[] = [];
+		await submitInjectedProviderInput({
+			target: "agy",
+			text: "line 1\nline 2",
+			bracketedPasteEnabled: true,
+			writeUserInput: (chunk) => { writes.push(chunk); },
+			sleep: () => Promise.resolve(),
+		});
+		expect(writes).toEqual(["line 1\nline 2", "\r"]);
+	});
+
+	// The operator-amended request is written into claude's composer WITHOUT a
+	// submit (the operator presses Enter), so it needs the framing on its own.
+	describe("frameInjectedProviderInput (write without submit)", () => {
+		it("frames claude text when paste mode is on, stripping an embedded end-marker", () => {
+			expect(
+				frameInjectedProviderInput({ target: "claude", text: "a\x1b[201~b\nc", bracketedPasteEnabled: true }),
+			).toBe("\x1b[200~ab\nc\x1b[201~");
+		});
+
+		it("returns claude text unchanged when paste mode is off", () => {
+			expect(
+				frameInjectedProviderInput({ target: "claude", text: "a\nb", bracketedPasteEnabled: false }),
+			).toBe("a\nb");
+		});
+
+		it("returns other providers' text unchanged", () => {
+			for (const target of ["codex", "agy"] as const) {
+				expect(
+					frameInjectedProviderInput({ target, text: "a\nb", bracketedPasteEnabled: true }),
+				).toBe("a\nb");
+			}
+		});
+	});
+
 	it("writes agy input in one chunk before submitting (claude-style)", async () => {
 		const writes: string[] = [];
 		const sleep = vi.fn(() => Promise.resolve());
@@ -206,6 +325,21 @@ describe("provider submit strategy", () => {
 		expect(writes).toEqual(["do the thing", "\r"]);
 		expect(sleep).toHaveBeenCalledTimes(1);
 		expect(sleep).toHaveBeenCalledWith(75);
+	});
+
+	// The turn-event relevance gate matches the request against the user message
+	// claude recorded (containment >= 0.9). A framed request is recorded as ONE
+	// <pasted_content> block around the whole text (shape observed on claude
+	// 2.1.293 and 2.1.347), which must still correlate fully.
+	it("a framed request still correlates with what claude records for it", () => {
+		const request = [
+			"You are the implementer in an autonomous workflow.",
+			"Filler requirement: this line only pads the request to a realistic size.",
+			"--- end operator control ---",
+		].join("\n");
+		const recorded = `\n\n<pasted_content id="28ee">\n${request}\n</pasted_content>`;
+
+		expect(computeContainment(request, recorded)).toBe(1);
 	});
 });
 
