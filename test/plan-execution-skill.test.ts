@@ -275,11 +275,16 @@ describe("ai-whisper-plan-execution SKILL.md", () => {
 			"Per-task reviewer and re-reviewer",
 			"Whole-branch reviewer",
 			"Fix-diff reviewer",
+			"Acceptance reviewer",
+			"Fixer (fix round, final fix wave, new full-suite failure)",
 		]) {
 			expect(raw).toContain(
 				`| ${role} | strongest | \`opus\` | GPT-6.3-Astra, high reasoning |`,
 			);
 		}
+		expect(txt).toContain(
+			"This table applies even when a general instruction names a default model for subagents",
+		);
 		expect(txt).toContain('fork_turns="none"');
 		expect(txt).toContain("never below its implementer's tier");
 		expect(txt).toContain("second failed review");
@@ -580,7 +585,12 @@ describe("ported prompts and references", () => {
 	});
 
 	it("every reviewer prompt points at the blocking standard", () => {
-		for (const f of ["task-reviewer-prompt.md", "re-review-prompt.md"]) {
+		for (const f of [
+			"task-reviewer-prompt.md",
+			"re-review-prompt.md",
+			"references/final-review.md",
+			"acceptance-reviewer-prompt.md",
+		]) {
 			expect(file(f), f).toContain("references/blocking-standard.md");
 			// bullets only the shared list has: a prompt that restates it fails
 			expect(file(f), f).not.toContain(
@@ -636,6 +646,7 @@ describe("ported prompts and references", () => {
 			"task-reviewer-prompt.md",
 			"re-review-prompt.md",
 			"references/fix-loop.md",
+			"references/final-review.md",
 			"SKILL.md",
 		])
 			expect(file(f), f).not.toMatch(/\bCritical\b|\bImportant\b/);
@@ -766,10 +777,82 @@ describe("ported prompts and references", () => {
 		expect(t).toContain("run the task's checks again");
 	});
 
+	it("final review rules on every carried item", () => {
+		const t = file("references/final-review.md");
+		expect(t).toContain("every `Carried C<k>` line of the ledger");
+		expect(t).toContain(
+			"For each one it returns a ruling: fix now, or left with a reason",
+		);
+		expect(t).toContain(
+			"A review that leaves a carried item without a ruling is a failed review: send it back",
+		);
+		expect(t).toContain(
+			"`Final ruling C<k>: fix now` or `Final ruling C<k>: left — <reason>`",
+		);
+		expect(t).toContain("Minor lines are given for information only");
+		expect(t).toContain("full blocking standard, with no loosening");
+		expect(t).not.toMatch(/triage/i);
+		expect(t).toContain("There is no second fix wave");
+	});
+
+	it("final review describes the acceptance pass", () => {
+		const t = file("references/final-review.md");
+		expect(t.indexOf("## The acceptance pass")).toBeGreaterThan(
+			t.indexOf("Dispatch a fresh reviewer"),
+		);
+		expect(t.indexOf("## The acceptance pass")).toBeLessThan(
+			t.indexOf("ONE fixer"),
+		);
+		for (const s of [
+			"exercised and holding",
+			"exercised and broken",
+			"not exercisable",
+			"<workspace>/acceptance/",
+			"one at a time, never in parallel",
+			"up to 10 criteria: one reviewer; 11–20: two; 21–30: three; more than 30: four",
+			"the spec's acceptance-criteria section; when the spec has none, the Requirement cells of the plan's Coverage table",
+			"A criterion the plan marks as an owner check is not exercised",
+			"Owner check (not foreseen):",
+			"join the whole-branch review's findings in the one fix wave",
+			"`git status` shows nothing new and no tracked file differs",
+		])
+			expect(t, s).toContain(s);
+	});
+
+	it("acceptance reviewer prompt", () => {
+		const t = file("acceptance-reviewer-prompt.md");
+		for (const s of [
+			"exercise the real path",
+			"then try one way to break it",
+			"exercised and holding",
+			"exercised and broken",
+			"not exercisable",
+			"with the command or steps and what you saw",
+			"no push, publish, deploy, real sign-in or destructive action",
+			"[SCRATCH_DIR]",
+			"leave the checkout unchanged",
+			"You Do Not Dispatch Subagents",
+			"check instead that the agent-doable work toward it exists",
+			"the strongest tier",
+		])
+			expect(t, s).toContain(s);
+	});
+
+	it("inline path has the acceptance pass", () => {
+		const skill = file("SKILL.md");
+		const s = skill.slice(
+			skill.indexOf("### No subagent tool"),
+			skill.indexOf("### Models"),
+		);
+		expect(s).toContain(
+			"acceptance pass yourself, as a separate step after the self-review pass",
+		);
+	});
+
 	it("final review hands over deferred minors and unassigned coverage rows", () => {
 		const t = file("references/final-review.md");
 		expect(t).toContain("Build base");
-		expect(t).toContain("deferred");
+		expect(t).toContain("Minor lines");
 		expect(t).toContain("coverage rows that name no task");
 		expect(t).toContain("Run the full suite");
 		expect(t).toContain("after the last fix");
@@ -1053,6 +1136,7 @@ describe("ai-whisper-plan-execution evals", () => {
 				.filter((f) => f.endsWith("-prompt.md"))
 				.sort(),
 		).toEqual([
+			"acceptance-reviewer-prompt.md",
 			"implementer-prompt.md",
 			"re-review-prompt.md",
 			"task-reviewer-prompt.md",

@@ -8,6 +8,12 @@ line are separated by ` — ` (space, em dash, space). `scripts/handback` reads
 the lines below by their literal prefix, so write them exactly. The ids `C<k>`
 and `F<i>` are given by the controller in the order written and never reused.
 
+## Creating the ledger
+
+The first line is `# Plan-execution ledger — plan: <plan file path>`, then
+`## Departures from the plan`, then `## Log` with `Build base: <sha>` for
+`HEAD`.
+
 ## Lines the controller writes
 
 | Line | Who writes it, and when |
