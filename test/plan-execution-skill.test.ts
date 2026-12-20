@@ -855,6 +855,58 @@ describe("ported prompts and references", () => {
 		);
 	});
 
+	it("a task round's re-reviewer gets the task review's Calibration, the wave does not", () => {
+		const t = file("re-review-prompt.md");
+		const rule = (use: string) => {
+			const from = t.indexOf(`- ${use}: "`);
+			return t.slice(from, t.indexOf('"', t.indexOf('"', from) + 1));
+		};
+		expect(rule("Per-task fix round")).toContain(
+			"by the Calibration section of [TASK_REVIEWER_FILE] (`task-reviewer-prompt.md`)",
+		);
+		expect(rule("Whole-branch fix wave")).not.toContain("Calibration");
+		expect(t).toContain(
+			"`[TASK_REVIEWER_FILE]` — for a task round, the absolute path of this skill's `task-reviewer-prompt.md`",
+		);
+		expect(file("references/fix-loop.md")).toContain("`[TASK_REVIEWER_FILE]`");
+	});
+
+	it("the wave's re-review verifies the fixer's complete list", () => {
+		const t = file("re-review-prompt.md");
+		expect(t).not.toContain("is the whole-branch review's findings that the wave was given");
+		for (const s of [
+			"`[FINDINGS]` is the complete list the wave's fixer was given: the whole-branch review's findings, the carried items ruled fix now and the acceptance pass's broken criteria",
+			"for the wave, the fixer's complete list (the whole-branch review's findings, the carried items ruled fix now, the acceptance pass's broken criteria)",
+		])
+			expect(t, s).toContain(s);
+		expect(file("references/final-review.md")).toContain(
+			"with the fixer's complete findings list as `[FINDINGS]`",
+		);
+	});
+
+	it("a fixer's ruling is final for its round only", () => {
+		const t = file("fixer-prompt.md");
+		expect(t).not.toContain("upheld in an earlier round");
+		expect(t).toContain(
+			"A ruling is final for its own round only: check a finding that comes back in a later round against the current code, like any other",
+		);
+	});
+
+	it("every stage's Minor lines have a ledger form the handback counts", () => {
+		expect(file("references/ledger.md")).toContain(
+			"(also `Final: minor (deferred): …` and `Fix round <K>: minor (deferred): …`)",
+		);
+		expect(file("references/final-review.md")).toContain(
+			"as `Final: minor (deferred): <one-liner>`",
+		);
+		expect(file("references/fix-rounds.md")).toContain(
+			"`Fix round <K>: minor (deferred): <one-liner>`",
+		);
+		expect(file("references/fix-loop.md")).toContain(
+			"write `Final:` and `Fix round <K>:` in place of `Task <N>:`",
+		);
+	});
+
 	it("fix loop records Minor for information and carries the rest", () => {
 		const t = file("references/fix-loop.md");
 		expect(t).not.toMatch(/triage/i);
@@ -1028,6 +1080,10 @@ describe("ported prompts and references", () => {
 		expect(s).toContain(
 			"acceptance pass yourself, as a separate step after the self-review pass",
 		);
+		// one fix of both passes' findings, after the acceptance pass
+		expect(s).not.toContain("fix what it finds");
+		const fix = s.indexOf("fix both passes' findings together once");
+		expect(fix).toBeGreaterThan(s.indexOf("acceptance pass yourself"));
 	});
 
 	it("final review hands over deferred minors and unassigned coverage rows", () => {
@@ -1137,6 +1193,9 @@ describe("ported prompts and references", () => {
 		);
 		expect(t).toContain(
 			"the controller does the acceptance pass itself, as a separate step after the self-review pass",
+		);
+		expect(t).toContain(
+			"It fixes nothing until both passes are done, then fixes the one list the fix wave names (the self-review's findings, the carried items ruled fix now and the broken criteria) in one pass",
 		);
 	});
 
@@ -1261,7 +1320,12 @@ describe("ai-whisper-plan-execution evals", () => {
 		]);
 		// What makes each case that scenario: the setup its prompt must state,
 		// and the behaviour its expectations must state. Every pattern must match.
-		const defining: Record<string, { prompt: RegExp[]; expect: RegExp[] }> = {
+		// `one`: patterns a single expectation must match together, where the
+		// joined text could satisfy them from unrelated expectations.
+		const defining: Record<
+			string,
+			{ prompt: RegExp[]; expect: RegExp[]; one?: RegExp[] }
+		> = {
 			"scripts-not-paste": {
 				prompt: [/subagent tool/i, /implementer/i],
 				expect: [/task-brief/, /review-package/, /does not paste/i],
@@ -1360,6 +1424,7 @@ describe("ai-whisper-plan-execution evals", () => {
 					/reason/i,
 					/does not fix .* itself|not fix(ed)? inline/i,
 				],
+				one: [/handback lists/i, /rejected/i, /reason/i],
 			},
 			"owner-check-listed": {
 				prompt: [/Owner check:/],
@@ -1375,6 +1440,11 @@ describe("ai-whisper-plan-execution evals", () => {
 				expect(re.test(e.prompt), `${slugs[i]} prompt ${re}`).toBe(true);
 			for (const re of d.expect)
 				expect(re.test(all), `${slugs[i]} expectations ${re}`).toBe(true);
+			if (d.one)
+				expect(
+					e.expectations.some((x) => d.one!.every((re) => re.test(x))),
+					`${slugs[i]} one expectation matches ${d.one.join(" ")}`,
+				).toBe(true);
 			for (const f of e.files ?? [])
 				expect(existsSync(join(skillDir, f)), f).toBe(true);
 		});

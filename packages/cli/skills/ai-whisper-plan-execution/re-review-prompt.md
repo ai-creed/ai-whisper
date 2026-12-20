@@ -7,7 +7,7 @@ Use this template when dispatching a re-review after a fix round. The
 re-reviewer verifies the findings were addressed and checks the fix diff for
 new breakage. It is not a fresh review — the full review already happened.
 
-**Purpose:** Verify each finding from the previous review was addressed, and
+**Purpose:** Verify each finding the fix was given was addressed, and
 that the fix itself broke nothing.
 
 ## Contents
@@ -30,8 +30,9 @@ This template serves two re-reviews. Fill it for the one you are running.
   and the spec path, introduced as "This fix wave spans tasks: read the plan's
   Coverage table and the spec sections the findings cite". `[REPORT_FILE]` is
   the fix subagent's report, `<workspace>/final-fix-report.md`. `[FINDINGS]`
-  is the whole-branch review's findings that the wave was given.
-  `[DIFF_FILE]` is the path printed by
+  is the complete list the wave's fixer was given: the whole-branch review's
+  findings, the carried items ruled fix now and the acceptance pass's broken
+  criteria. `[DIFF_FILE]` is the path printed by
   `bash <skill directory>/scripts/review-package --checks final PLAN_FILE FIX_BASE HEAD`, built
   after the controller ran the full suite again. The description line reads
   "Re-review whole-branch fix wave".
@@ -39,8 +40,9 @@ This template serves two re-reviews. Fill it for the one you are running.
 Fill `[CARRY_RULE]` with the text for the use, word for word:
 
 - Per-task fix round: "Per-task fix round: sort each new problem as
-  Blocking, Carried or Minor, as the task review does; a carried item states
-  its condition and what goes wrong."
+  Blocking, Carried or Minor by the Calibration section of
+  [TASK_REVIEWER_FILE] (`task-reviewer-prompt.md`), as the task review does:
+  read it; a carried item states its condition and what goes wrong."
 - Whole-branch fix wave: "Whole-branch fix wave: nothing can be carried.
   Anything that meets the standard is Blocking, because no later review
   inside execution is left to rule on it; style and polish are Minor."
@@ -166,8 +168,13 @@ Subagent (general-purpose):
 - `[SCOPE]` — what the re-review covers, filled as "Two uses" says: the line
   "Read the task brief:" and the brief path for a task round; the plan and
   spec paths for the whole-branch fix wave
-- `[FINDINGS]` — the Blocking findings and spec gaps from the previous
-  review, copied verbatim, one per bullet
+- `[FINDINGS]` — copied verbatim, one per bullet: for a task round, the
+  Blocking findings and spec gaps from the previous review; for the wave, the
+  fixer's complete list (the whole-branch review's findings, the carried items
+  ruled fix now, the acceptance pass's broken criteria)
+- `[TASK_REVIEWER_FILE]` — for a task round, the absolute path of this skill's
+  `task-reviewer-prompt.md`, named in the per-task `[CARRY_RULE]`; the wave's
+  text does not use it
 - `[STANDARD_FILE]` — REQUIRED: the absolute path of this skill's
   `references/blocking-standard.md`
 - `[CARRY_RULE]` — the text of the use you are running, per "Two uses"

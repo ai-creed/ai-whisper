@@ -171,8 +171,7 @@ dispatch no reviewer, and report each rejected finding. A fix that needs a new d
 Execute inline, task by task in plan order, keeping the workspace, ledger,
 per-task checks and gates, the spec-wins rule with its departures list, and
 the full suite at the end. Do one self-review pass over the whole diff
-against the plan's Coverage table and the spec, as a separate step, and fix
-what it finds. Then do the acceptance pass yourself, as a separate step after the self-review pass ([references/final-review.md](references/final-review.md)). In a fix round, check, fix and review in separate passes.
+against the plan's Coverage table and the spec, as a separate step. Then do the acceptance pass yourself, as a separate step after the self-review pass, and fix both passes' findings together once ([references/final-review.md](references/final-review.md)). In a fix round, check, fix and review in separate passes.
 
 ### Models
 

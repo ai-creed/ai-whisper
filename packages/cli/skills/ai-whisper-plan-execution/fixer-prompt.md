@@ -57,8 +57,10 @@ Subagent (general-purpose):
     If you cannot read the spec, say so in your report.
 
     Read the ledger's record of earlier fix rounds first: what was
-    confirmed, what was disputed, what the controller ruled and why. Do not
-    reopen a finding the controller upheld in an earlier round.
+    confirmed, what was disputed, what the controller ruled and why. A
+    ruling is final for its own round only: check a finding that comes back
+    in a later round against the current code, like any other, since the
+    commits in between may have made it obsolete.
 
     ## This Dispatch
 

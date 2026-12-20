@@ -14,7 +14,9 @@ confirmed as a real gap.
 Before the loop starts, these routes leave it immediately:
 
 - Record Minor findings in the progress ledger as you go
-  (`Task <N>: minor (deferred): <one-liner>`). The final review is given the
+  (`Task <N>: minor (deferred): <one-liner>`; the fix wave and a fix round
+  write `Final:` and `Fix round <K>:` in place of `Task <N>:`, as
+  [ledger.md](ledger.md) gives them). The final review is given the
   Minor lines for information only. Minor findings never enter the loop.
 - Record each Carried item as
   `Carried C<k> (Task <N>): <finding> — when: <condition> — effect: <what goes wrong>`.
@@ -68,8 +70,10 @@ implementer, unless [isolated-failures.md](isolated-failures.md) validates it. A
 `bash <skill directory>/scripts/review-package --task N PLAN_FILE FIX_BASE HEAD`, where FIX_BASE
 is the head the previous review saw, after the task's checks and the project gates have run again.
 Dispatch [re-review-prompt.md](../re-review-prompt.md), as its "Per-task fix
-round" use says, with the findings list, the brief, the report file, and the
-printed diff path. The re-reviewer verdicts each finding ADDRESSED or NOT
+round" use says, with the findings list, the brief, the report file, the
+printed diff path, and the absolute path of `task-reviewer-prompt.md` as
+`[TASK_REVIEWER_FILE]`, so the re-reviewer sorts new problems by the task
+review's Calibration. The re-reviewer verdicts each finding ADDRESSED or NOT
 ADDRESSED and flags new breakage in the fix diff only. New Blocking
 breakage in the fix diff joins the open findings list. New Carried and Minor
 items in the fix diff are ledgered as such. An out-of-scope observation is

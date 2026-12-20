@@ -100,7 +100,9 @@ head, its list of criteria and its scratch directory.
 With no subagent tool, the self-review pass also rules on every `Carried C<k>`
 line as above, and the controller writes the `Final ruling` lines; then the
 controller does the acceptance pass itself, as a separate step after the
-self-review pass.
+self-review pass. It fixes nothing until both passes are done, then fixes the
+one list the fix wave names (the self-review's findings, the carried items
+ruled fix now and the broken criteria) in one pass.
 
 ## The fix wave
 
@@ -124,7 +126,8 @@ being the head the whole-branch review saw:
 3. Build the package with
    `bash <skill directory>/scripts/review-package --checks final PLAN_FILE FIX_BASE HEAD`.
 4. Dispatch the re-review with [re-review-prompt.md](../re-review-prompt.md),
-   filled as its "Whole-branch fix wave" use says.
+   filled as its "Whole-branch fix wave" use says, with the fixer's complete
+   findings list as `[FINDINGS]`.
 
 The package for a single task is not used here: the wave has no task number,
 and a task's brief, report and check log are not its evidence.
@@ -135,7 +138,9 @@ ones and ledger what you decided. Each gets the `Ruling:` line only, no Carried
 line: no review is left to rule on a carried item. An out-of-scope observation
 the wave's re-review reports that is not style, naming or polish gets a
 `Final: Ruling: <observation> — <what you decided and why>` line too, so the
-report lists it. Only the stops listed in SKILL.md stop you
+report lists it. Write each style, naming or polish finding of that re-review
+as `Final: minor (deferred): <one-liner>`, so the report counts it with the
+tasks' Minor lines. Only the stops listed in SKILL.md stop you
 here. There is no second fix wave — residual load-bearing findings are listed
 in the report to the workflow.
 

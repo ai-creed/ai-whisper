@@ -25,7 +25,7 @@ The first line is `# Plan-execution ledger — plan: <plan file path>`, then
 | `Build base: <sha>` | the controller, at setup |
 | `Baseline: <command> — green` or `— red: <failure>; <failure>` | the controller, after the baseline run |
 | `Task <N>: complete (commits <base7>..<head7>, review clean)` | the controller, when a task's review is clean |
-| `Task <N>: minor (deferred): <one-liner>` | the controller, for a minor review finding it does not fix |
+| `Task <N>: minor (deferred): <one-liner>` (also `Final: minor (deferred): …` and `Fix round <K>: minor (deferred): …`) | the controller, for a minor review finding it does not fix: a task's review, the fix wave's re-review, a fix round's fix-diff review |
 | `Task <N>: gate red — failures present before task 1 only — <command> — <failures>` (also `Final:` and `Fix:`) | the controller, for a gate excused under the baseline rule |
 | any line containing `Ruling:` | the controller, for each decision it took on the workflow's behalf |
 | `Carried C<k> (Task <N>): <finding> — when: <condition> — effect: <what goes wrong>` | the controller, when a per-task review or re-review carries an item |

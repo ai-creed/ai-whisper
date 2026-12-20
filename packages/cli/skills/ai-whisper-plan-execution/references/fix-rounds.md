@@ -44,7 +44,9 @@ its own session when it has a subagent tool: one fixer does.
    the change touches, not only at the findings, and to read this skill's
    `references/blocking-standard.md` whole. Nothing can be carried
    in a fix round, because no later review inside execution exists to rule on
-   it: anything that meets the standard blocks the handback.
+   it: anything that meets the standard blocks the handback. Write each style,
+   naming or polish finding of that review as
+   `Fix round <K>: minor (deferred): <one-liner>`.
 8. If the review finds a problem, the same fixer is resumed with it and the
    diff is reviewed once more; then report anything still open.
 9. The ledger holds each round: every finding's verdict, each ruling with its
