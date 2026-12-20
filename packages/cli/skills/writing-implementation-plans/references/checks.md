@@ -22,8 +22,14 @@ do. Each check names what a failure looks like.
 Every spec requirement and every acceptance criterion has a row in the
 Coverage table, a task that builds it and a proof.
 
+Owner-check rows: for each row whose Test cell starts `Owner check:`, ask:
+could an agent do this? Also confirm the row's task delivers the work an
+agent can do toward it (unit tests of the parts, the written procedure).
+
 Fails when: a requirement has no row; a row names a task that does not
-build it; a bullet with several requirements has one row.
+build it; a bullet with several requirements has one row; a row marked as an
+owner check that an agent could do; a criterion with no proof at all that
+should have been marked as an owner check.
 
 ## 2. No narrowing
 
