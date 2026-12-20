@@ -156,23 +156,12 @@ after the last fix. The whole-branch package is built with
 
 ### Fix rounds
 
-When the workflow returns code-review findings:
-
-1. Record `Fix round <K>: base <sha>`, the head the workflow reviewed, before
-   changing anything.
-2. Check each finding against the code. A finding judged wrong is not applied;
-   the report says so with the evidence.
-3. Fix inline, in new commits on top of that base; never amend or rebase the
-   reviewed commits.
-4. Run the affected checks and the full suite with
-   `scripts/run-check PLAN_FILE fix '<command>'`. An excused gate gets a
-   `Fix: gate red` line.
-5. Run `scripts/review-package --checks fix PLAN_FILE <base> HEAD` and
-   dispatch one strongest-tier reviewer over the whole fix diff with the
-   package, the findings, the spec and the plan, told to look at what else
-   the change touches, not only at the findings.
-6. If it finds a problem, fix it and have the diff reviewed once more, then
-   report anything still open.
+When the workflow returns code-review findings, record
+`Fix round <K>: base <sha>`, the head the workflow reviewed, before changing
+anything. Then dispatch one fixer on the strongest tier with
+[fixer-prompt.md](fixer-prompt.md) and follow
+[references/fix-rounds.md](references/fix-rounds.md); read it again before
+every round. The controller does not fix the findings itself.
 
 If every finding was rejected there is no fix diff: build no package,
 dispatch no reviewer, and report each rejected finding. A fix that needs a new design neither the plan nor the spec covers is a stop.
@@ -183,7 +172,7 @@ Execute inline, task by task in plan order, keeping the workspace, ledger,
 per-task checks and gates, the spec-wins rule with its departures list, and
 the full suite at the end. Do one self-review pass over the whole diff
 against the plan's Coverage table and the spec, as a separate step, and fix
-what it finds. Then do the acceptance pass yourself, as a separate step after the self-review pass ([references/final-review.md](references/final-review.md)). In a fix round, it is a separate pass over the fix diff.
+what it finds. Then do the acceptance pass yourself, as a separate step after the self-review pass ([references/final-review.md](references/final-review.md)). In a fix round, check, fix and review in separate passes.
 
 ### Models
 
@@ -265,3 +254,5 @@ hashed — built hashed storage — decided by reviewer finding."
 ## Anti-patterns
 
 - Sending a check with an uncovered failure, or an unrun check, to review.
+- Fixing workflow findings in the controller session when a subagent tool
+  exists, or without the fix-diff review.

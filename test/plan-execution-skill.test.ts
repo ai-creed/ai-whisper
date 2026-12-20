@@ -336,18 +336,63 @@ describe("ai-whisper-plan-execution SKILL.md", () => {
 			txt.indexOf("### Fix rounds"),
 			txt.indexOf("### No subagent tool"),
 		);
-		expect(s).toContain("whole fix diff");
-		expect(s).toContain("what else the change touches");
-		expect(s).toContain("new design");
-		expect(s).toContain("once more");
-		expect(s).toContain(
-			"new commits on top of that base; never amend or rebase the reviewed commits",
-		);
-		expect(s).toContain("review-package --checks fix");
+		const r = file("references/fix-rounds.md");
+		expect(s).toContain("references/fix-rounds.md");
+		expect(s).toContain("Fix round <K>: base <sha>");
+		expect(s).toContain("one fixer on the strongest tier");
+		expect(s).not.toContain("Fix inline");
 		expect(s).toContain(
 			"If every finding was rejected there is no fix diff: build no package, dispatch no reviewer",
 		);
-		expect(s).toContain("is not applied");
+		expect(s).toContain("new design");
+		expect(s).not.toMatch(/hand(s|ed|ing)?[ -]?back/i);
+		for (const x of [
+			"Never one fixer per finding, and never several in parallel",
+			"the spec, the plan, the ledger, the findings as written and the branch diff",
+			"reports a verdict for each before changing anything",
+			"confirmed, with the file and line that shows the defect, or disputed, with the reason",
+			"The controller rules on the disputed findings only",
+			"Upheld: the finding goes back to the fixer",
+			"Rejected: the finding is not applied",
+			"A fixer disputes a finding once. A finding the controller upholds is final for that round",
+			"new commits on top of that base; never amend or rebase the reviewed commits",
+			"review-package --checks fix",
+			"what else the change touches",
+			"Nothing can be carried in a fix round",
+			"anything that meets the standard blocks the handback",
+			"the same fixer is resumed with it and the diff is reviewed once more",
+			"The next round's fixer reads that record first",
+			"Fix round <K>: finding F<i>:",
+			"Fix round <K>: ruling F<i>:",
+			"Fix round <K>: commits",
+			"scripts/handback",
+		])
+			expect(r, x).toContain(x);
+	});
+
+	it("fixer prompt", () => {
+		const t = file("fixer-prompt.md");
+		for (const x of [
+			"Check every finding against the code and the spec before you change anything",
+			"Disputing a finding is a valid result",
+			"CONFIRMED",
+			"DISPUTED",
+			"Wait for the controller's rulings before fixing a disputed finding",
+			"new commits on top of",
+			"never amend or rebase",
+			"Operational Stops",
+			"the strongest tier",
+			"Read the ledger's record of earlier fix rounds first",
+		])
+			expect(t, x).toContain(x);
+	});
+
+	it("inline fix round keeps separate passes", () => {
+		const s = txt.slice(
+			txt.indexOf("### No subagent tool"),
+			txt.indexOf("### Models"),
+		);
+		expect(s).toContain("check, fix and review in separate passes");
 	});
 
 	it("SKILL.md inline path", () => {
@@ -699,6 +744,7 @@ describe("ported prompts and references", () => {
 			"re-review-prompt.md",
 			"references/final-review.md",
 			"acceptance-reviewer-prompt.md",
+			"references/fix-rounds.md",
 		]) {
 			expect(file(f), f).toContain("references/blocking-standard.md");
 			// bullets only the shared list has: a prompt that restates it fails
@@ -1217,6 +1263,8 @@ describe("ai-whisper-plan-execution evals", () => {
 			"scripts/handback",
 			"references/ledger.md",
 			"references/blocking-standard.md",
+			"references/fix-rounds.md",
+			"fixer-prompt.md",
 			"evals/evals.json",
 			"evals/triggers.json",
 		];
@@ -1227,6 +1275,7 @@ describe("ai-whisper-plan-execution evals", () => {
 			"cannot-verify.md",
 			"final-review.md",
 			"fix-loop.md",
+			"fix-rounds.md",
 			"handling-reports.md",
 			"isolated-failures.md",
 			"ledger.md",
@@ -1247,6 +1296,7 @@ describe("ai-whisper-plan-execution evals", () => {
 				.sort(),
 		).toEqual([
 			"acceptance-reviewer-prompt.md",
+			"fixer-prompt.md",
 			"implementer-prompt.md",
 			"re-review-prompt.md",
 			"task-reviewer-prompt.md",

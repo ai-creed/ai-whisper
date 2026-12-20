@@ -63,11 +63,12 @@ describe("SDD code-review fix template", () => {
 	// Literals written here, not derived from the registry, so a change to an
 	// exported fragment cannot pass by being compared with itself.
 	const EXPECTED_POINTER =
-		"Use the ai-whisper-plan-execution skill's fix-round section for HOW to handle these findings: check each one against the code, fix it in new commits on top of the reviewed head, run the affected checks and the full suite, and have the whole fix diff reviewed before you hand back. If a fix needs a new design that neither the plan nor the spec covers, hand back that you CANNOT PROCEED and say what design question is open. The handback contract above remains authoritative.";
+		"Use the ai-whisper-plan-execution skill's fix-round section for HOW to handle these findings: record the base, hand every finding to one fixer that checks each against the code and the spec before changing anything, rule only on the findings it disputes, run the affected checks and the full suite, and have the whole fix diff reviewed before you hand back. Do not fix the findings in your own session when it has a subagent tool. If a fix needs a new design that neither the plan nor the spec covers, hand back that you CANNOT PROCEED and say what design question is open. The handback contract above remains authoritative.";
 	const EXPECTED_TASK =
 		"Apply the reviewer's findings to commits {commitRange} now (add new commits on top; do not amend or rebase the reviewed commits). The plan is {planPath}; the spec is {specPath}. This is an autonomous workflow — no human will respond. Do the work yourself and hand back the updated commit SHAs and verification output; never ask for confirmation, permission, or clarification. End your handback with a 1-2 sentence summary of what you changed; your reply must be at least two sentences, well over 100 characters — never hand back only a single word.";
 
 	it("SDD code-review fix template carries the fix-round pointer after the task statement", () => {
+		expect(EXPECTED_POINTER).not.toMatch(/fix it in new commits/);
 		expect(PLAN_EXECUTION_FIX_ROUND_GUIDANCE).toBe(EXPECTED_POINTER);
 		expect(fix).toBe(EXPECTED_TASK + "\n\n" + EXPECTED_POINTER);
 		// the wording the spec says the template keeps

@@ -16,7 +16,7 @@ in the plan is complete.
 Run the full suite with
 `bash <skill directory>/scripts/run-check PLAN_FILE final '<command>'`.
 A new failure is fixed before the review, by a Fixer (a subagent on the
-strongest tier) the controller dispatches with the failing output, never by
+strongest tier, dispatched with [fixer-prompt.md](../fixer-prompt.md)) the controller dispatches with the failing output, never by
 the controller itself; then the full suite runs again. That dispatch carries
 the operational-stops rule in the "Operational Stops" section of
 [implementer-prompt.md](../implementer-prompt.md). A failure listed in the baseline is recorded as red,
@@ -104,7 +104,7 @@ separate step after the self-review pass.
 
 The findings list is the whole-branch review's findings, the carried items
 ruled fix now, and the acceptance pass's broken criteria. If it is not empty,
-dispatch ONE fixer on the strongest tier with the complete list, not one
+dispatch ONE fixer on the strongest tier ([fixer-prompt.md](../fixer-prompt.md)) with the complete list, not one
 fixer per finding. Per-finding fixers each rebuild context and re-run
 suites; a real session's final-review fix wave cost more than all its tasks
 combined. The Fixer writes its report to `<workspace>/final-fix-report.md`.

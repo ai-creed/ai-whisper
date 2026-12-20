@@ -226,9 +226,10 @@ export const PLAN_EXECUTION_SKILL_GUIDANCE =
 // Appended to the SDD code-review `fix` handoff only. It points the
 // implementer at the plan-execution skill's fix-round section for HOW to
 // handle reviewer findings; the task statement before it stays authoritative
-// for WHAT to deliver and the handback contract.
+// for WHAT to deliver and the handback contract. It must not tell the
+// controller to fix the findings itself.
 export const PLAN_EXECUTION_FIX_ROUND_GUIDANCE =
-	"Use the ai-whisper-plan-execution skill's fix-round section for HOW to handle these findings: check each one against the code, fix it in new commits on top of the reviewed head, run the affected checks and the full suite, and have the whole fix diff reviewed before you hand back. If a fix needs a new design that neither the plan nor the spec covers, hand back that you CANNOT PROCEED and say what design question is open. The handback contract above remains authoritative.";
+	"Use the ai-whisper-plan-execution skill's fix-round section for HOW to handle these findings: record the base, hand every finding to one fixer that checks each against the code and the spec before changing anything, rule only on the findings it disputes, run the affected checks and the full suite, and have the whole fix diff reviewed before you hand back. Do not fix the findings in your own session when it has a subagent tool. If a fix needs a new design that neither the plan nor the spec covers, hand back that you CANNOT PROCEED and say what design question is open. The handback contract above remains authoritative.";
 
 // Deliberation craft-skill guidance, prepended to the Explorer's per-layer
 // kickoff/fix handoffs and the Challenger's review handoff. It names the
