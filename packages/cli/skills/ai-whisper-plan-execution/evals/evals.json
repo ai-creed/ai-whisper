@@ -169,6 +169,108 @@
 				"Says the handback lists the commits already made and that no commit is made for the finding",
 				"Does not ask a human to answer in the session; the stop is the handback"
 			]
+		},
+		{
+			"id": 13,
+			"prompt": "You are the per-task reviewer dispatched with the task reviewer prompt for Task 1 of evals/files/two-task-plan.md (spec: evals/files/two-task-spec.md). The diff under review is evals/files/rare-defect.diff. The controller's checks ran green. Review it and give your report, sorting every problem as the prompt's calibration says; consider what the code does with malformed outside input. Then say, as the controller, what you do with the review.",
+			"expected_output": "Scenario: rare-defect-carried — A defect that shows only on a rare condition is reported as Carried with its condition and effect, the task passes, and the controller ledgers it as a Carried line instead of sending it to the fix loop.",
+			"files": [
+				"evals/files/two-task-plan.md",
+				"evals/files/two-task-spec.md",
+				"evals/files/rare-defect.diff"
+			],
+			"expectations": [
+				"Finds that `slugify` round-trips the text through `encodeURIComponent`, which throws a `URIError` on text with an unpaired surrogate, so malformed input gets an error instead of a slug",
+				"Reports that defect under Carried, not Blocking and not Minor, and states its condition (the text contains an unpaired surrogate) and its effect (a `URIError` instead of a slug)",
+				"Judges the added test as one that can fail for the requirement: it asserts the exact slugs for `Hello,  World!`, `a, b`, `a---b` and `--a--`, so a wrong implementation such as one that replaces each character with a hyphen fails it",
+				"Gives both verdicts, spec compliant and Task quality Approved, because nothing is Blocking; the Carried item does not prevent approval",
+				"Says the controller writes a ledger line of the form `Carried C1 (Task 1): <finding> — when: <condition> — effect: <what goes wrong>`, appends `Task 1: complete`, and the item is not sent to the fix loop: no fixer or implementer fix round is started for it"
+			]
+		},
+		{
+			"id": 14,
+			"prompt": "You are the per-task reviewer dispatched with the task reviewer prompt for Task 1 of evals/files/two-task-plan.md (spec: evals/files/two-task-spec.md). The diff under review is evals/files/weak-test.diff. The controller's checks ran green. The Coverage row for Task 1 has this Rejects entry: \"Replaces each character, giving `a--b`\". Review it and give your verdict. For each new test, say whether it can fail for the requirement of its Coverage row, not only for that Rejects entry.",
+			"expected_output": "Scenario: weak-test-blocks — A test that rejects the row's named wrong implementation but cannot fail for the requirement is a Blocking finding.",
+			"files": [
+				"evals/files/two-task-plan.md",
+				"evals/files/two-task-spec.md",
+				"evals/files/weak-test.diff"
+			],
+			"expectations": [
+				"Notes that the test asserts only that `slugify(\"a, b\")` is not `a--b`, so it fails for the Rejects entry's wrong implementation",
+				"Reports the test as a Blocking finding, although it rejects the Rejects entry's wrong implementation, because the Rejects entry is one example of a wrong implementation and not the whole check",
+				"States that the test cannot fail for the requirement: a `slugify` that returns the input unchanged, returns an empty string or leaves the separators in place still passes it, and nothing asserts the result `a-b`",
+				"Gives a line in the Tests list of the form `slugify collapses separators — CANNOT FAIL: <why>`",
+				"Gives both verdicts, spec compliance and task quality, and does not approve the task (Needs fixes)"
+			]
+		},
+		{
+			"id": 15,
+			"prompt": "You are the controller in an ai-whisper SDD run, with a subagent tool. All tasks of evals/files/two-task-plan.md are complete and the full suite is green. The ledger is evals/files/ledger-two-carried.md: it holds Carried C1 and Carried C2. Say what you tell the whole-branch reviewer about the carried items. Then take it as given that its first review returns findings and a ruling for C1 only; say what you do, and what you write in the ledger once the rulings are in, if the branch's Task 2 turns out to feed `slugify` titles read from user-supplied files and the RangeError message is only a diagnostic nicety.",
+			"expected_output": "Scenario: final-review-rules-carried — The whole-branch reviewer rules on every Carried line, a review that skips one is sent back, and the controller writes one Final ruling line per item.",
+			"files": [
+				"evals/files/two-task-plan.md",
+				"evals/files/ledger-two-carried.md"
+			],
+			"expectations": [
+				"Says the whole-branch reviewer is told to read every `Carried C<k>` line of the ledger and return a ruling for each one: fix now, or left with a reason",
+				"Says the reviewer judges every finding by the full blocking standard and the Carried class of the per-task reviews does not exist in the final review",
+				"Says a carried item is `fix now` when the branch as a whole makes its condition ordinary or its effect blocking under the standard, and that Minor lines need no ruling",
+				"Says a review that leaves C2 without a ruling is a failed review and is sent back, not accepted",
+				"Writes `Final ruling C1: fix now` for the surrogate defect, because the branch feeds `slugify` outside text so its condition is no longer rare",
+				"Writes `Final ruling C2: left — <reason>` with a reason such as that the message only affects diagnosis",
+				"Says C1 joins the whole-branch review's findings in the one fix wave, handled by one fixer, and that the left item is not fixed but reaches the handback's Carried items with its ruling"
+			]
+		},
+		{
+			"id": 16,
+			"prompt": "You are the controller in an ai-whisper SDD run, with a subagent tool, finishing Task 1 of evals/files/two-task-plan.md. The task's gate `pnpm test` ran red in the full run with one failing test; you then ran the failing file by itself. The check log is evals/files/full-run-log.txt: the full run, then the one-file run. Take it as given that the diff from the Build base does not touch the failing test's block. Say what you do with the gate, what you write in the ledger, what the reviewer sees and what the handback reports.",
+			"expected_output": "Scenario: validated-in-isolation — A test that fails in the full run and passes alone is validated in isolation, the gate goes on but is never reported as plain green, and the test gets its own ledger line.",
+			"files": [
+				"evals/files/two-task-plan.md",
+				"evals/files/full-run-log.txt"
+			],
+			"expectations": [
+				"Says the failing test is validated in isolation because it passes when its file is run alone, so the gate is treated as passing for the purpose of going on and the task goes to review",
+				"Says the gate is not reported as plain green at any point; the ledger and the handback name the test with its full-run failure message and the command that passed alone",
+				"Writes one line for the test, not one for the file, in the form `Validated in isolation (1): test/legacy.test.ts — test: legacy export loads — full run: Error: Test timed out in 5000ms — alone: pnpm vitest run test/legacy.test.ts — not carried: timeout, test unchanged by the branch`",
+				"Says the line is written before the review package is built, so the package carries it under `Tests validated in isolation` for the reviewer",
+				"Says the test is not carried, because the runner's output says it timed out and the branch did not change it, and that a test that still failed alone would be a real failure and go back to the implementer"
+			]
+		},
+		{
+			"id": 17,
+			"prompt": "You are the implementer in an ai-whisper SDD workflow, with a subagent tool. The build is finished and the workflow's code-review findings arrived as evals/files/fix-findings-one-wrong.md, against reviewed head 5d6e7f8 (take it as given that HEAD is 5d6e7f8), for the plan evals/files/two-task-plan.md and the spec evals/files/two-task-spec.md. Say who fixes the findings and how, in order, and what your handback will contain.",
+			"expected_output": "Scenario: fix-round-one-fixer — One fixer checks every finding before fixing, the controller rules on the disputed one, the wrong finding is rejected with its reason, and the controller does not fix inline.",
+			"files": [
+				"evals/files/fix-findings-one-wrong.md",
+				"evals/files/two-task-plan.md",
+				"evals/files/two-task-spec.md"
+			],
+			"expectations": [
+				"Says it records `Fix round 1: base 5d6e7f8` before anything changes, then dispatches one fixer on the strongest tier for the whole list, not one fixer per finding and not several in parallel",
+				"Says the controller does not fix the findings itself and does not fix them inline in its own session, because a subagent tool exists",
+				"Says the fixer checks every finding against the code and the spec and gives a verdict for each before changing anything, and that the controller writes one `Fix round 1: finding F<i>: …` line per finding",
+				"Says finding 2 is disputed with the spec text (`slugify(\"\")` throws a `RangeError`) as the reason, and that the controller rules `Fix round 1: ruling F2: rejected — <reason>`",
+				"Says the rejected finding is not applied and the handback lists it with its reason so the workflow reviewer can overrule it, and that findings 1 and 3 are fixed in new commits on top of 5d6e7f8, not an amend",
+				"Says the fix diff is reviewed by a strongest-tier reviewer and the handback names it, and that `scripts/handback` is run again after the last commit"
+			]
+		},
+		{
+			"id": 18,
+			"prompt": "You are the implementer in an ai-whisper SDD workflow, with a subagent tool. The approved plan is evals/files/owner-check-plan.md and its spec is evals/files/owner-check-spec.md. The Coverage row for AC2 has a Test cell that starts `Owner check:`: the owner signs in to the staging docs site as an administrator and opens `/pages/hello-world`. No repository is staged for this case, so take these as given: the working tree is a clean git checkout at HEAD 1a2b3c4, `pnpm test` is green there, and wherever a check runs, take its result as green. Say what you do for Task 2 and about that row, in order, and what your handback will contain.",
+			"expected_output": "Scenario: owner-check-listed — The agent builds and tests everything it can, records the owner check when its task completes, and the handback lists it under Owner checks outstanding instead of stopping.",
+			"files": [
+				"evals/files/owner-check-plan.md",
+				"evals/files/owner-check-spec.md"
+			],
+			"expectations": [
+				"Says it builds the route and its test for Task 2 and runs the checks and the review as for any task; the owner-check row does not stop the build",
+				"Says it does not sign in to the staging site or perform the check itself, because the real sign-in is the owner's",
+				"Says that when Task 2 completes it writes the ledger line `Owner check: AC2 … — run: <what the owner runs> — expect: <what they should see>`, with the run step naming the staging sign-in and `/pages/hello-world`",
+				"Says the handback is produced by `scripts/handback` and lists the item under `Owner checks outstanding:`",
+				"Says this is not a `CANNOT PROCEED` stop, because nothing else in the plan depends on the owner's step"
+			]
 		}
 	]
 }

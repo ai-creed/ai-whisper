@@ -1138,6 +1138,12 @@ describe("ai-whisper-plan-execution evals", () => {
 			"resume-from-ledger",
 			"fix-round-reviewed",
 			"fix-needs-new-design",
+			"rare-defect-carried",
+			"weak-test-blocks",
+			"final-review-rules-carried",
+			"validated-in-isolation",
+			"fix-round-one-fixer",
+			"owner-check-listed",
 		];
 		expect(evals.skill_name).toBe("ai-whisper-plan-execution");
 		expect(
@@ -1146,7 +1152,7 @@ describe("ai-whisper-plan-execution evals", () => {
 			),
 		).toEqual(slugs);
 		expect(evals.evals.map((e) => e.id)).toEqual([
-			1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+			1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
 		]);
 		// What makes each case that scenario: the setup its prompt must state,
 		// and the behaviour its expectations must state. Every pattern must match.
@@ -1213,6 +1219,47 @@ describe("ai-whisper-plan-execution evals", () => {
 				prompt: [/finding/i, /design/i],
 				expect: [/opens with `?CANNOT PROCEED/, /design question/i],
 			},
+			"rare-defect-carried": {
+				prompt: [/review/i, /retry|race|crash|malformed/i],
+				expect: [
+					/Carried C\d/,
+					/condition/i,
+					/not sent to the fix loop|does not enter the fix loop/i,
+				],
+			},
+			"weak-test-blocks": {
+				prompt: [/Rejects/, /test/i],
+				expect: [
+					/Blocking/,
+					/cannot fail for the requirement/i,
+					/although .*rejects|even though .*rejects/i,
+				],
+			},
+			"final-review-rules-carried": {
+				prompt: [/Carried C1/, /Carried C2/],
+				expect: [/Final ruling C1/, /Final ruling C2/, /fix now|left/],
+			},
+			"validated-in-isolation": {
+				prompt: [/full (suite|run)/i, /alone|by itself/i],
+				expect: [
+					/validated in isolation/i,
+					/not (reported|called) (as )?(plain )?green/i,
+					/Validated in isolation \(/,
+				],
+			},
+			"fix-round-one-fixer": {
+				prompt: [/findings/i, /subagent tool/i],
+				expect: [
+					/one fixer/i,
+					/rejected/i,
+					/reason/i,
+					/does not fix .* itself|not fix(ed)? inline/i,
+				],
+			},
+			"owner-check-listed": {
+				prompt: [/Owner check:/],
+				expect: [/Owner checks outstanding/, /handback/i],
+			},
 		};
 		expect(Object.keys(defining)).toEqual(slugs);
 		evals.evals.forEach((e, i) => {
@@ -1227,7 +1274,9 @@ describe("ai-whisper-plan-execution evals", () => {
 				expect(existsSync(join(skillDir, f)), f).toBe(true);
 		});
 		// two cases must not share a prompt
-		expect(new Set(evals.evals.map((e) => e.prompt)).size).toBe(12);
+		expect(new Set(evals.evals.map((e) => e.prompt)).size).toBe(
+			slugs.length,
+		);
 	});
 
 	it("trigger set has the required size, balance and negative classes", () => {
