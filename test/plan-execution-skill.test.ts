@@ -873,7 +873,9 @@ describe("ported prompts and references", () => {
 
 	it("the wave's re-review verifies the fixer's complete list", () => {
 		const t = file("re-review-prompt.md");
-		expect(t).not.toContain("is the whole-branch review's findings that the wave was given");
+		expect(t).not.toContain(
+			"is the whole-branch review's findings that the wave was given",
+		);
 		for (const s of [
 			"`[FINDINGS]` is the complete list the wave's fixer was given: the whole-branch review's findings, the carried items ruled fix now and the acceptance pass's broken criteria",
 			"for the wave, the fixer's complete list (the whole-branch review's findings, the carried items ruled fix now, the acceptance pass's broken criteria)",

@@ -547,10 +547,14 @@ describe("task-brief Coverage table forms", () => {
 			.map((l) => l.replace(/^\| /, "").split("|")[0]!.trim());
 
 	it("a table without outer pipes gives task 3 its rows", () => {
-		expect(bare).toContain("\nRequirement | Task | Test | Rejects\n--- | --- | --- | ---\n");
+		expect(bare).toContain(
+			"\nRequirement | Task | Test | Rejects\n--- | --- | --- | ---\n",
+		);
 		const { r, text } = brief(planRepo(bare), "3");
 		expect(r.stderr).toBe("");
-		expect(text).toContain("Requirement | Task | Test | Rejects\n--- | --- | --- | ---\nR-BARE | 3 | t | r\n");
+		expect(text).toContain(
+			"Requirement | Task | Test | Rejects\n--- | --- | --- | ---\nR-BARE | 3 | t | r\n",
+		);
 		expect(reqs(text)).toEqual([
 			"R-BARE",
 			"R-WORD",
@@ -574,16 +578,19 @@ describe("task-brief Coverage table forms", () => {
 	it.each([
 		["a blank line", "\n\n"],
 		["no blank line", "\n"],
-	])("a prose line with a pipe above the table is not the table (%s)", (_, gap) => {
-		const plan = fixturePlan.replace(
-			"## Coverage\n\n",
-			`## Coverage\n\nRows read \`Task 3 | Task 5\` when a row has two tasks.${gap}`,
-		);
-		expect(plan).toContain("Task 5` when a row has two tasks.");
-		expect(reqs(brief(planRepo(plan), "3").text)).toHaveLength(9);
-		const seven = brief(planRepo(plan), "7");
-		expect(seven.text.split("\n")[0]).toBe(WARNING_7);
-	});
+	])(
+		"a prose line with a pipe above the table is not the table (%s)",
+		(_, gap) => {
+			const plan = fixturePlan.replace(
+				"## Coverage\n\n",
+				`## Coverage\n\nRows read \`Task 3 | Task 5\` when a row has two tasks.${gap}`,
+			);
+			expect(plan).toContain("Task 5` when a row has two tasks.");
+			expect(reqs(brief(planRepo(plan), "3").text)).toHaveLength(9);
+			const seven = brief(planRepo(plan), "7");
+			expect(seven.text.split("\n")[0]).toBe(WARNING_7);
+		},
+	);
 
 	it("a prose line with a pipe over a horizontal rule is not a table", () => {
 		const plan = fixturePlan.replace(

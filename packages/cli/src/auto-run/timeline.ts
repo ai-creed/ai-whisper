@@ -285,7 +285,9 @@ export function copyPlanWorkspace(runId: string, record: RunRecord): boolean {
  * the owner checks sit at the end of the reply. Writes nothing when no review has been answered.
  */
 export function writeLastReview(runId: string, history: WorkflowHistory): void {
-	const last = [...history.handoffs].reverse().find((h) => h.step === "review" && h.handbackText !== null);
+	const last = [...history.handoffs]
+		.reverse()
+		.find((h) => h.step === "review" && h.handbackText !== null);
 	if (!last) return;
 	const target = path.join(runDir(runId), LAST_REVIEW_FILE);
 	const tmp = `${target}.${process.pid}.tmp`;
