@@ -60,7 +60,7 @@ whole suite. When the implementer reports back, run the task's checks again,
 and the project gates, with
 `bash <skill directory>/scripts/run-check PLAN_FILE N '<command>'`
 before the re-review. A new or unmatched failure goes back to the
-implementer. A gate excused under the baseline rule gets its
+implementer, unless [isolated-failures.md](isolated-failures.md) validates it. A gate excused under the baseline rule gets its
 `Task <N>: gate red — failures present before task 1 only — <command> —
 <failures>` ledger line before the package is built.
 

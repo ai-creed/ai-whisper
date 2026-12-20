@@ -193,7 +193,7 @@ describe("ai-whisper-plan-execution SKILL.md", () => {
 	});
 
 	it("SKILL.md evidence rules", () => {
-		expect(txt).toContain("only green goes to review");
+		expect(txt).toContain("Only a green or fully covered result goes to review");
 		expect(txt).toContain("A check the task itself names is never excused");
 		expect(txt).toContain("red — failures present before task 1 only");
 		expect(txt).toContain("never called green");
@@ -202,6 +202,101 @@ describe("ai-whisper-plan-execution SKILL.md", () => {
 			/full suite[^.]*after the last task[^.]*before the whole-branch review[^.]*again after the last fix/,
 		);
 		expect(txt).toContain("review-package --checks final");
+	});
+
+	it("isolated-failure rule has four steps and the guard", () => {
+		const t = file("references/isolated-failures.md");
+		const at = (s: string) => {
+			const i = t.indexOf(s);
+			expect(i, s).toBeGreaterThan(-1);
+			return i;
+		};
+		const order = [
+			at("1. Re-run each failing test file alone, once, through `run-check`"),
+			at("2. A test that passes alone counts as validated in isolation"),
+			at("3. A test that still fails alone is a real failure and goes back"),
+			at(
+				"4. A validated test also goes on the carried list when the branch added or changed that test, or when its failure in the full run was not a timeout",
+			),
+		];
+		expect([...order].sort((a, b) => a - b)).toEqual(order);
+		expect(t).toContain("The gate is never reported as plain green");
+	});
+
+	it("isolated-failure rule details", () => {
+		const t = file("references/isolated-failures.md");
+		for (const s of [
+			"A gate whose output does not name the failing tests cannot be validated this way and stays red",
+			"A check the task itself names is covered by the same rule",
+			"red — failures present before task 1 only",
+			"under the `run-check` label of the step you are in",
+			"When you cannot tell, treat the failure as not a timeout",
+			"validated in isolation, not ruled on",
+			"It does not block the handback",
+		])
+			expect(t, s).toContain(s);
+		expect(txt).toContain("references/isolated-failures.md");
+	});
+
+	it("preflight has the format-gate step", () => {
+		const t = file("references/preflight.md");
+		expect(t).toContain("fails only on files inside the workspace");
+		expect(t).toContain(
+			"add `.ai-whisper/plan-execution/` to that formatter's ignore file in one commit",
+		);
+		expect(t).toContain("record a `Ruling:` line, not a departure");
+		expect(t).toContain("run the baseline for that gate again");
+		expect(t).toContain(
+			"If the formatter has no ignore file you can find, the failure stays on the baseline list",
+		);
+	});
+
+	it("isolated-failure rule records each test", () => {
+		const t = file("references/isolated-failures.md");
+		for (const s of [
+			"Re-run the file once, however many of its tests failed",
+			"Write one line per failing test that passed, never one per file",
+			"Validated in isolation (<label>): <test file> — test: <test name> — full run: <that test's failure message> — alone: <command> — <decision>",
+			"not carried: timeout, test unchanged by the branch",
+			"carried C<k>",
+			"not ruled on: <reason>",
+			"A test of the same file that still fails alone is a real failure, whatever its neighbours did",
+			"When the output names a failing file and not the tests that failed in it, the gate cannot be validated and stays red",
+			"Never write a line for a whole file",
+			"the diff from the ledger's `Build base` touches that test's own block",
+		])
+			expect(t, s).toContain(s);
+	});
+
+	it("reviewers accept a covered failure and block an uncovered one", () => {
+		const RULE =
+			'A red command is acceptable only when every failure it shows is covered: by a line under "Gates red before task 1", or by a line under "Tests validated in isolation" that names that test. A failure covered by neither is a finding, even when other failures of the same command are covered.';
+		for (const f of [
+			"task-reviewer-prompt.md",
+			"re-review-prompt.md",
+			"references/final-review.md",
+		])
+			expect(file(f), f).toContain(RULE);
+		expect(file("task-reviewer-prompt.md")).not.toContain(
+			'or red without a "Gates red before task 1" line that covers it, is a finding',
+		);
+		const ev = txt.slice(
+			txt.indexOf("### Evidence"),
+			txt.indexOf("### The spec wins over the plan"),
+		);
+		expect(ev).toContain("or validated in isolation");
+		expect(ev).toContain("A failure that is neither goes back");
+		expect(ev).toContain("Only a green or fully covered result goes to review");
+		expect(ev).toContain("unless every failure in it is covered");
+		expect(txt).not.toContain("only green goes to review");
+		expect(txt).toContain(
+			"Sending a check with an uncovered failure, or an unrun check, to review",
+		);
+		expect(txt).not.toContain("Sending a red or unrun check to review");
+		// fix-loop.md sits beside the file, so its link is the sibling form
+		expect(file("references/fix-loop.md")).toContain(
+			"[isolated-failures.md](isolated-failures.md)",
+		);
 	});
 
 	it("SKILL.md keeps the operational stops apart from the spec stop", () => {
@@ -1119,6 +1214,7 @@ describe("ai-whisper-plan-execution evals", () => {
 			"final-review.md",
 			"fix-loop.md",
 			"handling-reports.md",
+			"isolated-failures.md",
 			"ledger.md",
 			"preflight.md",
 			"resuming.md",

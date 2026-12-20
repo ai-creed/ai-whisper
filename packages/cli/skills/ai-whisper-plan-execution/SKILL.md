@@ -44,7 +44,7 @@ subagent tool, the whole-branch review still goes to a subagent.
 2. If `<workspace>/progress.md` exists, read
    [references/resuming.md](references/resuming.md) first. Otherwise create
    it with `Build base: <sha>` for `HEAD`, as
-   [references/ledger.md](references/ledger.md) says; it holds the line formats.
+   [references/ledger.md](references/ledger.md) says.
 3. Read the plan once and keep one todo per task; read the spec. A plan with
    no reachable spec gets a ledger note, so its rulings are provisional.
 4. Run the scan in [references/preflight.md](references/preflight.md). It is
@@ -105,16 +105,19 @@ the report file).
 
 ### Evidence
 
-A red check goes back to the implementer (resume it with the failing output; not a
-fix round); only green goes to review.
+A red result goes back to the implementer (resume it with the failing output;
+not a fix round) unless every failure in it is covered: on the baseline list,
+or validated in isolation. Only a green or fully covered result goes to
+review.
 
-The baseline rule: a red gate is excused only when every failure in its
-output is on the baseline list. A failure not on the list, or one that cannot
-be matched, goes back. A check the task itself names is never excused. An
-excused gate is never called green: it is recorded as
-`red — failures present before task 1 only`, in the ledger line
-`Task <N>: gate red — failures present before task 1 only — <command> — <failures>`,
-written before step 5.
+A red gate goes to review only when every failure in its output is on the
+baseline list or validated in isolation
+([references/isolated-failures.md](references/isolated-failures.md)). A
+failure that is neither goes back. A check the task itself names is never
+excused by the baseline rule; a failure of it that passes alone is covered by
+the isolation rule. An excused gate is never called green: it is recorded as
+`red — failures present before task 1 only`, or as validated in isolation, in
+a ledger line written before step 5.
 
 A skipped "watch the test fail" step gets a
 `Task <N>: skipped — <what>` line; it is not redone.
@@ -183,8 +186,6 @@ what it finds. Then do the acceptance pass yourself, as a separate step after th
 
 ### Models
 
-Tiers are the rule.
-
 | Role | Tier | Claude Code example | Codex example |
 | --- | --- | --- | --- |
 | Task implementer | standard | `sonnet` | the session's model (or GPT-6.2-Sol), medium reasoning |
@@ -252,18 +253,14 @@ under "Workflow-only rules".
 ## Examples
 
 Input: a three-task plan whose Task 2 stores tokens in plain text; the spec
-says "Tokens are stored hashed"; the session has a subagent tool.
+says "Tokens are stored hashed".
 
 Output: "3/3 tasks complete, commits a1b2c3d..9f8e7d6. Execution mode:
 subagent-driven. Departures from the plan: Task 2 step 3 — Tokens are stored
 hashed — built hashed storage — decided by reviewer finding."
 
-Input: a two-task plan; no subagent tool.
-
-Output: "2/2 tasks complete, commits 4c5d6e7..8a9b0c1. Departures from the plan:
-none. Execution mode: inline (no subagent tool)."
-
 
 ## Anti-patterns
 
+- Sending a check with an uncovered failure, or an unrun check, to review.
 - Fixing workflow findings without the fix-diff review.

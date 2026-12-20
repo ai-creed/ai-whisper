@@ -110,9 +110,12 @@ Subagent (general-purpose):
     output is in the package under "Checks run by the controller", and that
     output is the evidence. The package lists every check and exit line in
     the log: judge the last run of each command; an earlier red run of a
-    command that is green in its last run is not a finding. A red command
-    there is acceptable only when a "Gates red before task 1" line covers
-    every failure it shows. The implementer also
+    command that is green in its last run is not a finding. A red command is
+    acceptable only when every failure it shows is covered: by a line under
+    "Gates red before task 1", or by a line under "Tests validated in
+    isolation" that names that test. A failure covered by neither is a
+    finding, even when other failures of the same command are covered. The
+    implementer also
     re-ran the tests covering the amended code and appended the results to the
     report file. Treat the report as unverified claims: confirm the fix
     report names the covering tests and shows their output, and verify the

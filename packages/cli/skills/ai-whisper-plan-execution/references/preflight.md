@@ -29,3 +29,12 @@ implementation.
 A ruling that goes against the plan's text is a departure: add it to the
 ledger's Departures from the plan list, decided by controller ruling. If the
 scan already shows that the spec cannot be met as written, stop before Task 1.
+
+## Format gates and the workspace
+
+The workspace under `.ai-whisper/plan-execution/` holds the ledger, briefs and
+reports, and a format gate can pick them up. When the baseline of a format gate
+fails only on files inside the workspace, add `.ai-whisper/plan-execution/` to
+that formatter's ignore file in one commit, record a `Ruling:` line, not a
+departure, and run the baseline for that gate again. If the formatter has no
+ignore file you can find, the failure stays on the baseline list.

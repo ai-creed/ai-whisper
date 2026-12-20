@@ -122,8 +122,11 @@ Subagent (general-purpose):
     The controller ran the task's checks and the project gates. Their output
     is in the review package under "Checks run by the controller", and that
     output, not the implementer's report, is the evidence. A check that is
-    missing there, or red without a "Gates red before task 1" line that
-    covers it, is a finding. The package lists every check and exit line in
+    missing there is a finding. A red command is acceptable only when every
+    failure it shows is covered: by a line under "Gates red before task 1",
+    or by a line under "Tests validated in isolation" that names that test.
+    A failure covered by neither is a finding, even when other failures of
+    the same command are covered. The package lists every check and exit line in
     the log, including earlier red runs that went back to the implementer:
     judge the last run of each command; an earlier red run of a command that
     is green in its last run is not a finding. Do not re-run the suite to confirm that output.

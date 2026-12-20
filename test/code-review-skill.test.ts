@@ -31,6 +31,18 @@ function copyRealSkills(): string {
 describe("ai-whisper-code-review skill content", () => {
 	const txt = readFileSync(reviewSkill, "utf8");
 
+	const norm = (s: string) => s.replace(/\s+/g, " ");
+	const flat = norm(txt);
+
+	it("code-review skill has the load rule", () => {
+		expect(flat).toMatch(/version: 0\.3\.0/);
+		expect(flat).toContain(
+			"A test that fails in your full run and passes when run alone is not a finding by itself",
+		);
+		expect(flat).toContain("List it under `Non-blocking risks:`");
+		expect(flat).toContain("It is a finding if it fails alone");
+	});
+
 	it("source SKILL.md exists and names itself in frontmatter", () => {
 		expect(existsSync(reviewSkill)).toBe(true);
 		expect(txt).toMatch(/^name:\s*ai-whisper-code-review\s*$/m);
@@ -49,8 +61,7 @@ describe("ai-whisper-code-review skill content", () => {
 	it("body says the workflow handoff controls the output format", () => {
 		// Calibrated body hard-wraps between "handoff" and "controls" (lines
 		// 35-36), so match against a whitespace-normalized copy.
-		const norm = (s: string) => s.replace(/\s+/g, " ");
-		expect(norm(txt)).toMatch(/workflow handoff controls the output format/i);
+		expect(flat).toMatch(/workflow handoff controls the output format/i);
 	});
 
 	it("body forbids emitting workflow control labels", () => {

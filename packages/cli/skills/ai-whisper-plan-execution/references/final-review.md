@@ -30,7 +30,10 @@ re-deriving the branch diff with git commands. The package carries the
 full-suite output and the ledger's `Final: gate red` lines, so the reviewer
 judges that evidence too. A full-suite gate excused under the baseline rule is
 written to the ledger as a `Final: gate red — failures present before task 1
-only — <command> — <failures>` line before the package is built.
+only — <command> — <failures>` line before the package is built. A failure of
+the full run that passes alone is handled by
+[isolated-failures.md](isolated-failures.md), and its lines are written
+before the package is built too.
 
 Dispatch a fresh reviewer on the strongest tier (see the Models table in
 SKILL.md). Give it the package path, the plan path, the spec path, the ledger
@@ -47,8 +50,11 @@ to:
   the branch as a whole makes its condition ordinary or its effect blocking
   under the standard. Minor lines are given for information only and need no
   ruling;
-- judge the full-suite output in the package: a red command is acceptable
-  only if every failure it shows is on a `Final: gate red` line;
+- judge the full-suite output in the package. A red command is acceptable
+  only when every failure it shows is covered: by a line under "Gates red
+  before task 1", or by a line under "Tests validated in isolation" that
+  names that test. A failure covered by neither is a finding, even when other
+  failures of the same command are covered.
 - report Blocking and Minor findings with file and line;
 - dispatch no subagents and leave the checkout unchanged.
 

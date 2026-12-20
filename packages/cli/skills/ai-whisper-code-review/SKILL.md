@@ -1,7 +1,7 @@
 ---
 name: ai-whisper-code-review
 description: Use when an ai-whisper workflow or user asks to review agent-written code — implementation output, bug fixes, committed changes, diff/commit ranges, Ralph code chunks, or a final code-quality acceptance gate — reviews the diff against the task artifact and reports only blocking findings, in the workflow handoff's required output format when one applies.
-version: 0.2.0
+version: 0.3.0
 ---
 
 # ai-whisper-code-review
@@ -54,6 +54,10 @@ subagent support, do the same reads sequentially.
 
 Passing tests are supporting evidence, not proof. A green suite does not
 excuse a test that checks the wrong layer or misses the required condition.
+
+Load failures in your own runs: A test that fails in your full run and passes
+when run alone is not a finding by itself. List it under `Non-blocking risks:`.
+It is a finding if it fails alone.
 
 ### What counts as blocking
 
