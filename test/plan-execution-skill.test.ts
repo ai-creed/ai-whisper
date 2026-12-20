@@ -164,7 +164,7 @@ describe("ai-whisper-plan-execution SKILL.md", () => {
 			"A review is accepted only when it has both verdicts: spec compliance and task quality",
 			"self-review never replaces",
 			"again before every round",
-			"Never move to the next task while the review has an open Critical or Important finding that is neither fixed nor parked with a ruling at the cap",
+			"Never move to the next task while the review has an open Blocking finding that is neither fixed nor parked with a ruling at the cap",
 			"Task <N>: complete (commits <base7>..<head7>, review clean)",
 			"Ruling: <what you decided> — <why> — <what it costs if wrong>",
 			"as files",
@@ -548,9 +548,136 @@ describe("ported prompts and references", () => {
 		);
 		expect(t).toContain("Rejects");
 		expect(t).toContain(
-			"A test that cannot fail for the named wrong implementation is a blocking finding",
+			"ask whether the test can fail for the requirement itself",
+		);
+		expect(t).toContain(
+			"The Rejects entry is one example of a wrong implementation, not the whole check",
 		);
 		expect(t).toContain("Checks run by the controller");
+	});
+
+	it("blocking standard copy has the same items as the code-review skill", () => {
+		const bullets = (raw: string, from: string, to: string) => {
+			const s = raw.slice(raw.indexOf(from), raw.indexOf(to, raw.indexOf(from)));
+			return s
+				.replace(/\n {2,}/g, " ")
+				.split("\n")
+				.filter((l) => l.startsWith("- "))
+				.map((l) => l.trim());
+		};
+		const theirs = bullets(
+			readFileSync(join(sourceSkillsDir, "ai-whisper-code-review/SKILL.md"), "utf8"),
+			"### What counts as blocking",
+			"Do not block on style",
+		);
+		const ours = bullets(
+			readFileSync(join(skillDir, "references/blocking-standard.md"), "utf8"),
+			"## What counts as blocking",
+			"Do not block on style",
+		);
+		expect(theirs).toHaveLength(8);
+		expect(ours).toEqual(theirs);
+	});
+
+	it("every reviewer prompt points at the blocking standard", () => {
+		for (const f of ["task-reviewer-prompt.md", "re-review-prompt.md"])
+			expect(file(f), f).toContain("references/blocking-standard.md");
+	});
+
+	it("per-task reviewer sorts problems into Blocking, Carried and Minor", () => {
+		const t = file("task-reviewer-prompt.md");
+		for (const c of [
+			"a spec requirement or acceptance criterion the task covers is not met",
+			"wrong behaviour in ordinary use, or visible to a user",
+			"data loss or wrong state on a path the task implements",
+			"a test that cannot fail for the requirement it is tied to, or that checks the wrong layer",
+			"work that follows the plan and breaks the spec",
+		])
+			expect(t, c).toContain(c);
+		expect(t).toContain("a defect that needs a rare condition to show");
+		expect(t).toContain("unless it falls under data loss or wrong state");
+		expect(t).toContain(
+			"a missing behaviour or test that is nice to have and that no requirement asks for",
+		);
+		expect(t).toContain(
+			"Every carried item states the condition that triggers it and what goes wrong",
+		);
+		expect(t).toContain("A security defect is never carried");
+		expect(t).toContain(
+			"When you cannot tell whether a condition is ordinary or rare, carry the item",
+		);
+		expect(t).toContain("#### Blocking");
+		expect(t).toContain("#### Carried");
+		expect(t).toContain("#### Minor");
+		expect(t).not.toContain("Not everything is Critical");
+		expect(t).not.toMatch(/Coverage could be broader/);
+	});
+
+	it("per-task reviewer may run one focused probe and never the suite", () => {
+		const t = file("task-reviewer-prompt.md");
+		expect(t).toContain("one focused probe");
+		expect(t).toContain(
+			"ordinary-use behaviour that cannot be judged from the diff",
+		);
+		expect(t).toContain("Do not re-run the suite");
+	});
+
+	it("Critical and Important are no longer used", () => {
+		for (const f of [
+			"task-reviewer-prompt.md",
+			"re-review-prompt.md",
+			"references/fix-loop.md",
+			"SKILL.md",
+		])
+			expect(file(f), f).not.toMatch(/\bCritical\b|\bImportant\b/);
+	});
+
+	it("re-review sorts new breakage three ways", () => {
+		const t = file("references/fix-loop.md");
+		expect(t).not.toContain("go to the ledger as deferred minors");
+		expect(t).toContain(
+			"New Carried and Minor items in the fix diff are ledgered as such",
+		);
+	});
+
+	it("re-review carries in a task round only", () => {
+		const t = file("re-review-prompt.md");
+		expect(t).toContain("[CARRY_RULE]");
+		expect(t).toContain(
+			"Per-task fix round: sort each new problem as Blocking, Carried or Minor",
+		);
+		expect(t).toContain(
+			"Whole-branch fix wave: nothing can be carried. Anything that meets the standard is Blocking",
+		);
+		expect(t).toContain(
+			"no later review inside execution is left to rule on it",
+		);
+	});
+
+	it("fix loop records Minor for information and carries the rest", () => {
+		const t = file("references/fix-loop.md");
+		expect(t).not.toMatch(/triage/i);
+		expect(t).toContain(
+			"The final review is given the Minor lines for information only",
+		);
+		expect(t).toContain(
+			"Carried items never enter the loop; the final review rules on each",
+		);
+	});
+
+	it("every finding left open at the cap is carried", () => {
+		const t = file("references/fix-loop.md");
+		const breaker = t.slice(
+			t.indexOf("The breaker."),
+			t.indexOf("Adjudicate only at the cap"),
+		);
+		expect(
+			breaker.match(/Carried C<k> \(Task <N>, parked\):/g),
+		).toHaveLength(3);
+		expect(breaker).toContain("Real and load-bearing");
+		expect(
+			breaker.slice(breaker.indexOf("Real and load-bearing")),
+		).toContain("Carried C<k> (Task <N>, parked):");
 	});
 
 	it("prompts send the subagent to the spec file", () => {
@@ -888,12 +1015,14 @@ describe("ai-whisper-plan-execution evals", () => {
 			"scripts/run-check",
 			"scripts/handback",
 			"references/ledger.md",
+			"references/blocking-standard.md",
 			"evals/evals.json",
 			"evals/triggers.json",
 		];
 		for (const rel of need)
 			expect(existsSync(join(skillDir, rel)), rel).toBe(true);
 		expect(readdirSync(join(skillDir, "references")).sort()).toEqual([
+			"blocking-standard.md",
 			"cannot-verify.md",
 			"final-review.md",
 			"fix-loop.md",

@@ -36,6 +36,15 @@ This template serves two re-reviews. Fill it for the one you are running.
   after the controller ran the full suite again. The description line reads
   "Re-review whole-branch fix wave".
 
+Fill `[CARRY_RULE]` with the text for the use, word for word:
+
+- Per-task fix round: "Per-task fix round: sort each new problem as
+  Blocking, Carried or Minor, as the task review does; a carried item states
+  its condition and what goes wrong."
+- Whole-branch fix wave: "Whole-branch fix wave: nothing can be carried.
+  Anything that meets the standard is Blocking, because no later review
+  inside execution is left to rule on it; style and polish are Minor."
+
 ## Template
 
 ```
@@ -127,8 +136,13 @@ Subagent (general-purpose):
 
     ### New Breakage in the Fix Diff
 
-    Anything the fix itself broke or introduced, with severity
-    (Critical/Important/Minor) and file:line. "None" if clean.
+    Judge new problems by the blocking standard in [STANDARD_FILE]
+    (`references/blocking-standard.md`). Read it.
+
+    [CARRY_RULE]
+
+    Anything the fix itself broke or introduced, with its class
+    (Blocking/Carried/Minor) and file:line. "None" if clean.
 
     ### Out-of-Scope Observations
 
@@ -137,8 +151,8 @@ Subagent (general-purpose):
 
     ### Verdict
 
-    **Fix round:** [All findings addressed, no new Critical/Important
-    breakage | Findings remain open] — list the open ones.
+    **Fix round:** [All findings addressed, no new Blocking breakage |
+    Findings remain open] — list the open ones.
 ```
 
 ## Placeholders
@@ -147,8 +161,11 @@ Subagent (general-purpose):
 - `[SCOPE]` — what the re-review covers, filled as "Two uses" says: the line
   "Read the task brief:" and the brief path for a task round; the plan and
   spec paths for the whole-branch fix wave
-- `[FINDINGS]` — the Critical/Important findings and spec gaps from the
-  previous review, copied verbatim, one per bullet
+- `[FINDINGS]` — the Blocking findings and spec gaps from the previous
+  review, copied verbatim, one per bullet
+- `[STANDARD_FILE]` — REQUIRED: the absolute path of this skill's
+  `references/blocking-standard.md`
+- `[CARRY_RULE]` — the text of the use you are running, per "Two uses"
 - `[REPORT_FILE]` — the implementer's report file (fix reports appended), or
   for the wave the fix subagent's own report,
   `<workspace>/final-fix-report.md`

@@ -94,12 +94,14 @@ them, list the live subagents and chase any that finished without reporting.
    [references/cannot-verify.md](references/cannot-verify.md). A departure the
    reviewer finds that the report omits is ledgered as decided by reviewer
    finding.
-6. **Fix loop**: on a failed spec verdict, a Critical or Important finding, or
+6. **Fix loop**: on a failed spec verdict, a Blocking finding, or
    a cannot-verify item confirmed as a real gap, follow
    [references/fix-loop.md](references/fix-loop.md); read it again before
-   every round. The controller does not fix a task's findings itself.
+   every round. The controller does not fix a task's findings itself. A
+   Carried item is ledgered and the task passes; the standard is
+   [references/blocking-standard.md](references/blocking-standard.md).
 7. **Complete the task**: Never move to the next task while the review has an
-   open Critical or Important finding that is neither fixed nor parked with a
+   open Blocking finding that is neither fixed nor parked with a
    ruling at the cap. Append
    `Task <N>: complete (commits <base7>..<head7>, review clean)` or
    `… <K> parked)`, and mark the todo done.
@@ -219,8 +221,7 @@ If a command is denied, do not retry it as written. Redo it within these rules.
 
 ### Failure handling
 
-- A subagent that dies or hangs is retried once, then done by the controller;
-  the task still gets its review.
+- A subagent that dies or hangs is retried once, then done by the controller.
 - A plan with no task headings is executed inline, and the report says so.
 
 ## Workflow-only rules
