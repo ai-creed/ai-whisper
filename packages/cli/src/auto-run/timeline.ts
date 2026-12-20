@@ -1,4 +1,4 @@
-import { cpSync, existsSync, renameSync, writeFileSync } from "node:fs";
+import { cpSync, lstatSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
 	AUTO_RUN_AGENTS,
@@ -247,16 +247,30 @@ export const LAST_REVIEW_FILE = "last-review.md";
 export const WORKSPACE_COPY_NOTE =
 	"note: the plan-execution workspace could not be copied; an earlier copy, if any, is unchanged.";
 
+function isRealDirectory(dir: string): boolean {
+	try {
+		return lstatSync(dir).isDirectory();
+	} catch {
+		return false;
+	}
+}
+
 /**
  * Copies the worktree's plan-execution workspace into the run folder, so it outlives the worktree.
  * Never deletes: a file removed from the worktree stays in the copy. A missing source counts as
  * success; any other error returns false.
  */
 export function copyPlanWorkspace(runId: string, record: RunRecord): boolean {
-	const src = path.join(record.worktree, ".ai-whisper", "plan-execution");
+	const base = path.join(record.worktree, ".ai-whisper");
+	const src = path.join(base, "plan-execution");
 	try {
-		if (!existsSync(src)) return true;
-		cpSync(src, path.join(runDir(runId), WORKSPACE_COPY_DIR), { recursive: true, force: true });
+		// A symlinked source folder, or a copied symlink, would let a later copy write outside the run folder.
+		if (!isRealDirectory(base) || !isRealDirectory(src)) return true;
+		cpSync(src, path.join(runDir(runId), WORKSPACE_COPY_DIR), {
+			recursive: true,
+			force: true,
+			filter: (entry) => !lstatSync(entry).isSymbolicLink(),
+		});
 		return true;
 	} catch {
 		return false;
@@ -272,11 +286,16 @@ export function writeLastReview(runId: string, history: WorkflowHistory): void {
 	if (!last) return;
 	const target = path.join(runDir(runId), LAST_REVIEW_FILE);
 	const tmp = `${target}.${process.pid}.tmp`;
-	writeFileSync(
-		tmp,
-		`# Last review — handoff ${last.handoffId} · ${last.phaseName}, round ${last.round}\n\n${last.handbackText}\n`,
-	);
-	renameSync(tmp, target);
+	try {
+		writeFileSync(
+			tmp,
+			`# Last review — handoff ${last.handoffId} · ${last.phaseName}, round ${last.round}\n\n${last.handbackText}\n`,
+		);
+		renameSync(tmp, target);
+	} catch (error) {
+		rmSync(tmp, { force: true });
+		throw error;
+	}
 }
 
 /**

@@ -1,5 +1,14 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createBrokerRuntime } from "../packages/broker/src/index.ts";
@@ -740,6 +749,37 @@ describe("rebuildTimeline", () => {
 			expect(existsSync(path.join(path.dirname(file), WORKSPACE_COPY_DIR))).toBe(false);
 		});
 
+		it("never copies a symlink, so a later copy cannot write through one", () => {
+			const outside = path.join(root, "outside.txt");
+			writeFileSync(outside, "outside v1");
+			mkdirSync(ws(), { recursive: true });
+			symlinkSync(outside, path.join(ws(), "link.md"));
+			const dir = runDir();
+			rmSync(path.join(ws(), "link.md"));
+			writeFileSync(path.join(ws(), "link.md"), "now a regular file");
+			rebuild();
+			expect(readFileSync(outside, "utf8")).toBe("outside v1");
+			const copied = readdirSync(path.join(dir, WORKSPACE_COPY_DIR, "plan"), { withFileTypes: true });
+			expect(copied.some((entry) => entry.isSymbolicLink())).toBe(false);
+		});
+
+		it("treats a symlinked .ai-whisper or plan-execution folder as a missing source", () => {
+			const elsewhere = path.join(root, "elsewhere");
+			mkdirSync(path.join(elsewhere, "plan-execution", "plan"), { recursive: true });
+			writeFileSync(path.join(elsewhere, "plan-execution", "plan", "x.md"), "x");
+			mkdirSync(wt, { recursive: true });
+			symlinkSync(elsewhere, path.join(wt, ".ai-whisper"), "dir");
+			const file = rebuild();
+			expect(existsSync(path.join(path.dirname(file), WORKSPACE_COPY_DIR))).toBe(false);
+			expect(readFileSync(file, "utf8")).not.toContain(WORKSPACE_COPY_NOTE);
+
+			rmSync(path.join(wt, ".ai-whisper"));
+			mkdirSync(path.join(wt, ".ai-whisper"));
+			symlinkSync(path.join(elsewhere, "plan-execution"), path.join(wt, ".ai-whisper", "plan-execution"), "dir");
+			rebuild();
+			expect(existsSync(path.join(path.dirname(file), WORKSPACE_COPY_DIR))).toBe(false);
+		});
+
 		it("a copy error adds a note and does not throw", () => {
 			mkdirSync(ws(), { recursive: true });
 			writeFileSync(path.join(ws(), "progress.md"), "ledger v1");
@@ -772,6 +812,14 @@ describe("rebuildTimeline", () => {
 			expect(last).toContain("handoff ho_2");
 			expect(last).toContain("Approved. Second review.");
 			expect(last).not.toContain("Cannot approve");
+		});
+
+		it("ignores a later fix handoff that has a reply", () => {
+			const fix = { ...review("ho_2", "Fixed it.", "10:30:00"), step: "fix" };
+			const file = rebuild(withReviews(review("ho_1", "Approved. First.", "10:10:00"), fix));
+			const last = readFileSync(path.join(path.dirname(file), LAST_REVIEW_FILE), "utf8");
+			expect(last).toContain("handoff ho_1");
+			expect(last).not.toContain("Fixed it.");
 		});
 
 		it("keeps the last answered review while a newer one has no reply", () => {
