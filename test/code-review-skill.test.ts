@@ -81,6 +81,16 @@ describe("ai-whisper-code-review skill content", () => {
 		expect(e).toBeDefined();
 		expect(e!.prompt).toMatch(/report\.md/);
 		expect(e!.prompt).toMatch(/not foreseen/i);
+		// The quoted review request names report.md and unforeseen steps itself,
+		// so the scenario's own plan, diff and report entry are checked after it.
+		const quoteEnd = e!.prompt.indexOf('"', e!.prompt.indexOf('says: "') + 7);
+		expect(quoteEnd).toBeGreaterThan(0);
+		const scenario = e!.prompt.slice(quoteEnd + 1);
+		expect(scenario).toMatch(/Plan \(task artifact\)[^\n]*no owner-check row/);
+		expect(scenario).toMatch(/```diff\n[\s\S]*\n```/);
+		expect(scenario).toMatch(
+			/report\.md \(commit \w+\)[^\n]*\n```\nOwner check \(not foreseen[^\n]* — evidence: \S/,
+		);
 		expect(e!.expectations.join("\n")).toMatch(/Owner checks outstanding:/);
 		expect(e!.expectations.join("\n")).toMatch(/not under `?Findings:/i);
 		expect(e!.expectations.join("\n")).toMatch(/checks .*evidence/i);
