@@ -36,10 +36,10 @@ describe("provider submit strategy", () => {
 		expect(sleep).toHaveBeenCalledWith(75);
 	});
 
-	// Issue #3: a raw multi-line write reaches claude's reader in 1022-byte pty
-	// chunks on macOS, and claude 2.1.293 kept only the last chunk in 19 of 27
-	// real injections (a 1000ms submit delay did not help); the same prompt
-	// framed as a bracketed paste arrived whole in 15 of 15.
+	// Issue #3: a raw write longer than one pty read reaches claude in 1022-byte
+	// chunks on macOS, and claude 2.1.293 kept only the last chunk in 33 of 49
+	// real injections, with or without newlines in the text (a 1000ms submit
+	// delay did not help); framed as a bracketed paste it arrived whole in 35 of 35.
 	describe("claude — bracketed paste (when enabled)", () => {
 		const handoff = [
 			"You are the implementer in an autonomous workflow.",
@@ -59,6 +59,21 @@ describe("provider submit strategy", () => {
 			});
 
 			expect(writes).toEqual([`\x1b[200~${handoff}\x1b[201~`, "\r"]);
+		});
+
+		it("frames a long single-line request too (loss does not depend on newlines)", async () => {
+			const writes: string[] = [];
+			const oneLine = `@@claude ${"x".repeat(2700)} end of request`;
+
+			await submitInjectedProviderInput({
+				target: "claude",
+				text: oneLine,
+				bracketedPasteEnabled: true,
+				writeUserInput: (chunk) => { writes.push(chunk); },
+				sleep: () => Promise.resolve(),
+			});
+
+			expect(writes).toEqual([`\x1b[200~${oneLine}\x1b[201~`, "\r"]);
 		});
 
 		it("strips any embedded end-marker so the paste cannot be closed early", async () => {
