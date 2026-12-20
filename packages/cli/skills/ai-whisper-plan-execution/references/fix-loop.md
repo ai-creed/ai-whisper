@@ -72,8 +72,10 @@ round" use says, with the findings list, the brief, the report file, and the
 printed diff path. The re-reviewer verdicts each finding ADDRESSED or NOT
 ADDRESSED and flags new breakage in the fix diff only. New Blocking
 breakage in the fix diff joins the open findings list. New Carried and Minor
-items in the fix diff are ledgered as such. Out-of-scope observations go to
-the ledger as Minor lines — they never extend the loop.
+items in the fix diff are ledgered as such. An out-of-scope observation is
+ledgered by class: a style, naming or polish one as a Minor line, any other as
+a `Carried C<k> (Task <N>): … — when: … — effect: …` line, so the final review
+rules on it; they never extend the loop.
 
 **After each round,** append to the ledger:
 `Task <N>: fix round <R>/5 (<X> addressed, <Y> open — <finding one-liners>; commits <a7>..<b7>)`

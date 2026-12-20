@@ -7,7 +7,8 @@ Use this template when dispatching the fixer for a fix round
 serves the final fix wave and a new full-suite failure
 ([references/final-review.md](references/final-review.md)); there the
 findings are the wave's list or the failing output, and there are no verdicts
-to give, so the fixer skips phase 1 and fixes.
+to give, so the fixer skips phase 1 and fixes. `[FIXER_USE]` tells the fixer
+which use it is.
 
 **Purpose:** Fix what the review found, after checking that each finding is
 real.
@@ -25,11 +26,11 @@ real.
   parallel.
 - Give it files, never pasted content: the spec, the plan, the ledger, the
   findings as written and the diff.
-- The fixer works in two phases within one dispatch: verdicts first, then
-  fixes after the controller's rulings. Record the fixer's agent identity and
-  resume it with the rulings. Where the harness cannot resume a subagent,
-  dispatch a fresh fixer carrying the verdicts and the rulings, which are in
-  the ledger.
+- In a workflow fix round the fixer works in two phases within one
+  dispatch: verdicts first, then fixes after the controller's rulings.
+  Record the fixer's agent identity and resume it with the rulings. Where
+  the harness cannot resume a subagent, dispatch a fresh fixer carrying the
+  verdicts and the rulings, which are in the ledger.
 - The dispatch carries the operational-stops rule: the template's
   "Operational Stops" section points at
   [implementer-prompt.md](implementer-prompt.md).
@@ -59,6 +60,10 @@ Subagent (general-purpose):
     confirmed, what was disputed, what the controller ruled and why. Do not
     reopen a finding the controller upheld in an earlier round.
 
+    ## This Dispatch
+
+    [FIXER_USE]
+
     ## Phase 1: Verdicts
 
     Check every finding against the code and the spec before you change
@@ -79,8 +84,8 @@ Subagent (general-purpose):
 
     ## Phase 2: Fixes
 
-    Once the rulings are in, fix the confirmed and the upheld findings in
-    new commits on top of
+    Once the rulings are in, fix the confirmed and the upheld findings (when
+    Phase 1 is skipped, every finding) in new commits on top of
     [BASE_SHA]; never amend or rebase the reviewed commits. Look at what else
     each change touches, not only at the line a finding names. Run the tests
     that cover the amended code and report the command and its output. Do not
@@ -130,8 +135,17 @@ Subagent (general-purpose):
 - `[SPEC_FILE]`, `[PLAN_FILE]`, `[LEDGER_FILE]` — REQUIRED: absolute paths
 - `[FINDINGS]` — REQUIRED: the path of a file holding the findings as written
 - `[DIFF_FILE]` — REQUIRED: the path of the branch diff or the review package
-- `[BASE_SHA]` — REQUIRED: the head the workflow reviewed, from the ledger's
-  `Fix round <K>: base` line
+- `[FIXER_USE]` — REQUIRED: the line for the use, word for word:
+  - Workflow fix round: "Workflow fix round: give your verdicts first
+    (Phase 1) and wait for the controller's rulings."
+  - Final fix wave: "Final fix wave: the findings are already ruled on. Skip
+    Phase 1 and go straight to Phase 2."
+  - New full-suite failure: "New full-suite failure: the finding is the
+    failing output. Skip Phase 1 and go straight to Phase 2."
+- `[BASE_SHA]` — REQUIRED: in a workflow fix round, the head the workflow
+  reviewed, from the ledger's `Fix round <K>: base` line; in the final fix
+  wave, the head the whole-branch review saw (FIX_BASE); for a new full-suite
+  failure, the head the full suite ran on
 - `[REPORT_FILE]` — REQUIRED: the file the controller names for the report;
   the final fix wave uses `<workspace>/final-fix-report.md`
 - `[IMPLEMENTER_PROMPT_FILE]` — REQUIRED: the absolute path of this skill's

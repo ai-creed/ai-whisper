@@ -1129,6 +1129,85 @@ describe("ported prompts and references", () => {
 			expect(rev, s).toContain(s);
 		}
 	});
+
+	it("with no subagent tool the self-review pass rules on every carried item", () => {
+		const t = file("references/final-review.md");
+		expect(t).toContain(
+			"With no subagent tool, the self-review pass also rules on every `Carried C<k>` line as above, and the controller writes the `Final ruling` lines",
+		);
+		expect(t).toContain(
+			"the controller does the acceptance pass itself, as a separate step after the self-review pass",
+		);
+	});
+
+	it("out-of-scope observations are ledgered by class", () => {
+		const loop = file("references/fix-loop.md");
+		expect(loop).not.toContain(
+			"Out-of-scope observations go to the ledger as Minor lines",
+		);
+		const scoped = loop.slice(
+			loop.indexOf("**The re-review is scoped.**"),
+			loop.indexOf("**After each round,**"),
+		);
+		expect(scoped).toContain(
+			"An out-of-scope observation is ledgered by class",
+		);
+		expect(scoped).toContain("a style, naming or polish one as a Minor line");
+		expect(scoped).toContain(
+			"any other as a `Carried C<k> (Task <N>): … — when: … — effect: …` line, so the final review rules on it",
+		);
+		expect(scoped).toContain("they never extend the loop");
+		const rr = file("re-review-prompt.md");
+		const oos = rr.slice(
+			rr.indexOf("### Out-of-Scope Observations"),
+			rr.indexOf("### Verdict"),
+		);
+		expect(oos).toContain("(Blocking-grade/Carried/Minor)");
+		expect(oos).not.toContain(
+			"the controller ledgers these for the final review",
+		);
+		const fin = file("references/final-review.md");
+		const residual = fin.slice(
+			fin.indexOf("Adjudicate any residual findings"),
+			fin.indexOf("## Finish"),
+		);
+		expect(residual).toContain(
+			"An out-of-scope observation the wave's re-review reports that is not style, naming or polish gets a `Final: Ruling:",
+		);
+	});
+
+	it("after the fix wave a residual finding gets a Ruling line only", () => {
+		const fin = file("references/final-review.md");
+		const residual = fin.slice(
+			fin.indexOf("Adjudicate any residual findings"),
+			fin.indexOf("## Finish"),
+		);
+		expect(residual).toContain("the `Ruling:` line only, no Carried line");
+	});
+
+	it("fixer template says which use it is", () => {
+		const raw = readFileSync(join(skillDir, "fixer-prompt.md"), "utf8");
+		const tpl = norm(
+			raw.slice(raw.indexOf("## Template"), raw.indexOf("## Placeholders")),
+		);
+		const ph = norm(raw.slice(raw.indexOf("## Placeholders")));
+		expect(tpl).toContain("[FIXER_USE]");
+		expect(ph).toContain("`[FIXER_USE]` — REQUIRED");
+		for (const s of [
+			"Workflow fix round:",
+			"Final fix wave:",
+			"New full-suite failure:",
+			"Skip Phase 1 and go straight to Phase 2",
+		])
+			expect(ph, s).toContain(s);
+		const base = ph.slice(
+			ph.indexOf("`[BASE_SHA]`"),
+			ph.indexOf("`[REPORT_FILE]`"),
+		);
+		expect(base).toContain("`Fix round <K>: base` line");
+		expect(base).toContain("the head the whole-branch review saw");
+		expect(base).toContain("the head the full suite ran on");
+	});
 });
 
 describe("ai-whisper-plan-execution evals", () => {

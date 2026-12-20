@@ -149,8 +149,10 @@ Subagent (general-purpose):
 
     ### Out-of-Scope Observations
 
-    Issues you noticed entirely outside the fix diff. Non-blocking; the
-    controller ledgers these for the final review. "None" if none.
+    Issues you noticed entirely outside the fix diff, each with its class
+    (Blocking-grade/Carried/Minor) by the same standard and file:line; a
+    carried one states its condition and what goes wrong. They do not reopen
+    this round. "None" if none.
 
     ### Verdict
 

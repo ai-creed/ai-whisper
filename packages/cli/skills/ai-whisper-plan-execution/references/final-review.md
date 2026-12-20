@@ -97,8 +97,10 @@ head, its list of criteria and its scratch directory.
 - **Findings.** Each exercised-and-broken criterion is a finding. They join
   the whole-branch review's findings in the one fix wave.
 
-With no subagent tool, the controller does the acceptance pass itself, as a
-separate step after the self-review pass.
+With no subagent tool, the self-review pass also rules on every `Carried C<k>`
+line as above, and the controller writes the `Final ruling` lines; then the
+controller does the acceptance pass itself, as a separate step after the
+self-review pass.
 
 ## The fix wave
 
@@ -129,7 +131,11 @@ and a task's brief, report and check log are not its evidence.
 
 Adjudicate any residual findings as in the fix loop's breaker
 (references/fix-loop.md): park with rulings, or rule on the load-bearing
-ones and ledger what you decided. Only the stops listed in SKILL.md stop you
+ones and ledger what you decided. Each gets the `Ruling:` line only, no Carried
+line: no review is left to rule on a carried item. An out-of-scope observation
+the wave's re-review reports that is not style, naming or polish gets a
+`Final: Ruling: <observation> — <what you decided and why>` line too, so the
+report lists it. Only the stops listed in SKILL.md stop you
 here. There is no second fix wave — residual load-bearing findings are listed
 in the report to the workflow.
 
