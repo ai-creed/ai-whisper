@@ -569,9 +569,15 @@ coverage() {
       }
       return k
     }
+    # A cell separator: a pipe not escaped as \|.
+    function has_pipe(line,  s) {
+      s = line
+      gsub(/\\\|/, "", s)
+      return s ~ /\|/
+    }
     state == 3 { next }
     state == 2 {
-      if ($0 !~ /^[ \t]*\|/) { state = 3; next }
+      if (!has_pipe($0)) { state = 3; next }
       cells($0, cell)
       if (taskcol && cell_names_task(cell[taskcol], n)) {
         if (what == "rows") print
@@ -579,15 +585,19 @@ coverage() {
       }
       next
     }
+    # The outer pipes are optional, so a header is any line with a cell
+    # separator. A pipe-less delimiter such as --- is a horizontal rule unless
+    # the header has a leading pipe.
     state == 1 {
-      if ($0 ~ /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t\r]*$/) {
+      if ($0 ~ /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t\r]*$/ \
+        && (has_pipe($0) || header ~ /^[ \t]*\|/)) {
         state = 2
         if (what == "rows") { print header; print }
         next
       }
       state = 0
     }
-    state == 0 && /^[ \t]*\|/ {
+    state == 0 && has_pipe($0) {
       header = $0
       k = cells($0, cell)
       taskcol = 0

@@ -533,6 +533,69 @@ describe("task-brief empty-coverage warning", () => {
 	});
 });
 
+describe("task-brief Coverage table forms", () => {
+	const fixturePlan = read(join(fixtures, "task-column-forms-plan.md"));
+	const WARNING_7 =
+		"WARNING: the plan has a Coverage table, but no row names Task 7. Find this task's rows by hand, or record in the ledger that it has none.";
+	/** The fixture with the optional outer pipes of every table line removed. */
+	const bare = fixturePlan.replace(/^\| (.*) \|$/gm, "$1");
+	const reqs = (text: string) =>
+		text
+			.slice(text.indexOf("## Coverage rows for Task"))
+			.split("\n")
+			.filter((l) => /^\|? ?R-/.test(l))
+			.map((l) => l.replace(/^\| /, "").split("|")[0]!.trim());
+
+	it("a table without outer pipes gives task 3 its rows", () => {
+		expect(bare).toContain("\nRequirement | Task | Test | Rejects\n--- | --- | --- | ---\n");
+		const { r, text } = brief(planRepo(bare), "3");
+		expect(r.stderr).toBe("");
+		expect(text).toContain("Requirement | Task | Test | Rejects\n--- | --- | --- | ---\nR-BARE | 3 | t | r\n");
+		expect(reqs(text)).toEqual([
+			"R-BARE",
+			"R-WORD",
+			"R-RANGE",
+			"R-LIST",
+			"R-BOLD",
+			"R-BARE-LIST",
+			"R-TICK",
+			"R-UNDER",
+			"R-BOLD-BARE",
+		]);
+	});
+
+	it("a table without outer pipes still warns a task no row names", () => {
+		const { r, text } = brief(planRepo(bare), "7");
+		expect(r.status).toBe(0);
+		expect(r.stderr.split("\n").filter((l) => l !== "")).toEqual([WARNING_7]);
+		expect(text.split("\n")[0]).toBe(WARNING_7);
+	});
+
+	it.each([
+		["a blank line", "\n\n"],
+		["no blank line", "\n"],
+	])("a prose line with a pipe above the table is not the table (%s)", (_, gap) => {
+		const plan = fixturePlan.replace(
+			"## Coverage\n\n",
+			`## Coverage\n\nRows read \`Task 3 | Task 5\` when a row has two tasks.${gap}`,
+		);
+		expect(plan).toContain("Task 5` when a row has two tasks.");
+		expect(reqs(brief(planRepo(plan), "3").text)).toHaveLength(9);
+		const seven = brief(planRepo(plan), "7");
+		expect(seven.text.split("\n")[0]).toBe(WARNING_7);
+	});
+
+	it("a prose line with a pipe over a horizontal rule is not a table", () => {
+		const plan = fixturePlan.replace(
+			/## Coverage\n\n[\s\S]*?\n\n## Plan decisions/,
+			"## Coverage\n\nSee a | b below.\n---\n\n## Plan decisions",
+		);
+		const { r, text } = brief(planRepo(plan), "7");
+		expect(r.stderr).toBe("");
+		expect(text).not.toContain("WARNING:");
+	});
+});
+
 describe("task-brief with unusual paths", () => {
 	/** A repo with a copy of the fixture plan at `name`. */
 	function namedPlan(name: string, at?: string) {
