@@ -19,7 +19,7 @@
 #     lacks sections), in that order, then "# Review package: BASE..HEAD" (" -- Task N" under --task)
 #   - ## Commits, ## Files changed
 #   - the plan context: with --task the whole task-brief --context-only output
-#     minus its notice line (it holds the Global Constraints); without --task
+#     minus its warning and notice lines (it holds the Global Constraints); without --task
 #     the task-brief --constraints-only output, so every package carries the
 #     Global Constraints once when the plan has them
 #   - with --task or --checks, ## Gates red before task 1 (only when the ledger

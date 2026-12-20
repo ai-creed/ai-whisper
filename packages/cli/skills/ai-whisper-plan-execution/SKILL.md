@@ -48,11 +48,11 @@ subagent.
    then `## Departures from the plan`, then `## Log` with
    `Build base: <sha>` for `HEAD`. Log lines are not list items.
 3. Read the plan once and keep one todo per task; read the spec. A plan with
-   no reachable spec gets a ledger note, and its rulings are provisional.
+   no reachable spec gets a ledger note, so its rulings are provisional.
 4. Run the scan in [references/preflight.md](references/preflight.md). It is
    not optional.
-5. Baseline: run every project gate (commands the plan's Global Constraints or
-   the project instructions name) with
+5. Baseline: run every project gate (named by the plan's Global Constraints or
+   the project instructions) with
    `scripts/run-check PLAN_FILE baseline '<command>'`, and write
    `Baseline: <command> — green` or
    `Baseline: <command> — red: <failure>; <failure>`, failures one by one.
@@ -79,15 +79,15 @@ them, list the live subagents and chase any that finished without reporting.
    fix round 1 resumes it.
 3. **Handle the report** as
    [references/handling-reports.md](references/handling-reports.md) says, for
-   every status. A report that could not read the spec is a failed
-   dispatch, not acted on. Its departures and skipped steps are copied
+   every status. A report that says it could not read the spec is a failed
+   dispatch and is not acted on. Its departures and skipped steps are copied
    to the ledger.
 4. **Run the checks** the task names and the project gates with
    `scripts/run-check PLAN_FILE <N> '<command>'`.
 5. **Build the review package** with
    `scripts/review-package --task <N> PLAN_FILE <base> HEAD` and dispatch a
    fresh reviewer with [task-reviewer-prompt.md](task-reviewer-prompt.md),
-   following its Dispatch rules. A review that could not read the spec
+   following its Dispatch rules. A review that says it could not read the spec
    is a failed dispatch too. A review is accepted only when it has both
    verdicts: spec compliance and task quality. The implementer's self-review
    never replaces it. Settle cannot-verify items with
@@ -104,12 +104,12 @@ them, list the live subagents and chase any that finished without reporting.
    `Task <N>: complete (commits <base7>..<head7>, review clean)` or
    `… <K> parked)`, and mark the todo done.
 
-Every task gets a review, including one the controller did itself (it then
-writes the report file).
+Every task gets a review, including one the controller did itself (it writes
+the report file).
 
 ### Evidence
 
-A red check result goes back to the implementer (resume it with the failing output; not a
+A red check goes back to the implementer (resume it with the failing output; not a
 fix round); only green goes to review.
 
 The baseline rule: a red gate is excused only when every failure in its
@@ -199,6 +199,7 @@ Tiers are the rule; names are examples.
 - After a second failed review of the same task, the implementer moves to the
   strongest tier with the failure history.
 - A harness that cannot pick a model per subagent inherits the session's.
+- There is no lower tier.
 - On Codex, spawn every subagent with `fork_turns="none"` and give it its
   context explicitly; `spawn_agent` takes optional `model` and
   `reasoning_effort`.
@@ -258,8 +259,7 @@ hashed — built hashed storage — decided by reviewer finding."
 
 Input: a two-task plan; the session has no subagent tool.
 
-Output: "2/2 tasks complete, commits 4c5d6e7..8a9b0c1. Self-review pass added
-one missing test. Departures from the plan: none. Execution mode: inline (no
+Output: "2/2 tasks complete, commits 4c5d6e7..8a9b0c1. Departures from the plan: none. Execution mode: inline (no
 subagent tool)."
 
 ## Anti-patterns
@@ -269,5 +269,4 @@ subagent tool)."
 - Passing a spec-breaking result because the plan says so.
 - Calling an excused gate green.
 - Performing a publish or push because the plan lists it.
-- Batching tasks.
 - Fixing workflow findings without the fix-diff review.
