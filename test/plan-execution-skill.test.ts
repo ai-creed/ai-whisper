@@ -321,6 +321,12 @@ describe("ai-whisper-plan-execution SKILL.md", () => {
 		expect(outside).not.toContain("CANNOT PROCEED");
 		expect(outside).not.toMatch(/hand(s|ed|ing)?[ -]?back/i);
 	});
+
+	it("SKILL.md says what to do with an empty-coverage warning", () => {
+		expect(txt).toContain(
+			"find the rows by hand and record that in the ledger, or record that the task has none",
+		);
+	});
 });
 
 describe("ai-whisper-plan-execution skill build + install", () => {

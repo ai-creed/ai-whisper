@@ -485,6 +485,54 @@ describe("task-brief coverage matching", () => {
 	});
 });
 
+describe("task-brief empty-coverage warning", () => {
+	const WARNING =
+		"WARNING: the plan has a Coverage table, but no row names Task 7. Find this task's rows by hand, or record in the ledger that it has none.";
+	const fixturePlan = read(join(fixtures, "task-column-forms-plan.md"));
+
+	it("a task no coverage row names gets the same warning on both channels", () => {
+		const { r, text } = brief(planRepo(fixturePlan), "7");
+		expect(r.status).toBe(0);
+		expect(r.stderr.split("\n").filter((l) => l !== "")).toEqual([WARNING]);
+		expect(text.split("\n")[0]).toBe(WARNING);
+		expect(text.split("\n")[1]).toBe("### Task 7");
+	});
+	it("--context-only puts the same warning first and on stderr", () => {
+		const r = run("task-brief", [
+			"-C",
+			planRepo(fixturePlan),
+			"--context-only",
+			"docs/plan.md",
+			"7",
+		]);
+		expect(r.status).toBe(0);
+		expect(r.stderr.split("\n").filter((l) => l !== "")).toEqual([WARNING]);
+		expect(r.stdout.split("\n")[0]).toBe(WARNING);
+	});
+	it("a task with rows gets no warning", () => {
+		const { r, text } = brief(planRepo(fixturePlan), "3");
+		expect(r.stderr).toBe("");
+		expect(text).not.toContain("WARNING:");
+	});
+	it("a plan with no Coverage section gets the notice and no warning", () => {
+		const repo = makeRepo("old-format-plan.md");
+		const { r, text } = brief(repo, "1");
+		expect(r.stderr).toBe("");
+		expect(text.split("\n")[0]).toMatch(/^> Plan sections not found: /);
+		expect(text).not.toContain("WARNING:");
+	});
+	it("the warning comes before the sections-not-found notice", () => {
+		const plan = fixturePlan.replace(
+			/## Plan decisions\n\n.*\n\n---\n/,
+			"---\n",
+		);
+		expect(plan).not.toContain("## Plan decisions");
+		const lines = brief(planRepo(plan), "7").text.split("\n");
+		expect(lines[0]).toBe(WARNING);
+		expect(lines[1]).toMatch(/^> Plan sections not found: Plan decisions$/);
+	});
+});
+
 describe("task-brief with unusual paths", () => {
 	/** A repo with a copy of the fixture plan at `name`. */
 	function namedPlan(name: string, at?: string) {

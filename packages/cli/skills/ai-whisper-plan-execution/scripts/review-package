@@ -14,8 +14,9 @@
 # workspace script.
 #
 # Package layout, in this order:
-#   - the notice line of task-brief (only with --task, only when the plan lacks
-#     sections), then "# Review package: BASE..HEAD" (" -- Task N" under --task)
+#   - the warning line and the notice line of task-brief (only with --task,
+#     the warning when no coverage row names the task, the notice when the plan
+#     lacks sections), in that order, then "# Review package: BASE..HEAD" (" -- Task N" under --task)
 #   - ## Commits, ## Files changed
 #   - the plan context: with --task the whole task-brief --context-only output
 #     minus its notice line (it holds the Global Constraints); without --task
@@ -155,8 +156,16 @@ if [ -n "$task" ]; then
   "${BASH:-bash}" "$here/task-brief" --context-only "$plan" "$task" > "$tmp/context" || rc=$?
   [ "$rc" -eq 0 ] || exit "$rc"
   case "$(head -n 1 "$tmp/context")" in
-    "> Plan sections not found:"*)
+    "WARNING: the plan has a Coverage table"*)
       notice=$(head -n 1 "$tmp/context")
+      tail -n +2 "$tmp/context" > "$tmp/context.rest"
+      mv -f "$tmp/context.rest" "$tmp/context"
+      ;;
+  esac
+  case "$(head -n 1 "$tmp/context")" in
+    "> Plan sections not found:"*)
+      if [ -n "$notice" ]; then notice="$notice"$'\n'; fi
+      notice="$notice$(head -n 1 "$tmp/context")"
       tail -n +2 "$tmp/context" > "$tmp/context.rest"
       mv -f "$tmp/context.rest" "$tmp/context"
       ;;

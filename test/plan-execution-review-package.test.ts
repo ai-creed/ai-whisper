@@ -191,6 +191,35 @@ describe("review-package script", () => {
 		expect(r.status).toBe(3);
 	});
 
+	it("review package shows the empty-coverage warning above its title", () => {
+		const warning =
+			"WARNING: the plan has a Coverage table, but no row names Task 7. Find this task's rows by hand, or record in the ledger that it has none.";
+		const { repo, base } = withEvidence("task-column-forms-plan.md", "7");
+		const r = run("review-package", [
+			"-C",
+			repo,
+			"--task",
+			"7",
+			"docs/plan.md",
+			base,
+			"HEAD",
+		]);
+		expect(r.status).toBe(0);
+		const lines = read(pkgPath(r.stdout)).split("\n");
+		expect(lines[0]).toBe(warning);
+		expect(lines[1]).toBe("");
+		expect(lines[2]).toMatch(/^# Review package: /);
+		const ctx = run("task-brief", [
+			"-C",
+			repo,
+			"--context-only",
+			"docs/plan.md",
+			"7",
+		]);
+		expect(ctx.stdout.split("\n")[0]).toBe(warning);
+		expect(ctx.stderr.trim()).toBe(warning);
+	});
+
 	it("old-format plan still gets checks and report", () => {
 		const { repo, base } = withEvidence("old-format-plan.md", "1");
 		const r = run("review-package", [

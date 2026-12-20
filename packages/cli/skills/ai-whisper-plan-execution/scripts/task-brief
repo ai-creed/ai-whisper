@@ -16,12 +16,14 @@
 # working tree share it). -C DIR runs as if started in DIR, as in the
 # workspace script.
 #
-# Brief layout: when the plan lacks any of the sections Global Constraints,
-# Coverage, Plan decisions or a **Spec:** line, line 1 names the missing ones.
-# Then the task text exactly as the plan has it, then a line ---, then
+# Brief layout: when the plan has a Coverage table and no row names the task,
+# line 1 is a WARNING line, also printed to stderr (the exit code stays 0).
+# Then, when the plan lacks any of the sections Global Constraints, Coverage,
+# Plan decisions or a **Spec:** line, a line names the missing ones. Then the
+# task text exactly as the plan has it, then a line ---, then
 # "# Plan context for Task <N>" and the context sections the plan has.
 #
-# --context-only prints the notice line and the context (everything but the
+# --context-only prints the warning and notice lines and the context (everything but the
 # task text) to standard output and writes no file; it still refuses an
 # unknown task or a hiding fence with the same exit codes. --constraints-only
 # prints "## Global Constraints" and that section's body as the plan has it,
@@ -734,7 +736,22 @@ build_context() {
   fi
 }
 
+# A Coverage table with no row for this task is easy to mistake for a task
+# with no requirements, so say so on both channels from one string. Stderr
+# for the caller running the script, the brief's first line for the reader of
+# the file. The rows output is header and delimiter alone when nothing matched;
+# no output at all means no table, which the missing-sections notice covers.
+warning=
+if [ "$has_coverage" = true ]; then
+  coverage_lines=$(section_body "Coverage" | coverage rows 2>/dev/null | wc -l)
+  if [ "$coverage_lines" -gt 0 ] && [ "$coverage_lines" -le 2 ]; then
+    warning="WARNING: the plan has a Coverage table, but no row names Task ${n}. Find this task's rows by hand, or record in the ledger that it has none."
+    printf '%s\n' "$warning" >&2
+  fi
+fi
+
 {
+  if [ -n "$warning" ]; then printf '%s\n' "$warning"; fi
   if [ -n "$missing" ]; then printf '> Plan sections not found: %s\n' "${missing#, }"; fi
   if [ "$mode" = brief ]; then cat "$task_tmp"; fi
   build_context

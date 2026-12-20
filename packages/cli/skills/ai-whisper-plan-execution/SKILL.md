@@ -73,19 +73,21 @@ them, list the live subagents and chase any that finished without reporting.
 1. **Record the starting commit**: `Task <N>: base <sha>`, before dispatching.
 2. **Build the brief** with `scripts/task-brief PLAN_FILE <N>`, then dispatch
    a fresh implementer with [implementer-prompt.md](implementer-prompt.md),
-   following its Dispatch rules. Write `Task <N>: implementer <agent identity>`;
+   following its Dispatch rules. If the brief opens with `WARNING:`, find the
+   rows by hand and record that in the ledger, or record that the task has
+   none. Write `Task <N>: implementer <agent identity>`;
    fix round 1 resumes it.
 3. **Handle the report** as
    [references/handling-reports.md](references/handling-reports.md) says, for
-   every status. A report that says it could not read the spec is a failed
-   dispatch and is not acted on. Its departures and skipped steps are copied
+   every status. A report that could not read the spec is a failed
+   dispatch, not acted on. Its departures and skipped steps are copied
    to the ledger.
 4. **Run the checks** the task names and the project gates with
    `scripts/run-check PLAN_FILE <N> '<command>'`.
 5. **Build the review package** with
    `scripts/review-package --task <N> PLAN_FILE <base> HEAD` and dispatch a
    fresh reviewer with [task-reviewer-prompt.md](task-reviewer-prompt.md),
-   following its Dispatch rules. A review that says it could not read the spec
+   following its Dispatch rules. A review that could not read the spec
    is a failed dispatch too. A review is accepted only when it has both
    verdicts: spec compliance and task quality. The implementer's self-review
    never replaces it. Settle cannot-verify items with
@@ -107,8 +109,7 @@ writes the report file).
 
 ### Evidence
 
-The controller runs the commands the task names plus the project gates. A red
-result goes back to the implementer (resume it with the failing output; not a
+A red check result goes back to the implementer (resume it with the failing output; not a
 fix round); only green goes to review.
 
 The baseline rule: a red gate is excused only when every failure in its
@@ -198,7 +199,6 @@ Tiers are the rule; names are examples.
 - After a second failed review of the same task, the implementer moves to the
   strongest tier with the failure history.
 - A harness that cannot pick a model per subagent inherits the session's.
-- There is no lower tier.
 - On Codex, spawn every subagent with `fork_turns="none"` and give it its
   context explicitly; `spawn_agent` takes optional `model` and
   `reasoning_effort`.
