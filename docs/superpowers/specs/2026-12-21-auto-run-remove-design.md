@@ -59,7 +59,7 @@ The worktree's state is read from `git worktree list --porcelain`, run in the re
 
 - **Present**: git lists a worktree at the recorded folder and does not mark it `prunable`.
 - **Gone**: git lists no worktree at the recorded folder, no listed worktree has `refs/heads/<branch>` checked out, and nothing exists at the recorded folder.
-- **Anything else is unclear**, and the command refuses. The cases are: another listed worktree has the branch checked out (this is what `git worktree move` leaves, and what a second checkout of the branch looks like); git lists the worktree as `prunable` because its folder is missing (git cannot tell a folder deleted by hand from one moved by hand); a folder exists at the recorded path that git does not list (what a failed `git worktree remove` can leave, and also what any unrelated folder created there looks like). The reason names the case and what to do. For a moved or second checkout it names the other folder. For `prunable` it says `git worktree prune` if the operator knows the folder was deleted, `git worktree repair` if it was moved. For an unlisted folder it follows the rule under "Advice the command gives about leftover folders" below; it never simply says to delete the folder.
+- **Anything else is unclear**, and the command refuses. The cases are: another listed worktree has the branch checked out (this is what `git worktree move` leaves, and what a second checkout of the branch looks like); git lists the worktree as `prunable` because its folder is missing (git cannot tell a folder deleted by hand from one moved by hand); a folder exists at the recorded path that git does not list (what a failed `git worktree remove` can leave, and also what any unrelated folder created there looks like); the recorded path cannot be inspected, for example because a parent folder denies access (only "no such file" proves that nothing is there). A second checkout of the branch is unclear also when the recorded worktree is still listed: `git worktree add --force` allows it. The reason names the case and what to do. For a moved or second checkout it names the other folder. For `prunable` it says `git worktree prune` if the operator knows the folder was deleted, `git worktree repair` if it was moved. For an unlisted folder it follows the rule under "Advice the command gives about leftover folders" below; it never simply says to delete the folder.
 
 | Worktree | Branch | What the command does |
 | --- | --- | --- |
@@ -139,16 +139,19 @@ Refusals, each with exit status 3, each decided before step 5, so nothing was re
 - the run is unknown;
 - the run is not `done` or `canceled`, or its host is alive (the reason names the state);
 - the branch is a symbolic ref, is not at `--expect-head`, or its lock cannot be taken;
-- the worktree's state is unclear: the branch is checked out in another worktree, git lists the worktree as `prunable`, or an unlisted folder is at the recorded path;
+- the worktree's state is unclear: the branch is checked out in another worktree, git lists the worktree as `prunable`, an unlisted folder is at the recorded path, or the recorded path cannot be inspected;
+- a newer run records the same worktree or the same branch in the same repository. This happens when a finished run's worktree and branch were cleaned up by hand and its name was started again. The newest record owns them; the reason names that run, and the older record can be removed once the newer run has been;
 - the worktree is present and the branch is gone;
 - the worktree is not on the run's branch at `--expect-head`, or its `HEAD` cannot be held (git older than 2.46 included);
-- the worktree is locked, or has uncommitted changes or untracked files, also when `status.showUntrackedFiles` is `no`. The reason includes what `git status` printed.
+- the worktree is locked, or has uncommitted changes or untracked files, also when `status.showUntrackedFiles` is `no`. The reason includes what `git status` printed, cut to its first lines when the listing is long; a listing too large to read whole is still this refusal.
+
+Every git call runs in the recorded repository or worktree with git's repository variables (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and the others `git rev-parse --local-env-vars` lists, and `GIT_NAMESPACE`) removed from its environment, so a caller's environment cannot aim the removal at another repository.
 
 Errors, each with exit status 1:
 
 - `git worktree remove` fails in step 5, as described above. Either the checkout is intact, or part of it may be gone; the message says which. The branch and the record are kept;
 - the delete of the branch fails to commit after the worktree was removed. The branch and the record are kept;
-- the run's folder fails to delete after the worktree and the branch were removed;
+- the run's folder fails to delete after the worktree and the branch were removed. The run stays listed, so the call can be repeated;
 - a git that cannot be started, or any other unexpected failure.
 
 After an error the command can be run again, in the first case after the operator has done what the message says.
