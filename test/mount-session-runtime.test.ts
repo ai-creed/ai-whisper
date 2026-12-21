@@ -6,32 +6,7 @@ import { getInteractiveSessionExecArgsForTarget } from "../packages/cli/src/runt
 import { createMountSessionRuntime } from "../packages/cli/src/runtime/mount-session-main.ts";
 import { createMountedTurnOwnedRelay } from "../packages/cli/src/runtime/mounted-turn-owned-relay.ts";
 import { createCli } from "../packages/cli/src/create-cli.ts";
-
-// Full fake relay api (all methods createMountedTurnOwnedRelay returns), so a
-// test can inject `createTurnRelay` and capture the relay INPUT.
-function fakeRelayApi(): ReturnType<typeof createMountedTurnOwnedRelay> {
-	return {
-		getWaitingGate: () => ({
-			isBlocked: () => false,
-			renderBlockedMessage: () => "",
-			onCancel: () => {},
-		}),
-		refreshOwnerView: vi.fn(),
-		checkIdleActions: vi.fn(() => Promise.resolve()),
-		handbackResolvedContent: vi.fn(async () => {}),
-		handleTurnEvent: vi.fn(async () => {}),
-		settleHeldTurnEvent: vi.fn(),
-		isCopyFallbackArmed: vi.fn(() => false),
-		noEventFallbackDue: vi.fn(() => false),
-		acceptPendingHandoff: vi.fn(),
-		amendPendingHandoff: vi.fn(),
-		declinePendingHandoff: vi.fn(),
-		deferPendingHandoff: vi.fn(),
-		handBackTo: vi.fn(),
-		handleOwnerDisconnect: vi.fn(),
-		handleOwnerInput: vi.fn(async () => false),
-	} as unknown as ReturnType<typeof createMountedTurnOwnedRelay>;
-}
+import { fakeRelayApi, mountWithRelaySeams } from "./helpers/mount-relay-seams.ts";
 
 describe("mount session runtime", () => {
 	it("starts the live session before completing the claim and records mounted session metadata", async () => {
@@ -701,5 +676,84 @@ describe("cli mount wiring", () => {
 	it("registers the collab mount command", () => {
 		const collab = createCli().commands.find((command) => command.name() === "collab");
 		expect(collab?.commands.map((command) => command.name())).toContain("mount");
+	});
+});
+
+// Issue #3: request text reaches a claude pane framed as a bracketed paste once
+// claude has advertised paste mode, on both relay write seams.
+describe("mount session runtime — claude paste framing wiring", () => {
+	const request = ["You are the implementer.", "x".repeat(2400), "--- end operator control ---"].join("\n");
+
+	it("submits a request framed once claude advertises paste mode (toggle split across chunks)", async () => {
+		vi.useFakeTimers();
+		const mount = await mountWithRelaySeams("claude");
+		try {
+			mount.emitProviderOutput("chrome\x1b[?200");
+			mount.emitProviderOutput("4h");
+			const submitted = mount.relayInput.submitUserInput?.(request);
+			await vi.advanceTimersByTimeAsync(200);
+			await submitted;
+			expect(mount.writes).toEqual([`\x1b[200~${request}\x1b[201~`, "\r"]);
+		} finally {
+			vi.useRealTimers();
+			mount.restore();
+		}
+	});
+
+	it("writes an operator-amended request framed and WITHOUT a submit", async () => {
+		vi.useFakeTimers();
+		const mount = await mountWithRelaySeams("claude");
+		try {
+			mount.emitProviderOutput("\x1b[?2004h");
+			mount.relayInput.writeUserInput(request);
+			await vi.advanceTimersByTimeAsync(200);
+			expect(mount.writes).toEqual([`\x1b[200~${request}\x1b[201~`]);
+		} finally {
+			vi.useRealTimers();
+			mount.restore();
+		}
+	});
+
+	it("leaves no end-marker inside an amended request's frame", async () => {
+		vi.useFakeTimers();
+		const mount = await mountWithRelaySeams("claude");
+		try {
+			mount.emitProviderOutput("\x1b[?2004h");
+			mount.relayInput.writeUserInput("a\x1b[\x1b[201~201~b\nrest");
+			await vi.advanceTimersByTimeAsync(200);
+			expect(mount.writes).toEqual(["\x1b[200~ab\nrest\x1b[201~"]);
+		} finally {
+			vi.useRealTimers();
+			mount.restore();
+		}
+	});
+
+	it("falls back to raw writes before claude has advertised paste mode", async () => {
+		vi.useFakeTimers();
+		const mount = await mountWithRelaySeams("claude");
+		try {
+			mount.relayInput.writeUserInput("amended");
+			const submitted = mount.relayInput.submitUserInput?.(request);
+			await vi.advanceTimersByTimeAsync(200);
+			await submitted;
+			expect(mount.writes).toEqual(["amended", request, "\r"]);
+		} finally {
+			vi.useRealTimers();
+			mount.restore();
+		}
+	});
+
+	it("leaves a codex mount's unsubmitted write unframed", async () => {
+		vi.useFakeTimers();
+		const mount = await mountWithRelaySeams("codex");
+		try {
+			mount.emitProviderOutput("\x1b[?2004h");
+			mount.relayInput.writeUserInput(request);
+			await vi.advanceTimersByTimeAsync(200);
+			expect(mount.writes).toEqual([request]);
+		} finally {
+			vi.useRealTimers();
+			mount.restore();
+		}
 	});
 });

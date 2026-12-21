@@ -191,6 +191,16 @@ Also drop the stale "Mode B" TODO comment now that it's a real reproduction.
   ever caps paste size, the detector won't catch it — covered by the override as
   the escape hatch, and a future `chunk-the-paste` enhancement noted below.
 - **Non-codex target** → claude path unchanged; detector unused.
+  *Superseded 2026-12-21 (issue #3):* claude now uses the same detector and the
+  same atomic bracketed paste whenever it has paste mode on, for every injected
+  text except control input the caller marks (`control: true`, today only
+  `/copy`), which is still typed. A raw write longer than one pty read (1022
+  bytes on macOS) reached claude as several reads and claude 2.1.293 kept only
+  the last one in 33 of 49 real injections; framed, 89 of 89 arrived whole.
+  `strategyOverride` stays codex-only, agy stays on the raw write, and the
+  detector now carries the previous chunk's tail so a toggle split across two
+  output chunks is seen. `frameInjectedProviderInput` applies the same framing
+  to text written without a submit (the operator-amended request).
 
 ## Risks
 

@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Requests pasted into a claude pane arrive whole (#3).** A request longer than one pty read (about 1 KB) was typed into claude without paste markers, and claude could keep only the last read, so the agent saw just the tail of the request and reported it as cut off. With claude 2.1.293 this happened in most pasted requests. Requests, the persona brief, notice lines and an operator-amended request are now sent as one bracketed paste once claude has turned paste mode on; `/copy` is still typed. The paste-mode detector also recognises a toggle that is split across two output chunks. This affects paste delivery (`AI_WHISPER_NOTICE_PATH=off`, the notice path's paste fallback, manual accept and amend); codex and agy are unchanged.
 - **Coverage rows that name a task by a bare or emphasised id now match their task.** `task-brief` and `review-package` now match a Task cell written as a bare number (`3`, `3, 5`) or wrapped in emphasis or code (`**Task 3**`), which they previously missed.
 - **A brief with no Coverage rows is no longer silent.** When the plan has a Coverage table but no row names the task, `task-brief` puts a `WARNING:` line first in the brief and on stderr.
 
