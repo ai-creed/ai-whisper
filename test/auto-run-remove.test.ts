@@ -741,6 +741,23 @@ describe("runAutoRunRemove", () => {
 	);
 
 	it.skipIf(process.getuid?.() === 0)(
+		"a run folder that can only be deleted in part keeps the record for a retry",
+		async () => {
+			const s = seed();
+			// Named to sort after the record: a plain recursive delete would reach the record first.
+			const stuck = path.join(runDir(s.runId), "zz-stuck");
+			mkdirSync(stuck);
+			writeFileSync(path.join(stuck, "file"), "x");
+			await withMode(stuck, 0o555, async () => {
+				await expect(runAutoRunRemove(s.input)).rejects.toThrow();
+			});
+			expect(readRunRecord(s.runId)).not.toBeNull();
+			expect(deriveRunState(observeRun(s.runId, s.input))).toBe("done");
+			expectAllRemoved(s, await runAutoRunRemove(s.input));
+		},
+	);
+
+	it.skipIf(process.getuid?.() === 0)(
 		"a run folder whose parent cannot be written throws and keeps the record for a retry",
 		async () => {
 			const s = seed();

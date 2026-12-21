@@ -140,7 +140,7 @@ describe("auto-run remove messages", () => {
 			"Worktree /w is at A, not H. Nothing was removed.",
 		);
 		expect(uninspectableRefusal("/w", "EACCES")).toBe(
-			"/w could not be inspected, so it is not known whether anything is there. Nothing was removed.\nEACCES",
+			"/w could not be inspected, so it is not known whether anything is there. Nothing was removed. Make the path readable, then call again.\nEACCES",
 		);
 		expect(newerRunRefusal("n", { name: "n", runId: "ar_2" })).toBe(
 			"auto-run n shares its worktree or branch with a newer run, n (ar_2), which owns them now. Nothing was removed. Remove that run first: whisper auto-run remove ar_2",
@@ -166,7 +166,7 @@ describe("auto-run remove messages", () => {
 			[...many.slice(0, 40), "... and 5 more"].join("\n"),
 		);
 		expect(statusExcerpt("?? a\n?? b\n?? par", true)).toBe(
-			"?? a\n?? b\n... and at least 0 more",
+			"?? a\n?? b\n... and more: the listing was too long to read whole",
 		);
 	});
 });

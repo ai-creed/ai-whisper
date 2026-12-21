@@ -66,7 +66,7 @@ export function unlistedFolderRefusal(w: string, h: string): string {
 }
 
 export function uninspectableRefusal(w: string, reason: string): string {
-	return `${w} could not be inspected, so it is not known whether anything is there. Nothing was removed.\n${reason}`;
+	return `${w} could not be inspected, so it is not known whether anything is there. Nothing was removed. Make the path readable, then call again.\n${reason}`;
 }
 
 export function newerRunRefusal(
@@ -86,7 +86,10 @@ export function statusExcerpt(listing: string, cutOff: boolean): string {
 	if (!cutOff && lines.length <= STATUS_LINES_SHOWN) return lines.join("\n");
 	const shown = lines.slice(0, STATUS_LINES_SHOWN);
 	const rest = lines.length - shown.length;
-	shown.push(cutOff ? `... and at least ${rest} more` : `... and ${rest} more`);
+	if (rest === 0 && !cutOff) return shown.join("\n");
+	if (cutOff)
+		shown.push("... and more: the listing was too long to read whole");
+	else shown.push(`... and ${rest} more`);
 	return shown.join("\n");
 }
 

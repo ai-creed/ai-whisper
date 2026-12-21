@@ -151,7 +151,7 @@ Errors, each with exit status 1:
 
 - `git worktree remove` fails in step 5, as described above. Either the checkout is intact, or part of it may be gone; the message says which. The branch and the record are kept;
 - the delete of the branch fails to commit after the worktree was removed. The branch and the record are kept;
-- the run's folder fails to delete after the worktree and the branch were removed. The run stays listed, so the call can be repeated;
+- the run's folder fails to delete after the worktree and the branch were removed. The folder's other contents are deleted before `run.json` and `events.jsonl`, and the folder is moved aside (to `.removing-<run id>` next to it) before those two go, so a failure leaves the run listed and the call can be repeated;
 - a git that cannot be started, or any other unexpected failure.
 
 After an error the command can be run again, in the first case after the operator has done what the message says.
@@ -161,6 +161,10 @@ After an error the command can be run again, in the first case after the operato
 A removal killed while it holds the locks can leave `refs/heads/<branch>.lock`, `.git/packed-refs.lock` or `.git/worktrees/<name>/HEAD.lock`. Each makes later removals refuse with git's text until the operator deletes the file. Nothing is lost. The command does not clean these up.
 
 The same holds for a lock file that something else left: the command refuses because it cannot take the hold, and leaves that file where it is. A removal that ends on its own, with any exit status, leaves no lock file that it created.
+
+A removal killed in its last step, after the worktree and the branch are gone, can leave a folder `.removing-<run id>` in the auto-runs folder holding at most `run.json` and `events.jsonl`. The run is no longer listed and the folder can be deleted by hand.
+
+The newer-run check of the refusal list below runs after step 1, under the branch hold, so no new run can take the branch while it is asked.
 
 ### Documents
 

@@ -195,8 +195,14 @@ export function listRunRecords(): RunRecord[] {
  */
 export function removeRunDir(runId: string): void {
 	const dir = runDir(runId);
-	// Moving the folder aside first makes the deletion all-or-nothing for the listing: a
-	// recursive delete that fails half way would otherwise have eaten the record already.
+	// The record and the events decide whether the run is listed and what state it is in, so
+	// they go last: everything that can fail to delete fails while the run is still listed.
+	for (const entry of readdirSync(dir)) {
+		if (entry === RUN_FILE || entry === EVENTS_FILE) continue;
+		rmSync(path.join(dir, entry), { recursive: true });
+	}
+	// Moving the folder aside takes the run off the list in one step, and fails with the
+	// record intact when the parent folder cannot be written.
 	const aside = path.join(path.dirname(dir), `.removing-${runId}`);
 	renameSync(dir, aside);
 	try {
