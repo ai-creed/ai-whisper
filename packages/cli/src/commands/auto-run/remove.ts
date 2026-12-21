@@ -143,6 +143,9 @@ export async function runAutoRunRemove(input: {
 			if (again.status === 0) {
 				return await refuse(symbolicBranchRefusal(branch, again.stdout.trim()));
 			}
+			if (again.status !== 1) {
+				return await refuse(branchLookupRefusal(branch, output(again)));
+			}
 			const atRef = git.run(repoRoot, ["rev-parse", "--verify", ref]);
 			if (atRef.status !== 0 || atRef.stdout.trim() !== h) {
 				return await refuse(

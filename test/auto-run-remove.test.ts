@@ -346,6 +346,45 @@ describe("runAutoRunRemove", () => {
 		expect(lockFiles(s.repo)).toEqual([]);
 	});
 
+	it("a failed symbolic re-check under the hold is refused", async () => {
+		const s = seed();
+		let calls = 0;
+		const git = wrapGit({
+			run: (cwd, args) => {
+				if (cwd === s.repo && args.join(" ") === `symbolic-ref -q ${ref(s)}`) {
+					calls += 1;
+					if (calls === 2)
+						return { status: 128, stdout: "", stderr: "fatal: boom" };
+				}
+				return undefined;
+			},
+		});
+		const reason = reasonOf(await runAutoRunRemove({ ...s.input, git }));
+		expect(reason).toContain("Could not tell whether branch");
+		expect(reason).toContain("boom");
+		expect(calls).toBe(2);
+		kept(s);
+		expect(lockFiles(s.repo)).toEqual([]);
+	});
+
+	it("a branch that is symbolic but not detected never takes its target with it", async () => {
+		const s = seed();
+		removeWorktree(s);
+		gitIn(s.repo, "update-ref", "-d", ref(s));
+		gitIn(s.repo, "symbolic-ref", ref(s), "refs/heads/main");
+		const git = wrapGit({
+			run: (cwd, args) =>
+				cwd === s.repo && args.join(" ") === `symbolic-ref -q ${ref(s)}`
+					? { status: 1, stdout: "", stderr: "" }
+					: undefined,
+		});
+		await runAutoRunRemove({ ...s.input, expectHead: s.main, git });
+		expect(gitIn(s.repo, "rev-parse", "--verify", "refs/heads/main")).toBe(
+			s.main,
+		);
+		expect(lockFiles(s.repo)).toEqual([]);
+	});
+
 	it("uncommitted tracked change is refused and a commit on the branch then succeeds", async () => {
 		const s = seed();
 		writeFileSync(path.join(s.wt, "README.md"), "hello\nmore\n");
