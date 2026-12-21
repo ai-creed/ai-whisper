@@ -190,7 +190,9 @@ describe("createStateReader", () => {
 		} finally {
 			lock.close();
 		}
-	}, 20_000);
+		// Six busy attempts (three reads, one retry each) block for 19.6–21.0s in
+		// total on a developer machine, measured 2026-12-21.
+	}, 45_000);
 
 	it("returns null or empty when the database file does not exist", () => {
 		const reader = createStateReader(join(tmpdir(), "aiw-no-such-dir", "state.db"));
