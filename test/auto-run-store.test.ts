@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -12,6 +12,7 @@ import {
 	patchRunRecord,
 	readRunEvents,
 	readRunRecord,
+	removeRunDir,
 	resolveRun,
 	runDir,
 	runWorkflowType,
@@ -172,6 +173,15 @@ describe("auto-run run-store", () => {
 		expect(runWorkflowType(read!)).toBe("spec-driven-development");
 		const onDisk = JSON.parse(readFileSync(path.join(runDir(record.runId), "run.json"), "utf8"));
 		expect(onDisk).not.toHaveProperty("workflowType");
+	});
+
+	it("removeRunDir deletes the folder and the run leaves listRunRecords", () => {
+		const record = makeRecord();
+		writeRunRecord(record);
+		appendRunEvent(record.runId, { at: "2026-11-29T10:02:11.000Z", type: "stopped" });
+		removeRunDir(record.runId);
+		expect(existsSync(runDir(record.runId))).toBe(false);
+		expect(listRunRecords()).toEqual([]);
 	});
 
 	it("workflowTypeLabel", () => {

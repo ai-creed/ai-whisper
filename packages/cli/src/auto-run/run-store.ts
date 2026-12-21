@@ -4,6 +4,7 @@ import {
 	readdirSync,
 	readFileSync,
 	renameSync,
+	rmSync,
 	writeFileSync,
 } from "node:fs";
 import { randomBytes } from "node:crypto";
@@ -186,6 +187,11 @@ export function listRunRecords(): RunRecord[] {
 		if (record) records.push(record);
 	}
 	return records.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+/** Deletes the run's folder and everything in it. Throws when it cannot. */
+export function removeRunDir(runId: string): void {
+	rmSync(runDir(runId), { recursive: true });
 }
 
 /** A run by id, or else by name; a name is only compared, never joined into a path. */
