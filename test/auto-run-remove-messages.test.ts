@@ -10,6 +10,9 @@ import {
 	headCommitRefusal,
 	headHoldRefusal,
 	hostAliveRefusal,
+	newerRunRefusal,
+	statusExcerpt,
+	uninspectableRefusal,
 	intactError,
 	leftoverAdvice,
 	lockedRefusal,
@@ -136,6 +139,12 @@ describe("auto-run remove messages", () => {
 		expect(headCommitRefusal("/w", "A", "H")).toBe(
 			"Worktree /w is at A, not H. Nothing was removed.",
 		);
+		expect(uninspectableRefusal("/w", "EACCES")).toBe(
+			"/w could not be inspected, so it is not known whether anything is there. Nothing was removed.\nEACCES",
+		);
+		expect(newerRunRefusal("n", { name: "n", runId: "ar_2" })).toBe(
+			"auto-run n shares its worktree or branch with a newer run, n (ar_2), which owns them now. Nothing was removed. Remove that run first: whisper auto-run remove ar_2",
+		);
 		expect(lockedRefusal("/w")).toBe(
 			"Worktree /w is locked with git worktree lock. Nothing was removed.",
 		);
@@ -147,6 +156,17 @@ describe("auto-run remove messages", () => {
 		);
 		expect(branchDeleteError("b", "G")).toBe(
 			"The worktree was removed, but deleting branch b failed: G\nThe branch and the run's record are kept. Call this command again.",
+		);
+	});
+
+	it("statusExcerpt keeps a short listing whole and cuts a long or cut-off one", () => {
+		expect(statusExcerpt("?? a\n?? b", false)).toBe("?? a\n?? b");
+		const many = Array.from({ length: 45 }, (_, i) => `?? f${i}`);
+		expect(statusExcerpt(many.join("\n"), false)).toBe(
+			[...many.slice(0, 40), "... and 5 more"].join("\n"),
+		);
+		expect(statusExcerpt("?? a\n?? b\n?? par", true)).toBe(
+			"?? a\n?? b\n... and at least 0 more",
 		);
 	});
 });

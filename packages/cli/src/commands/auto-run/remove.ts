@@ -13,14 +13,18 @@ import {
 	lockedRefusal,
 	partialError,
 	prunableRefusal,
+	newerRunRefusal,
 	stateRefusal,
+	statusExcerpt,
 	symbolicBranchRefusal,
+	uninspectableRefusal,
 	unlistedFolderRefusal,
 } from "../../auto-run/remove-messages.js";
 import {
 	createRemoveGit,
 	readBranchState,
 	readWorktreeState,
+	resolveThroughLinks,
 	type GitResult,
 	type RefHold,
 	type RemoveGit,
@@ -29,6 +33,7 @@ import {
 import { renderAutoRunJson } from "../../auto-run/json-output.js";
 import { deriveRunState } from "../../auto-run/run-state.js";
 import {
+	listRunRecords,
 	removeRunDir,
 	resolveRun,
 	type RunRecord,
@@ -65,7 +70,33 @@ function unclearRefusal(
 		return elsewhereRefusal(run.branch, state.otherPath);
 	if (state.why === "prunable")
 		return prunableRefusal(run.worktree, run.repoRoot);
+	if (state.why === "uninspectable")
+		return uninspectableRefusal(run.worktree, state.text);
 	return unlistedFolderRefusal(run.worktree, h);
+}
+
+function samePath(a: string, b: string): boolean {
+	return resolveThroughLinks(a) === resolveThroughLinks(b);
+}
+
+/**
+ * A finished run's worktree and branch can be cleaned up by hand and its name started again,
+ * so two records can name the same path and branch. The newest one owns them.
+ */
+function newerRunOnSameResources(record: RunRecord): RunRecord | null {
+	for (const other of listRunRecords()) {
+		if (other.runId === record.runId) continue;
+		if (!samePath(other.repoRoot, record.repoRoot)) continue;
+		const shares =
+			other.branch === record.branch ||
+			samePath(other.worktree, record.worktree);
+		if (!shares) continue;
+		const newer =
+			other.createdAt > record.createdAt ||
+			(other.createdAt === record.createdAt && other.runId > record.runId);
+		if (newer) return other;
+	}
+	return null;
 }
 
 export async function runAutoRunRemove(input: {
@@ -158,6 +189,10 @@ export async function runAutoRunRemove(input: {
 			}
 		}
 
+		// Asked under the branch hold: while it is held no new run can take this branch.
+		const owner = newerRunOnSameResources(record);
+		if (owner) return await refuse(newerRunRefusal(record.name, owner));
+
 		const worktreeState = readWorktreeState(git, record);
 		if (worktreeState.kind === "unclear") {
 			return await refuse(unclearRefusal(worktreeState, record, h));
@@ -201,10 +236,17 @@ export async function runAutoRunRemove(input: {
 				"--untracked-files=all",
 				"--ignore-submodules=none",
 			]);
+			// Any listed path means work is present, whether or not git got to finish the listing.
+			if (status.stdout !== "") {
+				return await refuse(
+					dirtyRefusal(
+						worktree,
+						statusExcerpt(status.stdout.trimEnd(), status.truncated === true),
+					),
+				);
+			}
 			if (status.status !== 0)
-				return await refuse(dirtyRefusal(worktree, status.stderr.trim()));
-			if (status.stdout !== "")
-				return await refuse(dirtyRefusal(worktree, status.stdout.trimEnd()));
+				return await refuse(dirtyRefusal(worktree, output(status)));
 
 			await input.beforeWorktreeRemove?.();
 

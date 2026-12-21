@@ -65,6 +65,31 @@ export function unlistedFolderRefusal(w: string, h: string): string {
 	return `${w} exists but git does not list it as a worktree. Nothing was removed.\n${leftoverAdvice(w, h)}`;
 }
 
+export function uninspectableRefusal(w: string, reason: string): string {
+	return `${w} could not be inspected, so it is not known whether anything is there. Nothing was removed.\n${reason}`;
+}
+
+export function newerRunRefusal(
+	n: string,
+	other: { name: string; runId: string },
+): string {
+	return `auto-run ${n} shares its worktree or branch with a newer run, ${other.name} (${other.runId}), which owns them now. Nothing was removed. Remove that run first: whisper auto-run remove ${other.runId}`;
+}
+
+const STATUS_LINES_SHOWN = 40;
+
+/** The first lines of a `git status --porcelain` listing; `cutOff` when git printed more than was read. */
+export function statusExcerpt(listing: string, cutOff: boolean): string {
+	const lines = listing.split("\n");
+	// A listing that was cut off ends in a partial line.
+	if (cutOff) lines.pop();
+	if (!cutOff && lines.length <= STATUS_LINES_SHOWN) return lines.join("\n");
+	const shown = lines.slice(0, STATUS_LINES_SHOWN);
+	const rest = lines.length - shown.length;
+	shown.push(cutOff ? `... and at least ${rest} more` : `... and ${rest} more`);
+	return shown.join("\n");
+}
+
 export function headHoldRefusal(w: string, b: string, g: string): string {
 	return `Worktree ${w} is not on branch ${b}, or its HEAD cannot be held (this needs git 2.46 or later). Nothing was removed.\ngit: ${g}`;
 }

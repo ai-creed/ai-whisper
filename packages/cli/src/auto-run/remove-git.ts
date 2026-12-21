@@ -7,9 +7,40 @@ import { lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 export interface GitResult {
+	/** git's exit status; -1 when git did not exit by itself (killed, or its output was cut off). */
 	status: number;
 	stdout: string;
 	stderr: string;
+	/** True when the output outgrew the buffer: `stdout` is only its beginning. */
+	truncated?: boolean;
+}
+
+// The names `git rev-parse --local-env-vars` prints, plus the ref namespace: each points git
+// at a repository, index or object store other than the one found from the working folder.
+const REPOSITORY_VARIABLES = [
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES",
+	"GIT_CONFIG",
+	"GIT_CONFIG_PARAMETERS",
+	"GIT_CONFIG_COUNT",
+	"GIT_OBJECT_DIRECTORY",
+	"GIT_DIR",
+	"GIT_WORK_TREE",
+	"GIT_IMPLICIT_WORK_TREE",
+	"GIT_GRAFT_FILE",
+	"GIT_INDEX_FILE",
+	"GIT_NO_REPLACE_OBJECTS",
+	"GIT_REPLACE_REF_BASE",
+	"GIT_PREFIX",
+	"GIT_SHALLOW_FILE",
+	"GIT_COMMON_DIR",
+	"GIT_NAMESPACE",
+];
+
+/** The caller's environment without the variables that would aim git at another repository. */
+function gitEnv(): NodeJS.ProcessEnv {
+	const env = { ...process.env };
+	for (const name of REPOSITORY_VARIABLES) delete env[name];
+	return env;
 }
 
 export interface RefHold {
@@ -163,7 +194,7 @@ function makeHold(session: UpdateRefSession): RefHold {
 async function prepareHold(cwd: string, lines: string[]): Promise<HoldResult> {
 	let child: ChildProcessWithoutNullStreams;
 	try {
-		child = spawn("git", ["update-ref", "--stdin"], { cwd });
+		child = spawn("git", ["update-ref", "--stdin"], { cwd, env: gitEnv() });
 	} catch (error) {
 		return {
 			ok: false,
@@ -195,16 +226,24 @@ async function prepareHold(cwd: string, lines: string[]): Promise<HoldResult> {
 export function createRemoveGit(): RemoveGit {
 	return {
 		run(cwd, args) {
-			const result = spawnSync("git", args, { cwd, encoding: "utf8" });
-			if (result.error) {
+			const result = spawnSync("git", args, {
+				cwd,
+				encoding: "utf8",
+				env: gitEnv(),
+			});
+			const truncated =
+				(result.error as NodeJS.ErrnoException | undefined)?.code === "ENOBUFS";
+			if (result.error && !truncated) {
 				throw new Error(
 					`git could not be started in ${cwd}: ${result.error.message}`,
 				);
 			}
 			return {
-				status: result.status ?? 1,
-				stdout: result.stdout,
-				stderr: result.stderr,
+				// Never 1 for a git that was killed: 1 is an answer ("not symbolic") for some commands.
+				status: truncated ? -1 : (result.status ?? -1),
+				stdout: result.stdout ?? "",
+				stderr: result.stderr ?? "",
+				...(truncated ? { truncated: true } : {}),
 			};
 		},
 		prepareHold,
@@ -216,7 +255,8 @@ export type WorktreeState =
 	| { kind: "gone" }
 	| { kind: "unclear"; why: "elsewhere"; otherPath: string }
 	| { kind: "unclear"; why: "prunable" }
-	| { kind: "unclear"; why: "unlisted-folder" };
+	| { kind: "unclear"; why: "unlisted-folder" }
+	| { kind: "unclear"; why: "uninspectable"; text: string };
 
 interface ListedWorktree {
 	path: string;
@@ -226,7 +266,7 @@ interface ListedWorktree {
 }
 
 /** Resolves symbolic links through the deepest existing ancestor, then appends the missing segments. */
-function resolveThroughLinks(path: string): string {
+export function resolveThroughLinks(path: string): string {
 	const missing: string[] = [];
 	let current = resolve(path);
 	for (;;) {
@@ -261,12 +301,15 @@ function parseWorktreeList(stdout: string): ListedWorktree[] {
 	return entries;
 }
 
-function somethingExistsAt(path: string): boolean {
+/** Only a missing path (or a file where a parent folder should be) proves that nothing is there. */
+function inspectPath(path: string): "exists" | "absent" | { error: string } {
 	try {
 		lstatSync(path);
-		return true;
-	} catch {
-		return false;
+		return "exists";
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		if (code === "ENOENT" || code === "ENOTDIR") return "absent";
+		return { error: error instanceof Error ? error.message : String(error) };
 	}
 }
 
@@ -285,16 +328,21 @@ export function readWorktreeState(
 	const atRecorded = entries.find(
 		(entry) => resolveThroughLinks(entry.path) === recorded,
 	);
+	const ref = `refs/heads/${run.branch}`;
+	// `git worktree add --force` can check the branch out twice, so the recorded entry does not rule this out.
+	const other = entries.find(
+		(entry) => entry !== atRecorded && entry.branch === ref,
+	);
+	if (other)
+		return { kind: "unclear", why: "elsewhere", otherPath: other.path };
 	if (atRecorded) {
 		if (atRecorded.prunable) return { kind: "unclear", why: "prunable" };
 		return { kind: "present", locked: atRecorded.locked };
 	}
-	const ref = `refs/heads/${run.branch}`;
-	const other = entries.find((entry) => entry.branch === ref);
-	if (other)
-		return { kind: "unclear", why: "elsewhere", otherPath: other.path };
-	if (somethingExistsAt(run.worktree))
-		return { kind: "unclear", why: "unlisted-folder" };
+	const found = inspectPath(run.worktree);
+	if (found === "exists") return { kind: "unclear", why: "unlisted-folder" };
+	if (found !== "absent")
+		return { kind: "unclear", why: "uninspectable", text: found.error };
 	return { kind: "gone" };
 }
 

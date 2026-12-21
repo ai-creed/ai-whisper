@@ -740,6 +740,134 @@ describe("runAutoRunRemove", () => {
 		},
 	);
 
+	it.skipIf(process.getuid?.() === 0)(
+		"a run folder whose parent cannot be written throws and keeps the record for a retry",
+		async () => {
+			const s = seed();
+			const dir = runDir(s.runId);
+			await withMode(path.dirname(dir), 0o555, async () => {
+				await expect(runAutoRunRemove(s.input)).rejects.toThrow();
+			});
+			expect(readRunRecord(s.runId)).not.toBeNull();
+			expect(deriveRunState(observeRun(s.runId, s.input))).toBe("done");
+			expectAllRemoved(s, await runAutoRunRemove(s.input));
+		},
+	);
+
+	it("git repository variables in the environment do not redirect the removal", async () => {
+		const s = seed();
+		removeWorktree(s);
+		const clone = path.join(root, "clone");
+		gitIn(root, "clone", "-q", s.repo, clone);
+		gitIn(clone, "branch", s.branch, s.head);
+		const saved = {
+			dir: process.env.GIT_DIR,
+			index: process.env.GIT_INDEX_FILE,
+		};
+		process.env.GIT_DIR = path.join(clone, ".git");
+		process.env.GIT_INDEX_FILE = path.join(clone, ".git", "index");
+		let result: RemoveResult;
+		try {
+			result = await runAutoRunRemove(s.input);
+		} finally {
+			for (const [key, value] of [
+				["GIT_DIR", saved.dir],
+				["GIT_INDEX_FILE", saved.index],
+			] as const) {
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
+		}
+		expect(gitIn(clone, "rev-parse", "--verify", ref(s))).toBe(s.head);
+		expectAllRemoved(s, result);
+	});
+
+	it("a run whose worktree and branch a newer run also records is refused until the newer run is removed", async () => {
+		const s = seed();
+		const older = readRunRecord(s.runId)!;
+		const newerId = "ar_20261129130000_fff";
+		writeRunRecord({
+			...older,
+			runId: newerId,
+			createdAt: new Date(Date.parse(older.createdAt) + 60_000).toISOString(),
+		});
+		const reason = reasonOf(
+			await runAutoRunRemove({ ...s.input, run: s.runId }),
+		);
+		expect(reason).toContain(newerId);
+		expect(reason).toContain("Nothing was removed.");
+		kept(s);
+		expect(readRunRecord(newerId)).not.toBeNull();
+		expect(lockFiles(s.repo)).toEqual([]);
+
+		const newer = await runAutoRunRemove({ ...s.input, run: newerId });
+		expect(newer.outcome).toBe("removed");
+		expect(existsSync(s.wt)).toBe(false);
+		expect(readRunRecord(newerId)).toBeNull();
+		expect(readRunRecord(s.runId)).not.toBeNull();
+		expectAllRemoved(s, await runAutoRunRemove({ ...s.input, run: s.runId }));
+	});
+
+	it("an older run on the same worktree and branch does not block the newest one", async () => {
+		const s = seed();
+		const newest = readRunRecord(s.runId)!;
+		const olderId = "ar_20261129110000_eee";
+		writeRunRecord({
+			...newest,
+			runId: olderId,
+			createdAt: new Date(Date.parse(newest.createdAt) - 60_000).toISOString(),
+		});
+		const result = await runAutoRunRemove({ ...s.input, run: s.runId });
+		expect(readRunRecord(olderId)).not.toBeNull();
+		expectAllRemoved(s, result);
+	});
+
+	it("the branch checked out in a second worktree while the recorded one is present is refused", async () => {
+		const s = seed();
+		const other = path.join(s.repo, ".worktrees", "other");
+		gitIn(s.repo, "worktree", "add", "-q", "--force", other, s.branch);
+		writeFileSync(path.join(other, "work.txt"), "mine");
+		expect(reasonOf(await runAutoRunRemove(s.input))).toContain(other);
+		kept(s);
+		expect(gitIn(other, "rev-parse", "--verify", "HEAD")).toBe(s.head);
+		expect(readFileSync(path.join(other, "work.txt"), "utf8")).toBe("mine");
+		expect(lockFiles(s.repo)).toEqual([]);
+	});
+
+	it.skipIf(process.getuid?.() === 0)(
+		"a recorded path that cannot be inspected is refused",
+		async () => {
+			const s = seed();
+			removeWorktree(s);
+			mkdirSync(s.wt);
+			const note = path.join(s.wt, "note");
+			writeFileSync(note, "mine");
+			await withMode(path.dirname(s.wt), 0o000, async () => {
+				const reason = reasonOf(await runAutoRunRemove(s.input));
+				expect(reason).toContain("could not be inspected");
+				expect(reason).toContain("Nothing was removed.");
+			});
+			expect(readFileSync(note, "utf8")).toBe("mine");
+			keptBranchAndRecord(s);
+			expect(lockFiles(s.repo)).toEqual([]);
+		},
+	);
+
+	it("a status listing larger than the output buffer is a refusal, not an error", async () => {
+		const s = seed();
+		const long = "u".repeat(200);
+		for (let i = 0; i < 5200; i += 1) {
+			writeFileSync(path.join(s.wt, `${long}-${i}`), "");
+		}
+		const reason = reasonOf(await runAutoRunRemove(s.input));
+		expect(reason).toContain("has uncommitted changes or untracked files");
+		expect(reason).toContain(`?? ${long}-`);
+		expect(reason.length).toBeLessThan(20_000);
+		kept(s);
+		expect(existsSync(path.join(s.wt, `${long}-5199`))).toBe(true);
+		expect(lockFiles(s.repo)).toEqual([]);
+	});
+
 	it("an abbreviated or symbolic expect-head throws before anything is touched", async () => {
 		const s = seed();
 		for (const bad of [s.head.slice(0, 7), "main"]) {

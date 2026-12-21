@@ -189,9 +189,28 @@ export function listRunRecords(): RunRecord[] {
 	return records.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
-/** Deletes the run's folder and everything in it. Throws when it cannot. */
+/**
+ * Deletes the run's folder and everything in it. Throws when it cannot, and then the run is
+ * still listed, so the caller can try again.
+ */
 export function removeRunDir(runId: string): void {
-	rmSync(runDir(runId), { recursive: true });
+	const dir = runDir(runId);
+	// Moving the folder aside first makes the deletion all-or-nothing for the listing: a
+	// recursive delete that fails half way would otherwise have eaten the record already.
+	const aside = path.join(path.dirname(dir), `.removing-${runId}`);
+	renameSync(dir, aside);
+	try {
+		rmSync(aside, { recursive: true });
+	} catch (error) {
+		try {
+			renameSync(aside, dir);
+		} catch {
+			throw new Error(
+				`Could not delete ${aside} and could not move it back to ${dir}: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
+		throw error;
+	}
 }
 
 /** A run by id, or else by name; a name is only compared, never joined into a path. */
