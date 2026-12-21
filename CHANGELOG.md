@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-21
+
 ### Added
 
 - **The auto-run folder keeps the builder's workspace and the last review.** `plan-execution/` is a copy of the plan-execution workspace (the ledger, briefs and reports; symlinks are never copied), and `last-review.md` is the last review reply in full. Both are written by the timeline, so a finished run can be audited from its folder.
