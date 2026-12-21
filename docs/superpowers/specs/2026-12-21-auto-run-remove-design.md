@@ -28,7 +28,8 @@ The command must never delete work. A caller names the commit it believes the br
 ## Anti-goals
 
 - Deleting a commit, a branch or a file that the caller did not account for. When in doubt the command refuses and removes nothing.
-- A refusal that looks like an error, or an error that looks like a refusal. Exit status 3 means "refused, nothing was removed" and nothing else.
+- Deleting any ref other than `refs/heads/<branch>` itself. A run branch that is a symbolic ref to another branch must never take that branch with it.
+- A refusal that looks like an error, or an error that looks like a refusal. Exit status 3 means "refused, nothing was removed" and nothing else. Once the command has started something that can delete, a failure is an error, never a refusal.
 
 ## Behavior
 
@@ -44,13 +45,31 @@ whisper auto-run remove <run> --expect-head <sha> [--json] [--pretty]
 
 ### What it removes
 
-In this order, each only if it still exists:
+In this order:
 
 1. the run's worktree, with `git worktree remove` and no `--force`;
 2. the run's local branch, also when it is not an ancestor of the default branch (the case after a squash merge);
 3. whisper's record of the run: the run's folder under the auto-runs state folder, so the run no longer appears in `whisper auto-run list` **(my call: the whole folder, timeline and mount logs included)**.
 
-A worktree or a branch that is already gone is not an error: the rest is removed and the command succeeds. So a call that was killed part way can be repeated.
+### Which combinations it accepts
+
+The branch is **present** when `refs/heads/<branch>` exists, and **gone** when it does not.
+
+The worktree's state is read from `git worktree list --porcelain`, run in the repository root, and from the folder in the run's record. Paths are compared after resolving symbolic links.
+
+- **Present**: git lists a worktree at the recorded folder and does not mark it `prunable`.
+- **Gone**: git lists no worktree at the recorded folder, no listed worktree has `refs/heads/<branch>` checked out, and nothing exists at the recorded folder.
+- **Anything else is unclear**, and the command refuses. The cases are: another listed worktree has the branch checked out (this is what `git worktree move` leaves, and what a second checkout of the branch looks like); git lists the worktree as `prunable` because its folder is missing (git cannot tell a folder deleted by hand from one moved by hand); a folder exists at the recorded path that git does not list (what a failed `git worktree remove` leaves). The reason names the case and what to do: for a moved or second checkout, the other folder; for `prunable`, `git worktree prune` if the folder was deleted, `git worktree repair` if it was moved; for a leftover folder, delete it.
+
+| Worktree | Branch | What the command does |
+| --- | --- | --- |
+| present | present | all the checks below, then removes all three |
+| gone | present | checks the branch, then removes the branch and the record |
+| gone | gone | removes the record; `--expect-head` is compared with nothing |
+| present | gone | refuses. The worktree's `HEAD` cannot resolve to `--expect-head`, so the check the contract requires cannot pass |
+| unclear | either | refuses |
+
+The second and third rows are what make a repeated call finish a removal that was killed or failed part way: the command always removes the worktree before the branch, and the branch before the record.
 
 ### The checks, and the locks that make them hold
 
@@ -59,23 +78,32 @@ The command refuses unless all of these are true:
 - the run exists;
 - its state, derived as `list` derives it, is `done` or `canceled`;
 - its host is not alive **(my call)**;
-- if the branch exists, it is at `--expect-head`;
-- if the worktree exists, its `HEAD` is the symbolic ref of the run's branch and resolves to `--expect-head`, and `git worktree remove` without `--force` accepts it. "Clean" is what that command checks: files git ignores are deleted with the worktree.
+- the worktree and the branch are in one of the three accepted combinations above;
+- if the branch is present, it is not a symbolic ref, and it is at `--expect-head`;
+- if the worktree is present, its `HEAD` is the symbolic ref of the run's branch and resolves to `--expect-head`, the worktree is not locked with `git worktree lock`, and it is clean. "Clean" is what `git worktree remove` checks: `git status --porcelain --ignore-submodules=none` prints nothing. Files git ignores do not count and are deleted with the worktree.
 
 Checking and then removing would leave a gap in which a commit, a checkout or a reset could land. The command closes it by holding git's own locks:
 
-1. If the branch exists: start `git update-ref --stdin` in the repository root and send `start`, `delete refs/heads/<branch> <expect-head>`, `prepare`. A prepared delete holds the branch locked and fails if the branch is at another commit.
-2. If the worktree exists: start a second `git update-ref --stdin` in the worktree and send `start`, `option no-deref`, `symref-verify HEAD refs/heads/<branch>`, `prepare`. This holds the worktree's own `HEAD` locked while it is the symbolic ref of the branch. It has to be a second transaction: git refuses to hold `HEAD` and the ref it points at in one.
-3. With both held, check that the worktree's `HEAD` is that symbolic ref and resolves to `--expect-head`.
-4. Run `git worktree remove <worktree>` from the repository root, without `--force`.
-5. Send `abort` to the `HEAD` transaction (its ref went with the worktree), then `commit` to the delete.
-6. Delete the run's folder.
+1. If the branch is present: refuse if `git symbolic-ref -q refs/heads/<branch>` succeeds. Otherwise start `git update-ref --stdin` in the repository root and send `start`, `option no-deref`, `delete refs/heads/<branch> <expect-head>`, `prepare`. A prepared delete holds the branch locked and fails if the branch is at another commit. `option no-deref` makes the delete act on `refs/heads/<branch>` itself even if it became a symbolic ref after the check; without it git follows the symbolic ref and deletes its target. With the hold prepared, check once more that the branch is not a symbolic ref.
+2. Read the worktree's state as described above. Refuse if it is unclear, or if it is present and the branch is gone.
+3. If the worktree is present: start a second `git update-ref --stdin` in the worktree and send `start`, `option no-deref`, `symref-verify HEAD refs/heads/<branch>`, `prepare`. This holds the worktree's own `HEAD` locked while it is the symbolic ref of the branch. It has to be a second transaction: git refuses to hold `HEAD` and the ref it points at in one.
+4. With both held, check that the worktree's `HEAD` is that symbolic ref and resolves to `--expect-head`, that the worktree is not locked, and that it is clean.
+5. Run `git worktree remove <worktree>` from the repository root, without `--force`.
+6. Send `abort` to the `HEAD` transaction (its ref went with the worktree), then `commit` to the delete.
+7. Delete the run's folder.
 
-Each transaction answers `start: ok` and `prepare: ok` on standard output; anything else is a failed hold. On any failed check or failed hold in steps 1 to 4, the command sends `abort` to every transaction it holds, newest first, removes nothing, and refuses.
+Each transaction answers `start: ok` and `prepare: ok` on standard output; anything else is a failed hold.
 
-`symref-verify` needs git 2.46 or later. With an older git the hold in step 2 cannot be prepared, and the command refuses.
+**Step 5 is the line between a refusal and an error.** Nothing before it can delete anything. On any failed check or failed hold in steps 1 to 4, the command sends `abort` to every transaction it holds, newest first, and refuses with exit status 3. From step 5 on, no failure is a refusal.
 
-A file written into the worktree while `git worktree remove` runs is not protected. A commit, checkout, switch or reset made meanwhile is refused by git, because of the locks.
+If `git worktree remove` fails in step 5, the command cannot prove that nothing was deleted: git can fail after it has deleted part of the folder and its own registration of the worktree (a folder it has no permission to delete does this). So the command sends `abort` to both transactions, ignoring a failure to abort the `HEAD` transaction whose lock may have gone with the registration, keeps the branch and the record, and exits with status 1. The message carries git's text, says that the worktree may be partly deleted and that the branch still holds every commit, and says how to go on: delete what is left of the folder, run `git worktree prune`, and call the command again. That call finds the worktree gone and the branch present, and finishes. If git failed before deleting anything, the next call simply finds the worktree present and checks it again.
+
+`symref-verify` needs git 2.46 or later. With an older git the hold in step 3 cannot be prepared, and the command refuses.
+
+What the locks do not cover:
+
+- A file written into the worktree between the clean check in step 4 and the end of `git worktree remove`. If git notices it, the command exits 1 with nothing lost; if git does not, the file is deleted with the worktree. A commit, checkout, switch or reset made meanwhile is refused by git, because of the locks.
+- A new checkout of the branch in another worktree, made after step 2 read git's list. The window is the few git calls between step 2 and step 6.
 
 ### Output and exit status
 
@@ -93,19 +121,30 @@ With `--json`, on success, one line:
 
 `--pretty` behaves as it does on `list` and `start`, and is an error without `--json`, checked before anything is removed.
 
-Refusals, each with exit status 3 and nothing removed:
+Refusals, each with exit status 3, each decided before step 5, so nothing was removed:
 
 - the run is unknown;
 - the run is not `done` or `canceled`, or its host is alive (the reason names the state);
-- the branch is not at `--expect-head`, or its lock cannot be taken;
+- the branch is a symbolic ref, is not at `--expect-head`, or its lock cannot be taken;
+- the worktree's state is unclear: the branch is checked out in another worktree, git lists the worktree as `prunable`, or an unlisted folder is at the recorded path;
+- the worktree is present and the branch is gone;
 - the worktree is not on the run's branch at `--expect-head`, or its `HEAD` cannot be held (git older than 2.46 included);
-- `git worktree remove` refuses, for example because of uncommitted changes. The reason is git's own message.
+- the worktree is locked, or has uncommitted changes or untracked files. The reason includes what `git status` printed.
 
-An error is anything else: the delete of the branch failing after the worktree was removed, the run's folder failing to delete, a git that cannot be started. After an error the command can be run again.
+Errors, each with exit status 1:
+
+- `git worktree remove` fails in step 5, as described above. Part of the worktree may be gone; the branch and the record are kept;
+- the delete of the branch fails to commit after the worktree was removed. The branch and the record are kept;
+- the run's folder fails to delete after the worktree and the branch were removed;
+- a git that cannot be started, or any other unexpected failure.
+
+After an error the command can be run again, in the first case after the operator has done what the message says.
 
 ### What a killed removal leaves
 
 A removal killed while it holds the locks can leave `refs/heads/<branch>.lock`, `.git/packed-refs.lock` or `.git/worktrees/<name>/HEAD.lock`. Each makes later removals refuse with git's text until the operator deletes the file. Nothing is lost. The command does not clean these up.
+
+The same holds for a lock file that something else left: the command refuses because it cannot take the hold, and leaves that file where it is. A removal that ends on its own, with any exit status, leaves no lock file that it created.
 
 ### Documents
 
@@ -122,6 +161,11 @@ A removal killed while it holds the locks can leave `refs/heads/<branch>.lock`, 
 | 3 | What "the record" is | The whole run folder; only `run.json`; a `removed` mark | The whole folder (my call) | The run must leave `list`; logs of a removed run have no reader, and a mark would need every reader to learn it |
 | 4 | A run whose host is alive | Refuse; stop it and go on | Refuse (my call) | Removing is not stopping; a live host means the run is not over |
 | 5 | State database rows | Leave; delete | Leave (my call) | Not in the contract, and no command needs them gone |
+| 6 | A run branch that is a symbolic ref | Refuse; delete the symbolic ref alone | Refuse, and send `option no-deref` anyway (review finding) | A plain delete follows the symbolic ref and deletes its target. Refusing keeps an odd repository untouched; `no-deref` covers a ref that turns symbolic after the check |
+| 7 | `git worktree remove` fails | Exit 3 with git's message; exit 1 | Exit 1, after the command's own clean and lock checks refused what they could with exit 3 (review finding) | Git can fail after deleting part of the folder, so its failure cannot promise that nothing was removed |
+| 8 | How "the worktree is gone" is decided | The recorded folder is missing; git's worktree list plus the folder | Git's list plus the folder (review finding) | A moved worktree has no folder at the recorded path and may hold uncommitted work |
+| 9 | A worktree git lists as `prunable` | Treat as gone; refuse | Refuse (my call) | Git reports a folder deleted by hand and one moved by hand the same way. The operator knows which; one `git worktree prune` settles it |
+| 10 | Worktree present, branch gone | Remove the worktree and record; refuse | Refuse (review finding) | The contract requires the worktree's `HEAD` to resolve to `--expect-head`, which it cannot. The command never produces this state itself, so no retry depends on it |
 
 ## Acceptance criteria
 
@@ -134,16 +178,20 @@ Each is a test. Tests use temporary git repositories and whisper's test state fo
 5. Unknown run: exit 3, nothing removed.
 6. A run that is `running`, `halted`, `parked`, `pair_lost`, `stalled`, `starting`, `limit_wait` or `setup_failed`: exit 3, nothing removed, the reason names the state.
 7. A `done` run whose host is alive: exit 3, nothing removed.
-8. Branch at another commit than `--expect-head`: exit 3, worktree, branch and record all still there.
-9. Worktree with an uncommitted change to a tracked file, and one with an untracked file: exit 3, all three still there, the branch not locked afterwards (a commit on it succeeds).
+8. Branch at another commit than `--expect-head`: exit 3, worktree, branch and record all still there. A run branch that is a symbolic ref to another branch whose commit is `--expect-head`, with the worktree gone: exit 3, and both the symbolic ref and the other branch still exist.
+9. Worktree with an uncommitted change to a tracked file, and one with an untracked file: exit 3, all three still there, the branch not locked afterwards (a commit on it succeeds). A worktree locked with `git worktree lock`: the same.
 10. Worktree with a detached `HEAD`, and one switched to another branch: exit 3, all three still there.
 11. While the command holds its locks and has passed its checks, `git commit`, `git checkout --detach` and `git reset --hard HEAD~1` run in the worktree all fail. (A test hook or an injected step between check and removal is the builder's to design.)
-12. Worktree already gone, branch at `--expect-head`: branch and record removed, exit 0. Branch already gone, worktree clean: worktree and record removed, exit 0. Both gone: record removed, exit 0.
-13. After any refusal no `*.lock` file is left under the repository's git folder.
+12. Worktree gone, branch at `--expect-head`: branch and record removed, exit 0. Worktree and branch both gone: record removed, exit 0.
+13. After any refusal, the lock files under the repository's git folder are exactly those that were there before the call. Two cases are tested: a refusal with no lock file beforehand leaves none, and a refusal caused by a `refs/heads/<branch>.lock` created beforehand leaves that file and adds none.
 14. With a git older than 2.46 (simulated), a run that has a worktree is refused with exit 3 and nothing is removed.
 15. A failure after the worktree was removed (the branch delete fails) exits 1, not 3, and a second call finishes the removal.
 16. The command works when run from a folder outside the repository.
 17. `stop`, `list`, `start` and the other commands behave as before: their existing tests pass unchanged.
+18. Worktree present and clean, branch deleted beforehand: exit 3, the worktree folder and the record still there.
+19. Worktree moved with `git worktree move` and then given an uncommitted change at the new folder: exit 3, the moved worktree, its change, the branch and the record all still there. The same exit 3 when the branch is checked out in a second worktree while the recorded one is gone.
+20. Worktree folder deleted by hand, so that git lists it as `prunable`: exit 3, branch and record still there; after `git worktree prune` a second call exits 0. A folder at the recorded path that git does not list: exit 3, folder, branch and record still there.
+21. `git worktree remove` failing in step 5 (a real partial deletion, for example a tracked subfolder without write permission, or an injected failure): exit 1, not 3, the branch still at `--expect-head`, the record still there, no lock file created by the call left behind, and the message names the recovery. After the leftover folder is deleted and `git worktree prune` is run, a second call exits 0.
 
 ## Verification
 
@@ -155,6 +203,6 @@ Each is a test. Tests use temporary git repositories and whisper's test state fo
 
 - Where the code lives (`commands/auto-run/remove.ts` beside `stop.ts` is the obvious place) and how git is run and injected for tests.
 - How the two `update-ref --stdin` processes are driven and read, and their timeouts.
-- The exact refusal texts, within "one reason, in plain words".
+- The exact refusal and error texts, within "one reason, in plain words" and what this document says each must name.
 - How criterion 11 is made testable.
 - Which document files list the auto-run commands today.
