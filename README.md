@@ -153,6 +153,7 @@ The commands (every one takes a run id or the run's name):
 | `resume <run> --by operator --message <text>` | Resumes a halted run with your own decision; needs no `--reason` and does not count against the cap. Without `--by operator` the command requires `--reason` (the supervisor cites the approved input) and counts against the supervisor's cap. |
 | `restart <run>` | Brings up a new host and pair for a run that lost its pair or stalled, and continues the workflow. |
 | `stop <run>` | Cancels the workflow and shuts the pair down. Keeps the worktree, branch and run folder. |
+| `remove <run> --expect-head <sha>` | Deletes a finished run's worktree, local branch and run folder. It refuses (exit 3, nothing removed) unless the run is `done` or `canceled`, the worktree is clean and on its branch, and the branch is at the given commit. `stop` keeps the worktree; `remove` deletes it. `--json` prints the result as JSON. |
 
 `--pretty` indents the JSON for reading; it only works with `--json`. The JSON shape is a versioned contract: see [Auto-run JSON contract](docs/auto-run-json-contract.md).
 

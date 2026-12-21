@@ -3,12 +3,13 @@
 <!-- schema-version: 1 -->
 
 **Status:** Stable, versioned. This document lists what programs that drive
-auto-runs may rely on when they run `whisper auto-run list --json` and
-`whisper auto-run start --json`. Everything not listed here may change without
-notice. In particular, the layout of a run's folder under the state root is not
-part of this contract; read runs through these commands.
+auto-runs may rely on when they run `whisper auto-run list --json`,
+`whisper auto-run start --json` and `whisper auto-run remove --json`. Everything
+not listed here may change without notice. In particular, the layout of a run's
+folder under the state root is not part of this contract; read runs through
+these commands.
 
-Both commands print one JSON object on standard output. The top-level object
+Each command prints one JSON object on standard output. The top-level object
 has a `schemaVersion` field, currently `1`. The entries of `runs` do not.
 
 ## 1. `whisper auto-run list --json`
@@ -48,7 +49,7 @@ Each run has these fields:
 | `id` | string | The run id. |
 | `name` | string | The run name given at start. |
 | `type` | string | The full workflow type: `spec-driven-development`, `quick-task`, `complex-bug-fixing` or `ralph-loop`. It is not the short label the text output uses (`sdd`). A run recorded by another whisper version shows the type stored in its record, so a value outside these four is possible. |
-| `state` | string | The state the text output shows. One of `starting`, `running`, `limit_wait`, `parked`, `halted`, `pair_lost`, `stalled`, `setup_failed`, `done`, `canceled`. See section 4 for states not in this list. `pair_lost` and `running` are provisional when `phase` is `null`: see "Busy database" below. |
+| `state` | string | The state the text output shows. One of `starting`, `running`, `limit_wait`, `parked`, `halted`, `pair_lost`, `stalled`, `setup_failed`, `done`, `canceled`. See section 5 for states not in this list. `pair_lost` and `running` are provisional when `phase` is `null`: see "Busy database" below. |
 | `phase` | string or null | The name of the workflow's current phase. `null` when the workflow has not started, when its row does not exist, when it has no phase row yet (its first phase has not begun), or when the database is busy (see below). |
 | `round` | number or null | The current round number of that phase. `null` in the same cases as `phase`, and also when the phase has no relay chain yet. |
 | `reason` | string or null | For `parked`: the reason given at the last park. For `halted`, `pair_lost`, `stalled`, `setup_failed` and `canceled`: the detail that `whisper auto-run wait` prints on its `reason:` line when the database can be read. `null` for every other state, and when there is no reason. The text can contain newlines. When the database is busy, see below. |
@@ -134,18 +135,59 @@ then refused. Look for the name in `list` before you retry. If the run is there,
 end it with `whisper auto-run stop` first. Then remove the leftover worktree and
 branch, or pick another name.
 
-## 3. `--pretty`
+## 3. `whisper auto-run remove --json`
+
+The call is `whisper auto-run remove <run> --expect-head <sha> --json`. `<run>`
+is the run's id or name, and `<sha>` is the full commit id (40 or 64 hex
+characters) that the run's branch is expected to be at. The command deletes the
+run's worktree, its local branch and its run folder. It does this only for a run
+that is `done` or `canceled`, only while the worktree is clean and on the run's
+branch, and only while the branch is at `<sha>`.
+
+On success, prints this object on one line and exits 0:
+
+```json
+{"schemaVersion":1,"id":"ar_20261221081225_d337958f","name":"f-piirax-36","removed":true}
+```
+
+| Field | Type | Content |
+|-------|------|---------|
+| `id` | string | The run id, as in the `list` output. |
+| `name` | string | The run name. |
+| `removed` | boolean | Always `true`. The object is printed only on success. |
+
+The exit status tells the three outcomes apart:
+
+| Exit status | Meaning | Standard output | Standard error |
+|-------------|---------|-----------------|----------------|
+| 0 | The run was removed. A removal that a repeated call finishes also exits 0. | The object above | Empty |
+| 3 | Refused. Nothing was removed. | Empty | The reason, in plain words |
+| 1 | Error. | Empty | The message |
+
+Exit status 3 is a refusal that removed nothing, and it means nothing else.
+Examples are an unknown run, a run that is not `done` or `canceled`, a branch
+that is not at `<sha>`, and a worktree with uncommitted changes. The reason is
+on standard error and nothing is printed on standard output. Check the exit
+status before you parse standard output.
+
+After exit status 1, part of the removal may have happened: the worktree may be
+gone while the branch and the run folder are still there. The branch and the run
+folder are removed only after the worktree, so a repeated call with the same
+arguments finishes the removal. Where the message names something to do first,
+do that first.
+
+## 4. `--pretty`
 
 `--pretty` is for people. With `--json`, it prints the same object indented with
-tabs, one field per line, on both commands. The fields, their order and their
-values are the same as in the compact form. A program does not need it, but
-nothing breaks if it is passed.
+tabs, one field per line, on every command that takes `--json`. The fields,
+their order and their values are the same as in the compact form. A program does
+not need it, but nothing breaks if it is passed.
 
 `--pretty` without `--json` is an error: the command prints a message naming
 both flags on standard error and exits non-zero. For `start`, the check happens
-before anything is created.
+before anything is created. For `remove`, it happens before anything is removed.
 
-## 4. Versioning
+## 5. Versioning
 
 - `schemaVersion` is `1`.
 - A field may be added to an object at any time without changing

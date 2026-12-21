@@ -237,7 +237,7 @@ whisper auto-run wait cache
 
 ### Halts, parking and restarts
 
-A halted run is judged against the approved input (the spec, brief, bug report or goal). If the answer is already in it, the supervisor resumes it with `whisper auto-run resume <run> --message ... --reason ...`, citing the section; this is capped (2 per run by default, `--max-judgement-resumes`). Anything else is parked with `whisper auto-run park <run> --reason ...`, and `list` shows it as `parked` until you decide. You pass your decision on with `resume --by operator --message ...`, which needs no reason and does not count against the cap. A run that lost its pair or stalled is brought back with `whisper auto-run restart <run>`; the supervisor does this at most twice per run and parks it after that. `whisper auto-run stop <run>` cancels the workflow and shuts the pair down.
+A halted run is judged against the approved input (the spec, brief, bug report or goal). If the answer is already in it, the supervisor resumes it with `whisper auto-run resume <run> --message ... --reason ...`, citing the section; this is capped (2 per run by default, `--max-judgement-resumes`). Anything else is parked with `whisper auto-run park <run> --reason ...`, and `list` shows it as `parked` until you decide. You pass your decision on with `resume --by operator --message ...`, which needs no reason and does not count against the cap. A run that lost its pair or stalled is brought back with `whisper auto-run restart <run>`; the supervisor does this at most twice per run and parks it after that. `whisper auto-run stop <run>` cancels the workflow and shuts the pair down. `stop` keeps the worktree, the branch and the run folder; `whisper auto-run remove <run> --expect-head <sha>` deletes all three once the run is `done` or `canceled`, and refuses if the worktree has uncommitted changes or the branch is not at that commit.
 
 ### Usage limits
 
@@ -245,7 +245,7 @@ When an agent hits a provider usage limit, the host pauses the workflow and resu
 
 ### What you get, and what you still do
 
-The run's history is in `<state root>/auto-runs/<run id>/`; `whisper auto-run log <run>` prints the timeline (`--path` prints its location). Auto-run merges nothing, pushes nothing and leaves the worktree and branch for you. Read the timeline, review the diff, run the result, and decide what to merge, as in [You are the final gatekeeper](#you-are-the-final-gatekeeper).
+The run's history is in `<state root>/auto-runs/<run id>/`; `whisper auto-run log <run>` prints the timeline (`--path` prints its location). Auto-run merges nothing, pushes nothing and leaves the worktree and branch for you until you remove them with `whisper auto-run remove`. Read the timeline, review the diff, run the result, and decide what to merge, as in [You are the final gatekeeper](#you-are-the-final-gatekeeper).
 
 Limits today: not for deliberation; claude and codex only; the input file must be inside the repo; the reset-time wording of real providers is only partly verified.
 
