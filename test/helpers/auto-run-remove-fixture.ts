@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import type { WorkflowSnapshot } from "../../packages/cli/src/auto-run/run-state.ts";
 import {
+	appendRunEvent,
 	listRunRecords,
 	readRunRecord,
 	resolveRun,
@@ -135,7 +136,12 @@ export function bareWorktree(): { repo: string; wt: string } {
 
 /** One finished run in a real repository. */
 export function seed(
-	over: { state?: "done" | "canceled"; emptyTree?: boolean } = {},
+	over: {
+		state?: "done" | "canceled";
+		emptyTree?: boolean;
+		/** A record the CLI's own reader judges finished: no workflow, no host, a stopped event. */
+		cli?: boolean;
+	} = {},
 ): Seeded {
 	counter += 1;
 	const n = counter;
@@ -169,10 +175,17 @@ export function seed(
 			repoRoot: repo,
 			worktree: wt,
 			branch,
-			workflowId: "w1",
-			host: { pid: 100, startTime: "t0" },
+			...(over.cli
+				? {
+						workflowId: null,
+						host: null,
+						createdAt: new Date(Date.now() - 2 * 3600_000).toISOString(),
+					}
+				: { workflowId: "w1", host: { pid: 100, startTime: "t0" } }),
 		}),
 	);
+	if (over.cli)
+		appendRunEvent(runId, { at: new Date().toISOString(), type: "stopped" });
 	expect(resolveRun(name).worktree).toBe(wt);
 	const state = over.state ?? "done";
 	return {

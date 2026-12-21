@@ -73,6 +73,11 @@ import {
 	killRunHost,
 	runAutoRunRestart,
 } from "./commands/auto-run/restart.js";
+import {
+	formatAutoRunRemove,
+	formatAutoRunRemoveJson,
+	runAutoRunRemove,
+} from "./commands/auto-run/remove.js";
 import { runAutoRunStop, stopRunCollab } from "./commands/auto-run/stop.js";
 import { runAutoRunWait } from "./commands/auto-run/wait.js";
 import { randomBytes } from "node:crypto";
@@ -1041,6 +1046,36 @@ export function createCli(): Command {
 						killStrayMounts: (record) => killRecordedMounts(record),
 						stopCollab: (record) => stopRunCollab(record),
 					}),
+				);
+			}),
+		);
+
+	autoRun
+		.command("remove")
+		.description("Delete a finished run's worktree, branch and record; refuses unless nothing can be lost")
+		.argument("<run>", "Run id or name")
+		.requiredOption("--expect-head <sha>", "Full commit id the run's branch must be at")
+		.option("--json", "Print machine-readable JSON instead of text")
+		.option("--pretty", "With --json, indent the JSON for reading")
+		.action(
+			autoRunAction(async (run: string, opts: JsonFlags & { expectHead: string }) => {
+				checkJsonFlags(opts);
+				const result = await runAutoRunRemove({
+					run,
+					expectHead: opts.expectHead,
+					reader: createStateReader(),
+					nowMs: Date.now(),
+					isHostAlive: (host) => isHostAlive(host),
+				});
+				if (result.outcome === "refused") {
+					console.error(result.reason);
+					process.exitCode = 3;
+					return;
+				}
+				console.log(
+					opts.json
+						? formatAutoRunRemoveJson(result, opts.pretty)
+						: formatAutoRunRemove(result),
 				);
 			}),
 		);

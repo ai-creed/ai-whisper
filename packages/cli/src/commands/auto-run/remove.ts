@@ -26,6 +26,7 @@ import {
 	type RemoveGit,
 	type WorktreeState,
 } from "../../auto-run/remove-git.js";
+import { renderAutoRunJson } from "../../auto-run/json-output.js";
 import { deriveRunState } from "../../auto-run/run-state.js";
 import {
 	removeRunDir,
@@ -254,4 +255,20 @@ export async function runAutoRunRemove(input: {
 		worktree,
 		branch,
 	};
+}
+
+type Removed = Extract<RemoveResult, { outcome: "removed" }>;
+
+export function formatAutoRunRemove(result: Removed): string {
+	return `Removed auto-run ${result.name}: worktree ${result.worktree}, branch ${result.branch}.`;
+}
+
+export function formatAutoRunRemoveJson(
+	result: Removed,
+	pretty = false,
+): string {
+	return renderAutoRunJson(
+		{ id: result.id, name: result.name, removed: true },
+		pretty,
+	);
 }
