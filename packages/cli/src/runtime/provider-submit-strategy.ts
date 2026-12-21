@@ -4,9 +4,13 @@ export type CodexSubmitStrategy = "bracketed" | "keystream" | "chunk";
 const PASTE_START = "\x1b[200~";
 const PASTE_END = "\x1b[201~";
 
-// Strip any embedded end-marker so the payload cannot close the paste early.
+// Strip every embedded end-marker so the payload cannot close the paste early.
+// Repeat until none is left: removing one can join the text around it into
+// another ("ESC[" + "ESC[201~" + "201~").
 function bracketedPaste(text: string): string {
-	return PASTE_START + text.split(PASTE_END).join("") + PASTE_END;
+	let safe = text;
+	while (safe.includes(PASTE_END)) safe = safe.split(PASTE_END).join("");
+	return PASTE_START + safe + PASTE_END;
 }
 
 /** Claude only: a raw write longer than one pty read reaches claude as several

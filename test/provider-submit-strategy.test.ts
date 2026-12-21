@@ -80,6 +80,24 @@ describe("provider submit strategy", () => {
 			expect(writes).toEqual([`\x1b[200~${oneLine}\x1b[201~`, "\r"]);
 		});
 
+		// Removing one end-marker can join the text around it into another:
+		// "ESC[" + "ESC[201~" + "201~" → "ESC[201~". A leftover marker closes the
+		// paste early (seen live on claude 2.1.293: 1022 bytes of the request lost).
+		it("leaves no end-marker inside the frame, even one formed by removing another", async () => {
+			const writes: string[] = [];
+			const nested = "a\x1b[\x1b[201~201~b\x1b[\x1b[\x1b[201~201~201~c";
+
+			await submitInjectedProviderInput({
+				target: "claude",
+				text: nested,
+				bracketedPasteEnabled: true,
+				writeUserInput: (chunk) => { writes.push(chunk); },
+				sleep: () => Promise.resolve(),
+			});
+
+			expect(writes).toEqual(["\x1b[200~abc\x1b[201~", "\r"]);
+		});
+
 		it("frames a short one-line notice and waits 100ms before submitting", async () => {
 			const writes: string[] = [];
 			const sleep = vi.fn(() => Promise.resolve());
@@ -220,6 +238,20 @@ describe("provider submit strategy", () => {
 			expect(writes[0]).toBe("\x1b[200~ab\x1b[201~");
 		});
 
+		it("leaves no end-marker inside the frame, even one formed by removing another", async () => {
+			const writes: string[] = [];
+
+			await submitInjectedProviderInput({
+				target: "codex",
+				text: "a\x1b[\x1b[201~201~b",
+				bracketedPasteEnabled: true,
+				writeUserInput: (chunk) => { writes.push(chunk); },
+				sleep: () => Promise.resolve(),
+			});
+
+			expect(writes[0]).toBe("\x1b[200~ab\x1b[201~");
+		});
+
 		it("falls back to the keystream drip when bracketed paste is NOT enabled", async () => {
 			const writes: string[] = [];
 			const sleep = vi.fn(() => Promise.resolve());
@@ -296,6 +328,16 @@ describe("provider submit strategy", () => {
 			expect(
 				frameInjectedProviderInput({ target: "claude", text: "a\x1b[201~b\nc", bracketedPasteEnabled: true }),
 			).toBe("\x1b[200~ab\nc\x1b[201~");
+		});
+
+		it("leaves no end-marker inside the frame, even one formed by removing another", () => {
+			const framed = frameInjectedProviderInput({
+				target: "claude",
+				text: "a\x1b[\x1b[201~201~b",
+				bracketedPasteEnabled: true,
+			});
+			expect(framed).toBe("\x1b[200~ab\x1b[201~");
+			expect(framed.indexOf("\x1b[201~")).toBe(framed.length - "\x1b[201~".length);
 		});
 
 		it("returns claude text unchanged when paste mode is off", () => {
