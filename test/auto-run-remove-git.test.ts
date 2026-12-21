@@ -16,6 +16,7 @@ import {
 	readWorktreeState,
 	type HoldResult,
 	type RefHold,
+	type RemoveGit,
 } from "../packages/cli/src/auto-run/remove-git.ts";
 import { withoutExists } from "./helpers/auto-run-remove-fixture.ts";
 import { lockFiles } from "./helpers/git-lock-files.ts";
@@ -263,6 +264,50 @@ describe("readBranchState", () => {
 			expect(readBranchState(g, repo, "bad").kind).toBe("unknown");
 		},
 	);
+
+	describe("on a git without --exists", () => {
+		function answering(
+			match: (args: string[]) => boolean,
+			result: { status: number; stdout: string; stderr: string },
+		): RemoveGit {
+			const base = withoutExists(git);
+			return {
+				run: (cwd, args) => (match(args) ? result : base.run(cwd, args)),
+				prepareHold: (cwd, lines) => base.prepareHold(cwd, lines),
+			};
+		}
+
+		it("a garbage loose ref is unknown, not gone", () => {
+			const repo = makeRepo();
+			writeFileSync(join(repo, ".git/refs/heads/bad"), "garbage\n");
+			const g = answering((args) => args[0] === "symbolic-ref", {
+				status: 1,
+				stdout: "",
+				stderr: "",
+			});
+			expect(readBranchState(g, repo, "bad").kind).toBe("unknown");
+		});
+
+		it("a missing ref is unknown when for-each-ref writes to standard error", () => {
+			const repo = makeRepo();
+			const g = answering((args) => args[0] === "for-each-ref", {
+				status: 0,
+				stdout: "",
+				stderr: "warning: ignoring broken ref refs/heads/missing",
+			});
+			expect(readBranchState(g, repo, "missing").kind).toBe("unknown");
+		});
+
+		it("a missing ref is unknown when for-each-ref fails", () => {
+			const repo = makeRepo();
+			const g = answering((args) => args[0] === "for-each-ref", {
+				status: 1,
+				stdout: "",
+				stderr: "",
+			});
+			expect(readBranchState(g, repo, "missing").kind).toBe("unknown");
+		});
+	});
 });
 
 describe("run", () => {
