@@ -231,6 +231,13 @@ export const PLAN_EXECUTION_SKILL_GUIDANCE =
 export const PLAN_EXECUTION_FIX_ROUND_GUIDANCE =
 	"Use the ai-whisper-plan-execution skill's fix-round section for HOW to handle these findings: record the base, hand every finding to one fixer that checks each against the code and the spec before changing anything, rule only on the findings it disputes, run the affected checks and the full suite, and have the whole fix diff reviewed before you hand back. Do not fix the findings in your own session when it has a subagent tool. If a fix needs a new design that neither the plan nor the spec covers, hand back that you CANNOT PROCEED and say what design question is open. The handback contract above remains authoritative.";
 
+// Appended to the code-fix handoffs of ralph, bugfix fix-and-verify and
+// quick-task. SDD code review has PLAN_EXECUTION_FIX_ROUND_GUIDANCE instead.
+// In the audited runs most late review findings were in code a builder
+// invented while applying an earlier finding.
+export const FIX_ROUND_CHECK_GUIDANCE =
+	"Before you change anything, check each finding against the code and against this task's input (the brief, bug report, goal file or approved diagnosis). Apply the findings that hold. If a finding is wrong, do not apply it: name it in your handback and say what the code shows, so the reviewer can rule on it. Keep each fix to what its finding names: add no behavior the input does not ask for, and touch no file the finding does not require. If a fix needs a new design that the input does not cover, do not invent one: hand back that you CANNOT PROCEED and say what design question is open, leaving out any completion marker. The handback contract above remains authoritative.";
+
 // Deliberation craft-skill guidance, prepended to the Explorer's per-layer
 // kickoff/fix handoffs and the Challenger's review handoff. It names the
 // how-to skill (research contract + attack taxonomy); the inline
@@ -391,7 +398,9 @@ const RALPH_FIX = `Apply the reviewer's findings now. This is an autonomous work
 
 Also append any GENERALIZABLE lesson from these findings (a mistake likely to recur on other items — "pattern X breaks Y -> do Z") to {ralphDir}/LEARNINGS.md; skip one-off typos. Update PROGRESS.md and commit your code changes (not {ralphDir}).
 
-End your handback with a 1-2 sentence summary, then on its own final line the exact marker [[RALPH:ITEM-DELIVERED]]. Your reply must be at least two sentences, well over 100 characters.`;
+End your handback with a 1-2 sentence summary, then on its own final line the exact marker [[RALPH:ITEM-DELIVERED]]. Your reply must be at least two sentences, well over 100 characters.
+
+${FIX_ROUND_CHECK_GUIDANCE}`;
 
 const RALPH_ITEM_REVIEW =
 	"Review the latest delivered chunk against the goal at {specPath}. This is an autonomous workflow with no human in the loop.\n\n" +
@@ -468,7 +477,8 @@ const BUGFIX_FIX_REVIEW =
 	WORKFLOW_REVIEW_PROTOCOL;
 
 const BUGFIX_FIX_FIX =
-	"Apply the reviewer's findings to commits {commitRange} now (amend or add commits). This is an autonomous workflow — no human will respond. Do the work yourself and hand back the updated commit SHAs and verification output; never ask for confirmation, permission, or clarification. End your handback with a 1-2 sentence summary; your reply must be at least two sentences, well over 100 characters.";
+	"Apply the reviewer's findings to commits {commitRange} now (amend or add commits). This is an autonomous workflow — no human will respond. Do the work yourself and hand back the updated commit SHAs and verification output; never ask for confirmation, permission, or clarification. End your handback with a 1-2 sentence summary; your reply must be at least two sentences, well over 100 characters.\n\n" +
+	FIX_ROUND_CHECK_GUIDANCE;
 
 const BUGFIX_POSTMORTEM_KICKOFF = "Write a post-mortem report to {postmortemPath} (create the file) for the bug fixed in this run. This is an autonomous workflow — no human will respond; do the work yourself. Recap: confirmed root cause; the fix applied; reproduction→GREEN evidence; blast radius touched; coverage gaps explicitly listed (carried from the fix review); residual risks; and lessons learned. Do NOT commit {bugfixDir} (gitignored). End your handback with a 1-2 sentence summary; your reply must be at least two sentences, well over 100 characters.";
 
@@ -704,7 +714,8 @@ const QUICK_TASK_REVIEW =
 	WORKFLOW_REVIEW_PROTOCOL;
 
 const QUICK_TASK_FIX =
-	"Apply the reviewer's findings to commits {commitRange} now (amend or add commits as needed). This is an autonomous workflow — no human will respond. Do the work yourself and hand back the updated commit SHAs and verification output; never ask for confirmation, permission, or clarification. End your handback with a 1-2 sentence summary of what you changed; your reply must be at least two sentences, well over 100 characters — never hand back only a single word.";
+	"Apply the reviewer's findings to commits {commitRange} now (amend or add commits as needed). This is an autonomous workflow — no human will respond. Do the work yourself and hand back the updated commit SHAs and verification output; never ask for confirmation, permission, or clarification. End your handback with a 1-2 sentence summary of what you changed; your reply must be at least two sentences, well over 100 characters — never hand back only a single word.\n\n" +
+	FIX_ROUND_CHECK_GUIDANCE;
 
 export const QUICK_TASK: WorkflowDefinition = {
 	type: "quick-task",
