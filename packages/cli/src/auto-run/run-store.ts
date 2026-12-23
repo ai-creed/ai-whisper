@@ -4,6 +4,7 @@ import {
 	readdirSync,
 	readFileSync,
 	renameSync,
+	rmSync,
 	writeFileSync,
 } from "node:fs";
 import { randomBytes } from "node:crypto";
@@ -186,6 +187,36 @@ export function listRunRecords(): RunRecord[] {
 		if (record) records.push(record);
 	}
 	return records.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+/**
+ * Deletes the run's folder and everything in it. Throws when it cannot, and then the run is
+ * still listed, so the caller can try again.
+ */
+export function removeRunDir(runId: string): void {
+	const dir = runDir(runId);
+	// The record and the events decide whether the run is listed and what state it is in, so
+	// they go last: everything that can fail to delete fails while the run is still listed.
+	for (const entry of readdirSync(dir)) {
+		if (entry === RUN_FILE || entry === EVENTS_FILE) continue;
+		rmSync(path.join(dir, entry), { recursive: true });
+	}
+	// Moving the folder aside takes the run off the list in one step, and fails with the
+	// record intact when the parent folder cannot be written.
+	const aside = path.join(path.dirname(dir), `.removing-${runId}`);
+	renameSync(dir, aside);
+	try {
+		rmSync(aside, { recursive: true });
+	} catch (error) {
+		try {
+			renameSync(aside, dir);
+		} catch {
+			throw new Error(
+				`Could not delete ${aside} and could not move it back to ${dir}: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
+		throw error;
+	}
 }
 
 /** A run by id, or else by name; a name is only compared, never joined into a path. */
