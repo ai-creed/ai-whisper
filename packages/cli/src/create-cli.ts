@@ -1052,7 +1052,7 @@ export function createCli(): Command {
 
 	autoRun
 		.command("remove")
-		.description("Delete a finished run's worktree, branch and record; refuses unless nothing can be lost")
+		.description("Delete a finished run's worktree, branch and record, unmerged commits and ignored files included; refuses on uncommitted changes")
 		.argument("<run>", "Run id or name")
 		.requiredOption("--expect-head <sha>", "Full commit id the run's branch must be at")
 		.option("--json", "Print machine-readable JSON instead of text")

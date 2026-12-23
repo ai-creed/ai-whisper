@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **`whisper auto-run remove <run> --expect-head <sha>` deletes a finished run.** It removes the run's git worktree, its local branch and its run folder, so a run that `stop` left behind no longer has to be cleaned up by hand. The run must be `done` or `canceled`, the worktree clean and on the run's branch, and the branch at the commit given with `--expect-head`; otherwise the command refuses with exit status 3 and removes nothing. Exit status 1 is an error, after which a repeated call finishes the removal once you have done what the message says, if it names something. `--json` prints the result for programs (see `docs/auto-run-json-contract.md`). Removing a run that still has its worktree needs git 2.46 or later.
+- **`whisper auto-run remove <run> --expect-head <sha>` deletes a finished run.** It removes the run's git worktree, its local branch and its run folder, so a run that `stop` left behind no longer has to be cleaned up by hand. The run must be `done` or `canceled`, the worktree clean and on the run's branch, and the branch at the commit given with `--expect-head`; otherwise the command refuses with exit status 3 and removes nothing. It does not check whether the branch was merged, and files that git ignores in the worktree are deleted with it. Exit status 1 is an error, after which a repeated call finishes the removal once you have done what the message says, if it names something. `--json` prints the result for programs (see `docs/auto-run-json-contract.md`). Removing a run that still has its worktree needs git 2.46 or later.
 
 ## [0.24.0] - 2026-12-21
 

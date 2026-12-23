@@ -245,7 +245,7 @@ When an agent hits a provider usage limit, the host pauses the workflow and resu
 
 ### What you get, and what you still do
 
-The run's history is in `<state root>/auto-runs/<run id>/`; `whisper auto-run log <run>` prints the timeline (`--path` prints its location). Auto-run merges nothing, pushes nothing and leaves the worktree and branch for you until you remove them with `whisper auto-run remove`. Read the timeline, review the diff, run the result, and decide what to merge, as in [You are the final gatekeeper](#you-are-the-final-gatekeeper).
+The run's history is in `<state root>/auto-runs/<run id>/`; `whisper auto-run log <run>` prints the timeline (`--path` prints its location). Auto-run merges nothing, pushes nothing and leaves the worktree and branch for you until you remove them with `whisper auto-run remove`. That command does not check whether the branch was merged, and files that git ignores in the worktree (such as `.env`) are deleted with it, so merge or keep what you need first. Read the timeline, review the diff, run the result, and decide what to merge, as in [You are the final gatekeeper](#you-are-the-final-gatekeeper).
 
 Limits today: not for deliberation; claude and codex only; the input file must be inside the repo; the reset-time wording of real providers is only partly verified.
 
