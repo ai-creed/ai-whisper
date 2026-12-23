@@ -168,6 +168,11 @@ describe("every other workflow template is unchanged", () => {
 		"spec-driven-development/code-review/step:fix",
 		"spec-driven-development/code-review/kickoff",
 		"spec-driven-development/code-review/step:review",
+		// These three gained FIX_ROUND_CHECK_GUIDANCE; wf-fix-round-check.test.ts
+		// pins their new text.
+		"ralph-loop/ralph-iteration/step:fix",
+		"complex-bug-fixing/fix-and-verify/step:fix",
+		"quick-task/implement-and-review/step:fix",
 	]);
 	const others = [...all]
 		.filter(([k]) => !CHANGED.has(k))
@@ -185,10 +190,10 @@ describe("every other workflow template is unchanged", () => {
 	it("every other template is byte-identical to its pre-change text", () => {
 		for (const k of CHANGED) expect(all.has(k), k).toBe(true);
 		expect(all.size).toBe(49);
-		expect(others.length).toBe(44);
+		expect(others.length).toBe(41);
 		const canon = others.map(([k, t]) => `${k} ${sha(t)}\n`).join("");
 		expect(sha(canon), canon).toBe(
-			"164e1ad24de1359d7d40ae82327fadeea741825556a42347f2f781e645f0e651",
+			"d9e1e7076b57b04df1fea89625fb24adca66bcfd02190c5c4f209d5cef39365e",
 		);
 	});
 
