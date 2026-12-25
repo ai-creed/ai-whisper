@@ -234,6 +234,21 @@ describe("stateSince", () => {
 			min(10),
 		],
 		[
+			"resumed outside auto-run after a restart that left it halted",
+			[
+				status(120, "halted"),
+				event(40, "restart", { resume: false }),
+				event(35, "pair_bound"),
+				status(10, "running"),
+			],
+			min(10),
+		],
+		[
+			"resumed outside auto-run after a limit wait that expired",
+			[status(120, "halted"), event(119, "limit_wait"), event(40, "limit_wait_expired"), status(10, "running")],
+			min(10),
+		],
+		[
 			"a pause that ends is not a new run",
 			[event(180, "workflow_started"), status(180, "running"), status(120, "paused"), status(60, "running")],
 			min(180),
@@ -242,6 +257,43 @@ describe("stateSince", () => {
 		const o = observation({ events });
 		expect(deriveRunState(o)).toBe("running");
 		expect(since(o)).toBe(expected);
+	});
+
+	it.each<[string, RunEvent[]]>([
+		["an operator_resume", [event(20, "operator_resume")]],
+		["a judgement_resume", [event(20, "judgement_resume")]],
+		["the host ends a limit wait", [event(110, "limit_wait"), event(20, "limit_resumed")]],
+		[
+			"a restart that resumes the workflow",
+			[
+				event(100, "host_exited"),
+				event(20, "restart", { resume: true }),
+				event(15, "pair_bound"),
+				event(12, "restart_resumed"),
+			],
+		],
+	])("the running status seen after %s does not move stateSince", (_n, events) => {
+		const resumed = [status(120, "halted"), ...events];
+		for (const o of [
+			observation({ events: resumed }),
+			observation({ events: [...resumed, status(10, "running")] }),
+		]) {
+			expect(deriveRunState(o)).toBe("running");
+			expect(since(o)).toBe(min(20));
+		}
+	});
+
+	it("a resume outside auto-run while a restarted pair binds does not move stateSince", () => {
+		const binding = [status(120, "halted"), event(20, "restart", { resume: false })];
+		const bound = [...binding, event(15, "pair_bound"), status(17, "running")];
+		for (const o of [
+			observation({ events: binding, workflow: HALTED }),
+			observation({ events: binding }),
+			observation({ events: bound }),
+		]) {
+			expect(deriveRunState(o)).toBe("running");
+			expect(since(o)).toBe(min(20));
+		}
 	});
 
 	it("halted then judgement_resume takes the resume's time", () => {

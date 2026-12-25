@@ -78,19 +78,38 @@ function parkedSince(events: RunEvent[]): string | null {
 	return since;
 }
 
+const OWN_RESUMES: readonly RunEventType[] = ["judgement_resume", "operator_resume", "limit_resumed"];
+
+/** A restart can also give a halted workflow a new pair and leave it halted. */
+function resumesWorkflow(event: RunEvent): boolean {
+	return OWN_RESUMES.includes(event.type) || (event.type === "restart" && event.resume === true);
+}
+
 /**
  * A halted workflow resumed with `workflow resume` or from the dashboard leaves no resume event:
- * only the status the host saw next.
+ * only the status the host saw next. After one of auto-run's own resumes that status is the same
+ * resume again, with a later time. A status from before the pair was bound starts nothing either:
+ * the run has read `running` since the restart that launched the pair.
  */
-function lastSeenResume(events: RunEvent[]): string | null {
-	let previous: unknown = null;
+function lastOutsideResume(events: RunEvent[]): string | null {
+	let halted = false;
+	let boundMs = -Infinity;
 	let resumedAt: string | null = null;
 	for (const event of events) {
-		if (event.type !== "workflow_status") continue;
-		if (previous === "halted" && event.status === "running" && typeof event.statusAt === "string") {
-			resumedAt = event.statusAt;
+		if (resumesWorkflow(event)) halted = false;
+		else if (event.type === "pair_bound") boundMs = Date.parse(event.at);
+		else if (event.type === "workflow_status") {
+			const { status, statusAt } = event;
+			if (
+				halted &&
+				status === "running" &&
+				typeof statusAt === "string" &&
+				Date.parse(statusAt) > boundMs
+			) {
+				resumedAt = statusAt;
+			}
+			halted = status === "halted";
 		}
-		previous = event.status;
 	}
 	return resumedAt;
 }
@@ -125,7 +144,7 @@ export function stateSince(state: RunState, o: RunObservation): string | null {
 			return last?.type === "host_exited" ? last.at : null;
 		}
 		case "running":
-			return later(newest(o.events, RUNNING_SINCE), lastSeenResume(o.events));
+			return later(newest(o.events, RUNNING_SINCE), lastOutsideResume(o.events));
 		case "starting":
 			return newest(o.events, ["restart"]) ?? o.record.createdAt;
 		case "stalled":
