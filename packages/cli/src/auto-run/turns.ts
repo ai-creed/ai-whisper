@@ -118,13 +118,14 @@ export function groupTimeline(input: {
 	const turns = history ? turnRanges(entries, history) : [];
 
 	// The phase run each position lies in; positions before the first start belong to the first.
-	let current: string | null = null;
+	let firstRun: string | null = null;
 	for (const entry of entries) {
 		if (entry.ref && "phaseRunId" in entry.ref) {
-			current = entry.ref.phaseRunId;
+			firstRun = entry.ref.phaseRunId;
 			break;
 		}
 	}
+	let current = firstRun;
 	const runAt = entries.map((entry) => {
 		if (entry.ref && "phaseRunId" in entry.ref) current = entry.ref.phaseRunId;
 		return current;
@@ -152,10 +153,12 @@ export function groupTimeline(input: {
 		const entry = entries[position]!;
 		const phaseRunId = runAt[position]!;
 		if (gap === null || gap.phaseRunId !== phaseRunId) {
+			// The item a run opens with exists before any phase does, so its id cannot name the first one.
+			const beforeFirstPhase: boolean =previousTurn === "start" && phaseRunId === firstRun;
 			gap = {
 				phaseRunId,
 				item: {
-					id: `g-${previousTurn}-${phaseRunId ?? "none"}`,
+					id: beforeFirstPhase ? "g-start" : `g-${previousTurn}-${phaseRunId ?? "none"}`,
 					agent: "ai-whisper",
 					role: null,
 					round: null,

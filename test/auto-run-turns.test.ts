@@ -160,7 +160,7 @@ describe("grouping a timeline into phases and turns", () => {
 		const history = makeHistory({ handoffs: [handoff("ho_1", "10:00:00", "10:06:00")] });
 		const phases = groupTimeline(input(history, [said("10:00:00", "start"), said("10:05:00", "later")]));
 		expect(shape(phases)).toEqual([
-			["g-start-wfp_a", ["phase plan-execution started"]],
+			["g-start", ["phase plan-execution started"]],
 			["t-ho_1", ["header", "request ho_1", "start", "later", "handback ho_1"]],
 		]);
 	});
@@ -267,7 +267,7 @@ describe("grouping a timeline into phases and turns", () => {
 	it("entries before the first phase start go to the first phase", () => {
 		const phases = groupTimeline(busyRun());
 		expect(shape([phases[0]!])[0]).toEqual([
-			"g-start-wfp_a",
+			"g-start",
 			["before", expect.stringContaining("kickoff"), "phase plan-writing started"],
 		]);
 		expect(phases[0]).toMatchObject({ startedAt: at("10:00:00"), endedAt: at("10:20:00"), outcome: "done" });
@@ -294,7 +294,7 @@ describe("grouping a timeline into phases and turns", () => {
 				startedAt: null,
 				endedAt: null,
 				outcome: null,
-				items: [expect.objectContaining({ id: "g-start-none", agent: "ai-whisper", entries: x.entries })],
+				items: [expect.objectContaining({ id: "g-start", agent: "ai-whisper", entries: x.entries })],
 			},
 		]);
 	});
@@ -303,7 +303,7 @@ describe("grouping a timeline into phases and turns", () => {
 		const history = makeHistory({
 			handoffs: [handoff("ho_1", "10:00:00", "10:05:00"), handoff("ho_2", "10:05:00", null)],
 		});
-		expect(items(groupTimeline(input(history))).map((i) => i.id)).toEqual(["g-start-wfp_a", "t-ho_1", "t-ho_2"]);
+		expect(items(groupTimeline(input(history))).map((i) => i.id)).toEqual(["g-start", "t-ho_1", "t-ho_2"]);
 		expect(groupTimeline(input(null))[0]!.items).toEqual([]);
 	});
 
@@ -343,7 +343,7 @@ describe("grouping a timeline into phases and turns", () => {
 			endedAt: null,
 			summary: "three",
 		});
-		expect(byId.get("g-start-wfp_a")).toMatchObject({
+		expect(byId.get("g-start")).toMatchObject({
 			agent: "ai-whisper",
 			role: null,
 			round: null,
@@ -364,8 +364,34 @@ describe("grouping a timeline into phases and turns", () => {
 				]),
 			),
 		);
-		expect(before.map((i) => i.id)).toEqual(["g-start-wfp_a", "t-ho_1", "g-ho_1-wfp_a"]);
-		expect(after.map((i) => i.id)).toEqual(["g-start-wfp_a", "t-ho_1", "g-ho_1-wfp_a", "t-ho_2"]);
+		expect(before.map((i) => i.id)).toEqual(["g-start", "t-ho_1", "g-ho_1-wfp_a"]);
+		expect(after.map((i) => i.id)).toEqual(["g-start", "t-ho_1", "g-ho_1-wfp_a", "t-ho_2"]);
+	});
+});
+
+describe("the item before the first turn", () => {
+	it("keeps one id from before the workflow exists to after its first phase starts", () => {
+		const record = makeRecord();
+		const stages: Array<WorkflowHistory | null> = [null, makeHistory({ phaseRuns: [] }), makeHistory()];
+		const ids = stages.map((history) => {
+			const entries = readRunTimeline(RUN_ID, record, {
+				history,
+				events: [{ at: at("10:00:00"), type: "host_started" }],
+				transcripts: [],
+			});
+			return items(groupTimeline({ entries, history, record })).map((i) => i.id);
+		});
+		expect(ids).toEqual([["g-start"], ["g-start"], ["g-start"]]);
+	});
+
+	it("names its part in a later phase after that phase", () => {
+		const history = makeHistory({
+			phaseRuns: [
+				phase("wfp_a", "plan-writing", "10:00:00", "10:20:00", "done"),
+				phase("wfp_b", "plan-execution", "10:20:00", null),
+			],
+		});
+		expect(items(groupTimeline(input(history))).map((i) => i.id)).toEqual(["g-start", "g-start-wfp_b"]);
 	});
 });
 
