@@ -29,13 +29,22 @@ function tryRemove(file: string): void {
 	}
 }
 
+/** Never creates the run's folder: `auto-run remove` may have just deleted it. */
+function makeWaitersDir(dir: string): void {
+	try {
+		mkdirSync(dir);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+	}
+}
+
 /** Records a waiter and returns its remover. A record that cannot be written is skipped. */
 export function writeWaiter(runId: string, record: WaiterRecord): () => void {
 	const dir = waitersDir(runId);
 	const target = path.join(dir, `${record.pid}-${randomBytes(4).toString("hex")}.json`);
 	const tmp = `${target}.tmp`;
 	try {
-		mkdirSync(dir, { recursive: true });
+		makeWaitersDir(dir);
 		writeFileSync(tmp, `${JSON.stringify(record)}\n`);
 		renameSync(tmp, target);
 	} catch {

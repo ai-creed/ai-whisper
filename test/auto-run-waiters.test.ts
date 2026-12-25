@@ -241,7 +241,20 @@ describe("auto-run waiter records", () => {
 
 	it("removeRunDir deletes a run folder that holds waiter records", () => {
 		writeWaiter(RUN_ID, waiter());
+		expect(waiterFiles()).toHaveLength(1);
 		removeRunDir(RUN_ID);
 		expect(existsSync(runDir(RUN_ID))).toBe(false);
+	});
+
+	it("a wait whose run is removed before it registers fails and leaves no folder", async () => {
+		// `now` is read for the record's time: after the run was resolved, before the record is written.
+		let removed = false;
+		const removeOnceThenTell = () => {
+			if (!removed) removeRunDir(RUN_ID);
+			removed = true;
+			return T0;
+		};
+		await expect(wait({ now: removeOnceThenTell })).rejects.toThrow(RUN_ID);
+		expect(readdirSync(path.dirname(runDir(RUN_ID)))).toEqual([]);
 	});
 });
