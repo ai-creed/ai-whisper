@@ -36,7 +36,15 @@ Prints every run and exits 0:
       "restarts": 0,
       "judgementResumes": 0,
       "operatorResumes": 1,
-      "maxJudgementResumes": 2
+      "maxJudgementResumes": 2,
+      "lastEntryAt": "2026-12-09T19:41:12.000Z",
+      "turn": null,
+      "quiet": false,
+      "progress": null,
+      "supervisor": { "origin": "my-session", "since": "2026-12-09T19:42:00.000Z" },
+      "startedBy": { "origin": "my-session" },
+      "worktreePresent": true,
+      "stateSince": "2026-12-09T19:41:30.000Z"
     }
   ]
 }
@@ -62,6 +70,18 @@ Each run has these fields:
 | `judgementResumes` | number | How many times the run was resumed by a supervisor's judgement. |
 | `operatorResumes` | number | How many times the operator resumed the run. |
 | `maxJudgementResumes` | number | The run's cap on judgement resumes. |
+| `lastEntryAt` | string or null | Time of the newest activity of either agent (entries of any kind the agent wrote, handbacks included, and subagent records), as ISO 8601. `null` when there is none yet, or when an agent's newest activity cannot be read. |
+| `turn` | object or null | The open turn: `{ "agent": "claude", "role": "implementer", "round": 1, "since": "<ISO time>" }`. `null` when no handoff is open. |
+| `quiet` | boolean or null | `true` when `state` is `running`, the workflow's own status is `running` (not `paused`), a turn is open, and more than the notice idle cap (`AI_WHISPER_NOTICE_IDLE_CAP_MS`, 15 minutes by default) has passed since the turn's **quiet start**. The quiet start is the later of the turn holder's newest activity and `turn.since`; for a holder with no activity at all it is `turn.since`. Only the holder's activity counts, not the other agent's. So a holder that was silent for 30 minutes and received its handoff one minute ago is not quiet. Exactly the cap is not yet quiet. `false` otherwise for a live run whose workflow could be read. `null` when whisper cannot tell. |
+| `progress` | object or null | Task progress: `{ "done": 60, "total": 66, "current": "61" }`. Present whenever the run is live and its `phase` is `plan-execution`, including while it is halted, parked or has lost its pair there. `null` in every other phase and whenever it cannot be read. |
+| `supervisor` | object or null | The session waiting on the run: `{ "origin": "<string or null>", "since": "<ISO time>" }`. `null` when no live `wait` exists for the run. |
+| `startedBy` | object or null | `{ "origin": "<string or null>" }` recorded by `auto-run start`. `null` for a run started by an earlier whisper version. |
+| `worktreePresent` | boolean | Whether the run's worktree directory exists now. |
+| `stateSince` | string or null | The time the run entered the state that `state` reports, as ISO 8601. For a `done` run it is the workflow's last update; for a `canceled` run the first `stop`, or the workflow's last update when it was canceled another way; for a `setup_failed` run the latest setup failure. For `halted`, `parked`, `pair_lost` and `limit_wait` it is the time of the event or workflow change that put the run there. For `running` it is the time of the start, resume or restart that last made it run. For `stalled`, which whisper works out when it reads the run, it is the time the stall rule was first met. `null` when whisper cannot tell, and whenever `state` is provisional because the database is busy. It does not change between two readings that report the same unbroken state. |
+
+A run is live unless its `state` is `done`, `canceled` or `setup_failed`. For a
+run that is not live, the fields from `lastEntryAt` to `stateSince` are all
+`null` except `worktreePresent`, `startedBy` and `stateSince`.
 
 Rules:
 
@@ -90,6 +110,7 @@ derived as if the workflow did not exist:
 - A run ended with `whisper auto-run stop` still reads `canceled`. A run whose
   workflow was canceled in another way reads `pair_lost` or `running`, as above.
 - A parked run can stop reading `parked`.
+- `turn`, `quiet`, `lastEntryAt`, `progress` and `stateSince` are `null`.
 
 A run with `phase: null` and `state` `pair_lost` or `running` is therefore
 provisional: confirm it on a later call before you act on it. `pair_lost` with

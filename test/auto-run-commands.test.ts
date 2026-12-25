@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { validateTaskBrief } from "@ai-whisper/broker";
+import { viewDeps } from "./helpers/auto-run-view-deps.ts";
 import { runAutoRunList } from "../packages/cli/src/commands/auto-run/list.ts";
 import { runAutoRunPark } from "../packages/cli/src/commands/auto-run/park.ts";
 import {
@@ -403,7 +404,7 @@ describe("auto-run commands", () => {
 		const alive = () => true;
 
 		it('prints "No auto-runs." when empty', () => {
-			expect(runAutoRunList({ reader: stubReader(), nowMs: T0, isHostAlive: alive })).toBe(
+			expect(runAutoRunList(viewDeps({ reader: stubReader(), nowMs: T0, isHostAlive: alive }))).toBe(
 				"No auto-runs.",
 			);
 		});
@@ -412,7 +413,7 @@ describe("auto-run commands", () => {
 			writeRunRecord(record({ runId: "ar_20261127120000_0b2", name: "old", createdAt: new Date(T0 - 2 * 86400_000).toISOString() }));
 			writeRunRecord(record());
 			const reader = stubReader(() => workflow());
-			let out = runAutoRunList({ reader, nowMs: T0, isHostAlive: alive }).split("\n");
+			let out = runAutoRunList(viewDeps({ reader, nowMs: T0, isHostAlive: alive })).split("\n");
 			expect(out[0]).toBe(
 				"nightly  sdd  running  implement r2  /repo/.worktrees/nightly  3h",
 			);
@@ -421,7 +422,7 @@ describe("auto-run commands", () => {
 
 			const halted = stubReader(() => workflow({ status: "halted", haltReason: "escalated" }));
 			runAutoRunPark({ run: "nightly", reason: "needs a human", origin: null, reader: halted, nowMs: T0, isHostAlive: alive });
-			out = runAutoRunList({ reader: halted, nowMs: T0, isHostAlive: alive }).split("\n");
+			out = runAutoRunList(viewDeps({ reader: halted, nowMs: T0, isHostAlive: alive })).split("\n");
 			expect(out[0]).toBe(
 				"nightly  sdd  parked  implement r2  /repo/.worktrees/nightly  3h — needs a human",
 			);
@@ -432,11 +433,9 @@ describe("auto-run commands", () => {
 		it("list shows each run's type, including an unknown one", () => {
 			writeRunRecord(record({ runId: "ar_20261127120000_0b2", name: "bug", workflowType: "complex-bug-fixing" }));
 			writeRunRecord(record({ runId: "ar_20261127120000_0b3", name: "future", workflowType: "future-type" }));
-			const out = runAutoRunList({
-				reader: stubReader(() => workflow()),
-				nowMs: T0,
-				isHostAlive: () => true,
-			});
+			const out = runAutoRunList(
+				viewDeps({ reader: stubReader(() => workflow()), nowMs: T0, isHostAlive: () => true }),
+			);
 			expect(out).toContain("  complex-bug-fixing  running");
 			expect(out).toContain("  future-type  running");
 		});

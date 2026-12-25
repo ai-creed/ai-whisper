@@ -1,4 +1,15 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -14,8 +25,16 @@ import {
 	type RunRecord,
 } from "../packages/cli/src/auto-run/run-store.ts";
 import { AUTO_RUN_JSON_SCHEMA_VERSION } from "../packages/cli/src/auto-run/json-output.ts";
-import { readRunViews, type RunViewDeps } from "../packages/cli/src/auto-run/run-view.ts";
-import type { StateReader } from "../packages/cli/src/auto-run/state-reader.ts";
+import {
+	readRunDetail,
+	readRunViews,
+	type RunViewDeps,
+} from "../packages/cli/src/auto-run/run-view.ts";
+import type { StateReader, WorkflowFacts } from "../packages/cli/src/auto-run/state-reader.ts";
+import { claudeProjectFolder } from "../packages/cli/src/auto-run/transcripts.ts";
+import { writeWaiter } from "../packages/cli/src/auto-run/waiters.ts";
+import { parseNoticeCapMs } from "../packages/cli/src/runtime/providers.ts";
+import { viewDeps } from "./helpers/auto-run-view-deps.ts";
 
 const T0 = Date.parse("2026-11-29T12:00:00.000Z");
 
@@ -100,11 +119,11 @@ function seedEveryState(): RunViewDeps {
 	appendRunEvent(runId(8), { at, type: "setup_failed", detail: "pnpm install exited 1" });
 	seed(9, "done", {}, workflow({ status: "done" }));
 	seed(10, "canceled", {}, workflow({ status: "canceled" }));
-	const deps: RunViewDeps = {
+	const deps = viewDeps({
 		reader: stubReader((id) => snapshots.get(id) ?? null),
 		nowMs: T0,
 		isHostAlive: (host) => host?.pid !== 999,
-	};
+	});
 	runAutoRunPark({ run: "parked", reason: "needs a human", origin: null, ...deps });
 	return deps;
 }
@@ -201,6 +220,14 @@ describe("auto-run views", () => {
 			judgementResumes: 0,
 			operatorResumes: 0,
 			maxJudgementResumes: 2,
+			lastEntryAt: null,
+			turn: null,
+			quiet: false,
+			progress: null,
+			supervisor: null,
+			startedBy: null,
+			worktreePresent: false,
+			stateSince: null,
 		});
 		expect(Object.keys(view)).toEqual([
 			"id",
@@ -219,6 +246,7 @@ describe("auto-run views", () => {
 			"judgementResumes",
 			"operatorResumes",
 			"maxJudgementResumes",
+			...NEW_FIELDS,
 		]);
 	});
 
@@ -241,11 +269,11 @@ describe("auto-run views", () => {
 
 	it("a run halted again after a park reports the new halt", () => {
 		let snapshot = workflow({ status: "halted", haltReason: "old halt" });
-		const deps: RunViewDeps = {
+		const deps = viewDeps({
 			reader: stubReader(() => snapshot),
 			nowMs: T0,
 			isHostAlive: () => true,
-		};
+		});
 		writeRunRecord(record(1, "again"));
 		runAutoRunPark({ run: "again", reason: "old park", origin: null, ...deps });
 		appendRunEvent(runId(1), { at: new Date(T0).toISOString(), type: "operator_resume" });
@@ -261,11 +289,13 @@ describe("auto-run views", () => {
 	it("a halt without a stored reason", () => {
 		writeRunRecord(record(1, "bare"));
 		const viewWith = (haltReason: string | null) =>
-			readRunViews({
-				reader: stubReader(() => workflow({ status: "halted", haltReason })),
-				nowMs: T0,
-				isHostAlive: () => true,
-			})[0]!;
+			readRunViews(
+				viewDeps({
+					reader: stubReader(() => workflow({ status: "halted", haltReason })),
+					nowMs: T0,
+					isHostAlive: () => true,
+				}),
+			)[0]!;
 		expect(viewWith(null).reason).toBe("halted");
 		expect(viewWith("").reason).toBeNull();
 	});
@@ -273,18 +303,18 @@ describe("auto-run views", () => {
 	it("type is the stored type, or the default", () => {
 		const typeFor = (workflowType?: string) => {
 			writeRunRecord(record(1, "typed", workflowType === undefined ? {} : { workflowType }));
-			return readRunViews({ reader: stubReader(), nowMs: T0, isHostAlive: () => true })[0]!.type;
+			return readRunViews(viewDeps({ reader: stubReader(), nowMs: T0 }))[0]!.type;
 		};
 		expect(typeFor()).toBe("spec-driven-development");
 		expect(typeFor("future-type")).toBe("future-type");
 	});
 
 	it("an unreadable record is left out of both renderings", () => {
-		const deps: RunViewDeps = {
+		const deps = viewDeps({
 			reader: stubReader(() => workflow()),
 			nowMs: T0,
 			isHostAlive: () => true,
-		};
+		});
 		writeRunRecord(record(1, "good"));
 		mkdirSync(runDir(runId(2)), { recursive: true });
 		writeFileSync(path.join(runDir(runId(2)), "run.json"), "{not json");
@@ -295,7 +325,7 @@ describe("auto-run views", () => {
 	});
 
 	it("list json: empty list", () => {
-		expect(runAutoRunListJson({ reader: stubReader(), nowMs: T0, isHostAlive: () => true })).toBe(
+		expect(runAutoRunListJson(viewDeps({ reader: stubReader(), nowMs: T0 }))).toBe(
 			'{"schemaVersion":1,"runs":[]}',
 		);
 	});
@@ -339,11 +369,13 @@ describe("auto-run views", () => {
 	it("a run whose workflow cannot be read: no phase, and a provisional state", () => {
 		writeRunRecord(record(1, "alive"));
 		writeRunRecord(record(2, "gone", { host: { pid: 999, startTime: "t0" } }));
-		const views = readRunViews({
-			reader: stubReader(() => null),
-			nowMs: T0,
-			isHostAlive: (host) => host?.pid !== 999,
-		});
+		const views = readRunViews(
+			viewDeps({
+				reader: stubReader(() => null),
+				nowMs: T0,
+				isHostAlive: (host) => host?.pid !== 999,
+			}),
+		);
 		expect(views.map((v) => [v.name, v.state, v.phase, v.round, v.reason])).toEqual([
 			["alive", "running", null, null, null],
 			["gone", "pair_lost", null, null, "workflow is none"],
@@ -354,9 +386,354 @@ describe("auto-run views", () => {
 		const detail = 'line "one"\nline two';
 		writeRunRecord(record(1, "broken", { workflowId: null }));
 		appendRunEvent(runId(1), { at: new Date(T0).toISOString(), type: "setup_failed", detail });
-		const out = runAutoRunListJson({ reader: stubReader(), nowMs: T0, isHostAlive: () => true });
+		const out = runAutoRunListJson(viewDeps({ reader: stubReader(), nowMs: T0 }));
 		expect(out).not.toContain("\n");
 		const parsed = JSON.parse(out) as { runs: Array<{ reason: string }> };
 		expect(parsed.runs[0]?.reason).toBe(detail);
+	});
+});
+
+const MIN = 60_000;
+const ago = (minutes: number) => new Date(T0 - minutes * MIN).toISOString();
+const NEW_FIELDS = [
+	"lastEntryAt",
+	"turn",
+	"quiet",
+	"progress",
+	"supervisor",
+	"startedBy",
+	"worktreePresent",
+	"stateSince",
+] as const;
+
+describe("auto-run status facts", () => {
+	const originalEnv = process.env.AI_WHISPER_STATE_ROOT;
+	let root: string;
+	let home: string;
+	let work: string;
+
+	beforeEach(() => {
+		root = mkdtempSync(path.join(os.tmpdir(), "auto-run-fx-state-"));
+		home = mkdtempSync(path.join(os.tmpdir(), "auto-run-fx-home-"));
+		work = mkdtempSync(path.join(os.tmpdir(), "auto-run-fx-work-"));
+		process.env.AI_WHISPER_STATE_ROOT = root;
+	});
+
+	afterEach(() => {
+		if (originalEnv === undefined) delete process.env.AI_WHISPER_STATE_ROOT;
+		else process.env.AI_WHISPER_STATE_ROOT = originalEnv;
+		for (const dir of [root, home, work]) rmSync(dir, { recursive: true, force: true });
+	});
+
+	/** A run whose one host has been alive for five hours, in a worktree that exists. */
+	function liveRun(i = 1, over: Partial<RunRecord> = {}): RunRecord {
+		const worktree = path.join(work, `run-${i}`);
+		mkdirSync(worktree, { recursive: true });
+		const run = record(i, `run-${i}`, { worktree, createdAt: ago(300), ...over });
+		writeRunRecord(run);
+		appendRunEvent(run.runId, { at: ago(300), type: "host_started" });
+		return run;
+	}
+
+	function writeLines(file: string, lines: unknown[]): string {
+		mkdirSync(path.dirname(file), { recursive: true });
+		writeFileSync(file, lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
+		return file;
+	}
+
+	const claudeFile = (run: RunRecord, name = "s1") =>
+		path.join(home, ".claude", "projects", claudeProjectFolder(run.worktree), `${name}.jsonl`);
+	const claudeSays = (run: RunRecord, minutesAgo: number) => ({
+		type: "assistant",
+		timestamp: ago(minutesAgo),
+		cwd: run.worktree,
+		message: { role: "assistant", content: [{ type: "text", text: "working" }] },
+	});
+	const codexFile = (name: string) =>
+		path.join(home, ".codex", "sessions", "2026", `rollout-${name}.jsonl`);
+	const codexRollout = (cwd: string, id: string, createdAgo: number, spokeAgo: number) => [
+		{
+			timestamp: ago(createdAgo),
+			type: "session_meta",
+			payload: { id, timestamp: ago(createdAgo), cwd, source: "cli" },
+		},
+		{
+			timestamp: ago(spokeAgo),
+			type: "response_item",
+			payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "hi" }] },
+		},
+	];
+
+	function factsWith(
+		facts: Partial<WorkflowFacts> = {},
+		snapshot: WorkflowSnapshot | null = workflow(),
+	): RunViewDeps["facts"] {
+		return {
+			readWorkflowStrict: () => snapshot,
+			readWorkflowFacts: () => ({ openTurn: null, lastHandbackAt: {}, ...facts }),
+			readWorkflowHistoryStrict: () => null,
+		};
+	}
+
+	function deps(over: Partial<RunViewDeps> = {}): RunViewDeps {
+		return viewDeps({ reader: stubReader(() => workflow()), nowMs: T0, home, ...over });
+	}
+
+	const turnOf = (agent: "claude" | "codex", minutesAgo: number) => ({
+		openTurn: { agent, round: 2, since: ago(minutesAgo) },
+	});
+	const only = (over: Partial<RunViewDeps> = {}) => readRunViews(deps(over))[0]!;
+
+	function writeLedger(worktree: string): void {
+		const dir = path.join(worktree, ".ai-whisper", "plan-execution", "p");
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(
+			path.join(dir, "progress.md"),
+			"# Plan-execution ledger — plan: plan.md\nTask 1: complete (abc)\nTask 2: base abc\n",
+		);
+		writeFileSync(path.join(worktree, "plan.md"), "### Task 1\n### Task 2\n### Task 3\n");
+	}
+	const inPlanExecution = (status: WorkflowSnapshot["status"] = "running") =>
+		workflow({ status, haltReason: status === "halted" ? "escalated" : null, phaseName: "plan-execution" });
+	const PROGRESS = { done: 1, total: 3, current: "2" };
+
+	it("every run carries the eight new fields after the old ones, in order", () => {
+		for (const view of readRunViews(seedEveryState())) {
+			expect(Object.keys(view).slice(16)).toEqual(NEW_FIELDS);
+		}
+	});
+
+	it("an ended run has only worktreePresent, startedBy and stateSince", () => {
+		const views = readRunViews(seedEveryState()).filter((view) =>
+			["done", "canceled", "setup_failed"].includes(view.state),
+		);
+		expect(views.map((view) => view.state)).toEqual(["setup_failed", "done", "canceled"]);
+		for (const view of views) {
+			const { lastEntryAt, turn, quiet, progress, supervisor, stateSince } = view;
+			expect([lastEntryAt, turn, quiet, progress, supervisor]).toEqual([null, null, null, null, null]);
+			expect(stateSince).toBe(ago(0));
+		}
+	});
+
+	it("turn names the holder and its role", () => {
+		liveRun();
+		expect(only({ facts: factsWith(turnOf("codex", 5)) }).turn).toEqual({
+			agent: "codex",
+			role: "reviewer",
+			round: 2,
+			since: ago(5),
+		});
+		expect(only({ facts: factsWith(turnOf("claude", 5)) }).turn?.role).toBe("implementer");
+	});
+
+	it("quiet is false with no open turn and for a paused workflow", () => {
+		liveRun();
+		expect(only({ facts: factsWith() }).quiet).toBe(false);
+		const paused = factsWith(turnOf("claude", 60), workflow({ status: "paused" }));
+		expect(only({ facts: paused }).quiet).toBe(false);
+		expect(only({ facts: factsWith(turnOf("claude", 60)) }).quiet).toBe(true);
+	});
+
+	it("a live run whose workflow has no row has no turn and no quiet, but its last entry", () => {
+		const run = liveRun();
+		writeLines(claudeFile(run), [claudeSays(run, 3)]);
+		const view = only({ facts: factsWith({}, null) });
+		expect([view.turn, view.quiet, view.lastEntryAt]).toEqual([null, null, ago(3)]);
+	});
+
+	it("lastEntryAt counts a handback later than the agent's last transcript entry", () => {
+		const run = liveRun();
+		writeLines(claudeFile(run), [claudeSays(run, 30)]);
+		const facts = factsWith({ ...turnOf("claude", 20), lastHandbackAt: { claude: ago(2) } });
+		const view = only({ facts });
+		expect([view.lastEntryAt, view.quiet]).toEqual([ago(2), false]);
+	});
+
+	it("the other agent's activity does not change quiet", () => {
+		const run = liveRun();
+		writeLines(claudeFile(run), [claudeSays(run, 30)]);
+		writeLines(codexFile("r"), codexRollout(run.worktree, "r", 200, 1));
+		const view = only({ facts: factsWith(turnOf("claude", 20)) });
+		expect([view.lastEntryAt, view.quiet]).toEqual([ago(1), true]);
+	});
+
+	it("AI_WHISPER_NOTICE_IDLE_CAP_MS moves the boundary", () => {
+		const run = liveRun();
+		writeLines(claudeFile(run), [claudeSays(run, 3)]);
+		const facts = factsWith(turnOf("claude", 3));
+		expect(only({ facts }).quiet).toBe(false);
+		const noticeCapMs = parseNoticeCapMs({ AI_WHISPER_NOTICE_IDLE_CAP_MS: "120000" });
+		expect(only({ facts, noticeCapMs }).quiet).toBe(true);
+	});
+
+	it("touching mount-<agent>.log changes neither quiet nor lastEntryAt", () => {
+		const run = liveRun();
+		writeLines(claudeFile(run), [claudeSays(run, 30)]);
+		const facts = factsWith(turnOf("claude", 20));
+		const before = only({ facts });
+		const log = path.join(runDir(run.runId), "mount-claude.log");
+		writeFileSync(log, "repaint");
+		utimesSync(log, new Date(T0), new Date(T0));
+		const after = only({ facts });
+		expect([before.quiet, before.lastEntryAt]).toEqual([true, ago(30)]);
+		expect([after.quiet, after.lastEntryAt]).toEqual([true, ago(30)]);
+	});
+
+	it("unknown holder activity gives lastEntryAt null and quiet null, not the older handback", () => {
+		const run = liveRun();
+		const toolResult = {
+			type: "user",
+			timestamp: ago(1),
+			cwd: run.worktree,
+			message: { role: "user", content: "x".repeat(9 * 1024 * 1024) },
+		};
+		writeLines(claudeFile(run), [claudeSays(run, 1), toolResult]);
+		const facts = factsWith({ ...turnOf("claude", 20), lastHandbackAt: { claude: ago(40) } });
+		const view = only({ facts });
+		expect([view.lastEntryAt, view.quiet]).toEqual([null, null]);
+		expect(view.turn?.agent).toBe("claude");
+	});
+
+	it("progress stays while halted and while parked in plan-execution", () => {
+		const run = liveRun();
+		writeLedger(run.worktree);
+		const halted = deps({ facts: factsWith({}, inPlanExecution("halted")) });
+		const reader = stubReader(() => inPlanExecution("halted"));
+		expect(readRunViews(halted)[0]).toMatchObject({ state: "halted", progress: PROGRESS });
+		runAutoRunPark({ run: run.name, reason: "hold", origin: null, ...halted, reader });
+		expect(readRunViews(halted)[0]).toMatchObject({ state: "parked", progress: PROGRESS });
+	});
+
+	it("progress is null outside plan-execution", () => {
+		writeLedger(liveRun().worktree);
+		expect(only({ facts: factsWith({}, inPlanExecution()) }).progress).toEqual(PROGRESS);
+		expect(only({ facts: factsWith({}, workflow({ phaseName: "code-review" })) }).progress).toBeNull();
+	});
+
+	it("worktreePresent follows the directory", () => {
+		const run = liveRun();
+		expect(only().worktreePresent).toBe(true);
+		rmSync(run.worktree, { recursive: true });
+		expect(only().worktreePresent).toBe(false);
+		writeFileSync(run.worktree, "a file, not a directory");
+		expect(only().worktreePresent).toBe(false);
+	});
+
+	it("a live run whose worktree is gone lists with progress null", () => {
+		const run = liveRun();
+		writeLedger(run.worktree);
+		rmSync(run.worktree, { recursive: true });
+		const view = only({ facts: factsWith({}, inPlanExecution()) });
+		expect([view.state, view.progress, view.worktreePresent]).toEqual(["running", null, false]);
+	});
+
+	it("supervisor is the live waiter; startedBy is the record's", () => {
+		const run = liveRun(1, { startedBy: { origin: "phingoo:42" } });
+		writeWaiter(run.runId, { pid: 4242, startTime: "s", origin: "session-a", at: ago(4) });
+		const view = only({ isWaiterAlive: () => true });
+		expect(view.supervisor).toEqual({ origin: "session-a", since: ago(4) });
+		expect(view.startedBy).toEqual({ origin: "phingoo:42" });
+		expect(only().supervisor).toBeNull();
+		liveRun(1);
+		expect(only().startedBy).toBeNull();
+	});
+
+	const busy = () => {
+		throw Object.assign(new Error("busy"), { code: "SQLITE_BUSY" });
+	};
+
+	it.each(["readWorkflowStrict", "readWorkflowFacts"] as const)(
+		"a busy database gives turn, quiet, lastEntryAt, progress and stateSince as null (%s)",
+		(method) => {
+			const run = liveRun();
+			writeLedger(run.worktree);
+			writeLines(claudeFile(run), [claudeSays(run, 3)]);
+			appendRunEvent(run.runId, { at: ago(200), type: "workflow_started" });
+			const facts = { ...factsWith(turnOf("claude", 20), inPlanExecution()), [method]: busy };
+			const view = only({ facts });
+			expect(view).toMatchObject({
+				state: "running",
+				turn: null,
+				quiet: null,
+				lastEntryAt: null,
+				progress: null,
+				stateSince: null,
+				worktreePresent: true,
+			});
+			expect(view.phase).toBe(method === "readWorkflowStrict" ? null : "plan-execution");
+		},
+	);
+
+	it("a database error other than busy fails the read", () => {
+		liveRun();
+		const readWorkflowFacts = () => {
+			throw Object.assign(new Error("corrupt"), { code: "SQLITE_CORRUPT" });
+		};
+		expect(() => only({ facts: { ...factsWith(), readWorkflowFacts } })).toThrow("corrupt");
+	});
+
+	it("an ended run's transcripts are never opened", () => {
+		const run = liveRun();
+		chmodSync(writeLines(claudeFile(run), [claudeSays(run, 3)]), 0o000);
+		const ended = deps({ facts: factsWith({}, workflow({ status: "done" })) });
+		expect(readRunViews(ended)[0]!.lastEntryAt).toBeNull();
+		const opened = (): never => {
+			throw new Error("transcripts were opened");
+		};
+		const detail = readRunDetail(run, ended, { newest: opened, files: opened });
+		expect(detail.view.state).toBe("done");
+		expect(detail.endTime).toBe(ago(0));
+	});
+
+	function snapshotTree(dir: string): string[] {
+		return readdirSync(dir, { recursive: true, encoding: "utf8" })
+			.sort()
+			.map((name) => {
+				const stat = statSync(path.join(dir, name));
+				return `${name} ${stat.size} ${stat.mtimeMs}`;
+			});
+	}
+
+	it("list --json leaves the state root, the worktree and the fake home byte-identical", () => {
+		const run = liveRun();
+		writeLedger(run.worktree);
+		writeLines(claudeFile(run), [claudeSays(run, 3)]);
+		writeLines(codexFile("r"), codexRollout(run.worktree, "r", 200, 1));
+		writeWaiter(run.runId, { pid: 4242, startTime: "s", origin: null, at: ago(4) });
+		const all = () => [root, work, home].map(snapshotTree);
+		const before = all();
+		runAutoRunListJson(deps({ facts: factsWith(turnOf("claude", 20), inPlanExecution()) }));
+		expect(all()).toEqual(before);
+		expect(existsSync(path.join(runDir(run.runId), "transcripts"))).toBe(false);
+	});
+
+	it("list --json with 100 ended and 5 live runs, one with a 20 MB transcript, takes under 2 seconds", () => {
+		const live = [1, 2, 3, 4, 5].map((i) => liveRun(i));
+		for (let i = 6; i <= 105; i++) {
+			const ended = liveRun(i);
+			appendRunEvent(ended.runId, { at: ago(10), type: "stopped" });
+		}
+		const big = live[0]!;
+		const filler = {
+			type: "user",
+			timestamp: ago(100),
+			cwd: big.worktree,
+			message: { role: "user", content: "x".repeat(64 * 1024) },
+		};
+		const lines = [claudeSays(big, 200), ...Array.from({ length: 320 }, () => filler), claudeSays(big, 7)];
+		const transcript = writeLines(claudeFile(big), lines);
+		expect(statSync(transcript).size).toBeGreaterThan(20 * 1024 * 1024);
+		for (const run of live.slice(1)) writeLines(claudeFile(run), [claudeSays(run, 7)]);
+		for (let i = 0; i < 300; i++) {
+			const cwd = i < 25 ? live[i % 5]!.worktree : path.join(work, `elsewhere-${i}`);
+			writeLines(codexFile(`c${i}`), codexRollout(cwd, `c${i}`, 200, 9));
+		}
+		const input = deps({ facts: factsWith(turnOf("claude", 20)) });
+		const started = performance.now();
+		const out = runAutoRunListJson(input);
+		expect(performance.now() - started).toBeLessThan(2000);
+		const { runs } = JSON.parse(out) as { runs: Array<{ name: string; lastEntryAt: string | null }> };
+		expect(runs).toHaveLength(105);
+		expect(runs.find((run) => run.name === big.name)!.lastEntryAt).toBe(ago(7));
 	});
 });

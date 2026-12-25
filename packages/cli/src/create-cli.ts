@@ -58,6 +58,7 @@ import { createStateReader } from "./auto-run/state-reader.js";
 import { isConfirmedHost, isHostAlive } from "./auto-run/wait.js";
 import { defaultWaiterAlive } from "./auto-run/waiters.js";
 import { readProcessStartTime } from "./runtime/process-start-time.js";
+import { parseNoticeCapMs } from "./runtime/providers.js";
 import { runAutoRunHostCommand } from "./commands/auto-run/host.js";
 import { checkJsonFlags, type JsonFlags } from "./auto-run/json-output.js";
 import type { RunViewDeps } from "./auto-run/run-view.js";
@@ -984,10 +985,14 @@ export function createCli(): Command {
 		.action(
 			autoRunAction((opts: JsonFlags) => {
 				checkJsonFlags(opts);
+				const reader = createStateReader();
 				const deps: RunViewDeps = {
-					reader: createStateReader(),
+					reader,
+					facts: reader,
 					nowMs: Date.now(),
 					isHostAlive: (host) => isHostAlive(host),
+					isWaiterAlive: defaultWaiterAlive,
+					noticeCapMs: parseNoticeCapMs(),
 				};
 				console.log(opts.json ? runAutoRunListJson(deps, opts.pretty) : runAutoRunList(deps));
 			}),
