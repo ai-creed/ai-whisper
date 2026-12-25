@@ -54,7 +54,7 @@ All additions are additive under `schemaVersion` 1, as section 4 of `docs/auto-r
 
 ### 1. New fields in `whisper auto-run list --json`
 
-Each run gains these fields. For a run that is not live, every one of them is `null` except `worktreePresent` and `startedBy`.
+Each run gains these fields. For a run that is not live, every one of them is `null` except `worktreePresent`, `startedBy` and `stateSince`.
 
 | Field | Type | Content |
 |-------|------|---------|
@@ -65,11 +65,12 @@ Each run gains these fields. For a run that is not live, every one of them is `n
 | `supervisor` | object or null | The session waiting on the run: `{ "origin": "<string or null>", "since": "<ISO time>" }`. `null` when no live `wait` exists for the run. See section 5. |
 | `startedBy` | object or null | `{ "origin": "<string or null>" }` recorded by `auto-run start`. `null` for a run started before this change. |
 | `worktreePresent` | boolean | Whether the run's worktree directory exists now. |
+| `stateSince` | string or null | The time the run entered the state that `state` reports, as ISO 8601. For an ended run it is the end time that `--since` tests. For `halted`, `parked`, `pair_lost`, `limit_wait` and `setup_failed` it is the time of the event or workflow change that put the run there. For `running` it is the time of the start, resume or restart that last made it run. For `stalled`, which whisper works out when it reads the run, it is the time the stall rule was first met. `null` when whisper cannot tell, and whenever `state` is provisional because the database is busy. It does not change between two readings that report the same unbroken state **(my call on every rule in this row)**. |
 
 Rules:
 
 - The fields come after the existing ones, in the order above.
-- A busy database gives `turn`, `quiet`, `lastEntryAt` and `progress` as `null`, as it already gives `phase` and `round`. `quiet: false` is printed only when the workflow was actually read; the reader must be able to tell "busy" from "no such row" for this **(my call)**.
+- A busy database gives `turn`, `quiet`, `lastEntryAt`, `progress` and `stateSince` as `null`, as it already gives `phase` and `round`. `quiet: false` is printed only when the workflow was actually read; the reader must be able to tell "busy" from "no such row" for this **(my call)**.
 - Reading these fields must not change the run: no event is appended, no transcript is copied into the run folder.
 - Facts for ended runs are not computed, and `list` never reads a transcript in full: with 100 ended runs and 5 live runs, one of which has a generated 20 MB transcript, `list --json` completes within 2 seconds in the test suite **(my call on the numbers)**. The builder also times it once on a machine with real runs and records the figure in the pull request.
 
@@ -117,7 +118,8 @@ The supervisor skill `ai-whisper-auto-run` (in `packages/cli/skills/`) tells a s
       "lastEntryAt": "2026-12-24T17:22:08.000Z",
       "lastOutputAt": "2026-12-24T17:29:41.000Z",
       "lastMessages": [{ "at": "2026-12-24T17:21:50.000Z", "text": "Task 60 is approved; ..." }],
-      "sessionLog": "/Users/me/.ai-whisper/auto-runs/ar_.../mount-claude.log"
+      "sessionLog": "/Users/me/.ai-whisper/auto-runs/ar_.../mount-claude.log",
+      "screen": { "cols": 120, "rows": 40 }
     }
   ],
   "phases": [
@@ -157,6 +159,7 @@ The supervisor skill `ai-whisper-auto-run` (in `packages/cli/skills/`) tells a s
 | `lastOutputAt` | Modification time of the agent's session log, or `null` when the file is missing. It shows that the terminal drew something. It is not evidence of work: an idle agent's screen also repaints. |
 | `lastMessages` | The agent's newest messages, at most 3, newest first, each cut to 600 characters **(my call on both numbers)**. Entries of kind `message` only: no tool calls and no handback blocks. |
 | `sessionLog` | Absolute path of the file holding the agent's raw terminal output. The file is append-only raw terminal bytes. A consumer may read it, including only its tail. It is the single path inside a run's folder that this contract covers. `null` when the file does not exist. |
+| `screen` | `{ "cols": <number>, "rows": <number> }`: the size of the terminal the agent runs in, which is the size the bytes in `sessionLog` are drawn for. A consumer that renders those bytes must use this size. The value comes from the same definition the host uses to start the agent, not from a second copy of the numbers. Always present. |
 
 `phases`, newest first. Each phase's `turns` are newest first:
 
@@ -266,12 +269,14 @@ Where the waiter records are kept inside the run folder is the builder's choice.
 | 14 | Cutting the list down | one `--live` flag; `--live` and a time window | Both flags (operator's choice) | `--live` is the board's set. The window is for a person reading the list. |
 | 15 | Default window | none; 7 days for text and JSON; 7 days for text, all for JSON | 7 days for text, all for JSON (operator's choice) | Applying it to JSON too would silently hide runs from desmondos, which reads the full list with no flags. |
 | 16 | How supervisor sessions avoid the full list | rely on the text default; the skill names `--since 7d` explicitly | The skill names the flag (operator's choice) | A supervisor should never read the whole history, whichever output form it uses. |
+| 17 | Age of the current state | the consumer reads `show`'s history for every run; `list` carries `stateSince` | `list` carries it (operator left the call to the author) | The board shows "halted 9m ago" and "finished 3h ago" for every row and reads `show` only for the run that is open. |
+| 18 | Terminal size for a consumer that draws `sessionLog` | the consumer assumes 120 by 40; `show` reports it | `show` reports it (operator left the call to the author) | The bytes are garbled at any other size, and an assumed size breaks silently when whisper changes its own. |
 | 12 | Fixing the stall rule here | fix it now; leave it and add `quiet` | Leave it **(my call)** | It changes what `wait` returns to every supervisor. It deserves its own decision. |
 
 ## Acceptance criteria
 
-1. `whisper auto-run list --json` prints `schemaVersion` 1 and, for every run, the seven new fields after the existing ones, in the documented order.
-2. For a run that is `done`, `canceled` or `setup_failed`, the new fields are `null` except `worktreePresent` and `startedBy`.
+1. `whisper auto-run list --json` prints `schemaVersion` 1 and, for every run, the eight new fields after the existing ones, in the documented order.
+2. For a run that is `done`, `canceled` or `setup_failed`, the new fields are `null` except `worktreePresent`, `startedBy` and `stateSince`.
 3. For a running run with an open handoff to the implementer, `turn.agent` is the implementer's agent, `turn.role` is `implementer`, and `turn.round` and `turn.since` match that handoff.
 4. With no open handoff, `turn` is `null` and `quiet` is `false`. A handoff that failed without a handback, and one left unresolved by an ended phase run, do not count as open. A paused workflow has `quiet: false`.
 5. A running run whose turn holder's newest activity is older than the notice idle cap has `quiet: true`; with newer activity it has `quiet: false`. A record newly written to a subagent's transcript of the holder's session counts as activity. Setting `AI_WHISPER_NOTICE_IDLE_CAP_MS` moves the boundary.
@@ -306,6 +311,9 @@ Where the waiter records are kept inside the run folder is the builder's choice.
 34. `list --json` prints `filter` after `schemaVersion`, holding the values applied.
 35. Every instruction to list runs in the `ai-whisper-auto-run` skill reads `whisper auto-run list --since 7d`; no bare `whisper auto-run list` instruction remains in its `SKILL.md` or references; its `version` is bumped; `shakespii lint` and `shakespii test` pass on the skill directory.
 36. A run parked more than 7 days ago appears in `list --since 7d`.
+37. `stateSince` of a halted run is the time of its halt, of a parked run the time of its park, and of a `done` or `canceled` run the end time `--since` tests. After a halted run is resumed, `stateSince` is the time of that resume.
+38. Two `list --json` calls a minute apart on a run whose state did not change print the same `stateSince`. With a busy database it is `null`.
+39. `show --json` prints `agents[].screen` with the columns and rows the host starts the agent's terminal with, read from the same definition; a test fails if the two can differ.
 
 ## Verification
 
