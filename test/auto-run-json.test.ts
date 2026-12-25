@@ -703,7 +703,7 @@ describe("auto-run status facts", () => {
 		const opened = (): never => {
 			throw new Error("transcripts were opened");
 		};
-		const detail = readRunDetail(run, ended, { newest: opened, files: opened });
+		const detail = readRunDetail(run, ended, { newest: opened, files: opened, newestSubagent: opened });
 		expect(detail.view.state).toBe("done");
 		expect(detail.endTime).toBe(ago(0));
 	});

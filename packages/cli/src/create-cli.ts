@@ -65,6 +65,7 @@ import type { RunViewDeps } from "./auto-run/run-view.js";
 import { runAutoRunList, runAutoRunListJson, type ListFlags } from "./commands/auto-run/list.js";
 import { runAutoRunLog } from "./commands/auto-run/log.js";
 import { runAutoRunPark } from "./commands/auto-run/park.js";
+import { runAutoRunShow } from "./commands/auto-run/show.js";
 import {
 	formatAutoRunStart,
 	formatAutoRunStartJson,
@@ -120,6 +121,18 @@ function autoRunAction<Args extends unknown[]>(
 			console.error(error instanceof Error ? error.message : String(error));
 			process.exitCode = 1;
 		}
+	};
+}
+
+function runViewDeps(): RunViewDeps {
+	const reader = createStateReader();
+	return {
+		reader,
+		facts: reader,
+		nowMs: Date.now(),
+		isHostAlive: (host) => isHostAlive(host),
+		isWaiterAlive: defaultWaiterAlive,
+		noticeCapMs: parseNoticeCapMs(),
 	};
 }
 
@@ -990,19 +1003,29 @@ export function createCli(): Command {
 		.action(
 			autoRunAction((opts: JsonFlags & ListFlags) => {
 				checkJsonFlags(opts);
-				const reader = createStateReader();
-				const deps: RunViewDeps = {
-					reader,
-					facts: reader,
-					nowMs: Date.now(),
-					isHostAlive: (host) => isHostAlive(host),
-					isWaiterAlive: defaultWaiterAlive,
-					noticeCapMs: parseNoticeCapMs(),
-				};
+				const deps = runViewDeps();
 				console.log(
 					opts.json ? runAutoRunListJson(deps, opts, opts.pretty) : runAutoRunList(deps, opts),
 				);
 			}),
+		);
+
+	autoRun
+		.command("show")
+		.description("Show one run's agents, phases and history")
+		.argument("<run>", "Run id or name")
+		.option("--json", "Print machine-readable JSON instead of text")
+		.option("--pretty", "With --json, indent the JSON for reading")
+		.option("--turn <id>", "Print one turn's entries, newest first")
+		.option("--before <cursor>", "With --turn, the entries older than this cursor")
+		.option("--limit <n>", "With --turn, the number of entries (default 50, at most 500)")
+		.action(
+			autoRunAction(
+				(run: string, opts: JsonFlags & { turn?: string; before?: string; limit?: string }) => {
+					checkJsonFlags(opts);
+					console.log(runAutoRunShow({ ...opts, run, deps: runViewDeps() }));
+				},
+			),
 		);
 
 	autoRun

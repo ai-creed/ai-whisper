@@ -22,6 +22,8 @@ export interface ActivityLookup {
 	newest(runId: string, record: RunRecord, agent: AutoRunAgent): { at: string | null; known: boolean };
 	/** The run's session transcripts, one per session, ordered by copy name. */
 	files(runId: string, record: RunRecord, agent: AutoRunAgent): Array<{ name: string; path: string }>;
+	/** Newest subagent record of this agent in this run, read with no budget, so it is exact. */
+	newestSubagent(runId: string, record: RunRecord, agent: AutoRunAgent): string | null;
 }
 
 export const TAIL_BYTES = 1024 * 1024;
@@ -185,16 +187,32 @@ export function createActivityLookup(
 		return accepted;
 	}
 
+	function subagentFiles(
+		runId: string,
+		record: RunRecord,
+		agent: AutoRunAgent,
+		sessions: string[],
+	): string[] {
+		if (agent === "claude") return sessions.flatMap(claudeSubagentFiles);
+		return sessions.length > 0 ? codexChildren(runId, record, sessions) : [];
+	}
+
+	function sessionFiles(runId: string, record: RunRecord, agent: AutoRunAgent) {
+		const byName = new Map<string, string>();
+		for (const file of copiedSessions(runId, agent, intervalsOf(runId, record))) {
+			byName.set(path.basename(file), file);
+		}
+		for (const file of originals(runId, record, agent, "session")) {
+			byName.set(`${agent}-${path.basename(file)}`, file);
+		}
+		return [...byName.keys()].sort().map((name) => ({ name, path: byName.get(name)! }));
+	}
+
 	return {
 		newest(runId, record, agent) {
 			const found = originals(runId, record, agent, "session");
 			const sessions = found.length > 0 ? found : copiedSessions(runId, agent, intervalsOf(runId, record));
-			const subagents =
-				agent === "claude"
-					? sessions.flatMap(claudeSubagentFiles)
-					: agent === "codex" && sessions.length > 0
-						? codexChildren(runId, record, sessions)
-						: [];
+			const subagents = subagentFiles(runId, record, agent, sessions);
 			const times = [
 				...sessions.map((file) => newestInTail(file, TAIL_BYTES, entryTime(agent))),
 				...subagents.map((file) => newestInTail(file, SUBAGENT_TAIL_BYTES, recordTime)),
@@ -204,15 +222,22 @@ export function createActivityLookup(
 			return { at: ms === null ? null : new Date(ms).toISOString(), known: true };
 		},
 
-		files(runId, record, agent) {
-			const byName = new Map<string, string>();
-			for (const file of copiedSessions(runId, agent, intervalsOf(runId, record))) {
-				byName.set(path.basename(file), file);
-			}
-			for (const file of originals(runId, record, agent, "session")) {
-				byName.set(`${agent}-${path.basename(file)}`, file);
-			}
-			return [...byName.keys()].sort().map((name) => ({ name, path: byName.get(name)! }));
+		files: sessionFiles,
+
+		newestSubagent(runId, record, agent) {
+			const sessions = sessionFiles(runId, record, agent).map((file) => file.path);
+			const times = subagentFiles(runId, record, agent, sessions).map((file) => {
+				try {
+					const tail = tailLines(file, SUBAGENT_TAIL_BYTES);
+					const ms = recordTime(tail.lines);
+					if (ms !== null || tail.fromStart) return ms;
+					return recordTime(tailLines(file, Number.POSITIVE_INFINITY).lines);
+				} catch {
+					return null;
+				}
+			});
+			const ms = latest(times.filter((time): time is number => time !== null));
+			return ms === null ? null : new Date(ms).toISOString();
 		},
 	};
 }
