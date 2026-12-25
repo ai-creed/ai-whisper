@@ -210,8 +210,7 @@ export function createActivityLookup(
 
 	return {
 		newest(runId, record, agent) {
-			const found = originals(runId, record, agent, "session");
-			const sessions = found.length > 0 ? found : copiedSessions(runId, agent, intervalsOf(runId, record));
+			const sessions = sessionFiles(runId, record, agent).map((file) => file.path);
 			const subagents = subagentFiles(runId, record, agent, sessions);
 			const times = [
 				...sessions.map((file) => newestInTail(file, TAIL_BYTES, entryTime(agent))),

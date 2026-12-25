@@ -227,6 +227,17 @@ describe("copies", () => {
 		expect(newest("codex")).toEqual(found(6));
 	});
 
+	it("counts a session left only as a copy beside another session's original", () => {
+		claude("a", [claudeUser(1), claudeSays(4)]);
+		copy("claude-b.jsonl", [claudeUser(5), claudeSays(9)]);
+		codex("main", 3);
+		copy("codex-rollout-second.jsonl", [codexMeta(5, { id: "second" }), codexSays(7)]);
+		expect(newest("claude")).toEqual(found(9));
+		expect(newest("codex")).toEqual(found(7));
+		codex("sub", 11, child("sub", "second"));
+		expect(newest("codex")).toEqual(found(11));
+	});
+
 	it("prefers the original over its copy", () => {
 		claude("a", [claudeUser(1), claudeSays(5)]);
 		copy("claude-a.jsonl", [claudeUser(1), claudeSays(3)]);

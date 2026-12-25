@@ -455,6 +455,28 @@ describe("show agents", () => {
 		expect(show().agents[0]!.lastEntryAt).toBe(at(25));
 	});
 
+	it("a newer session left only as a copy counts for the run, its agent and quiet, beside an older original", () => {
+		event("host_started", 0);
+		event("workflow_started", 1);
+		claude([says(5, "older session")]);
+		write(path.join(runDir(RUN_ID), "transcripts", "claude-s2.jsonl"), [
+			says(20, "newer session"),
+		]);
+		const shown = show({
+			nowMs: START + 30 * 60_000,
+			facts: {
+				readWorkflowStrict: () => workflow,
+				readWorkflowFacts: () => ({
+					openTurn: { agent: "claude", round: 1, since: at(2) },
+					lastHandbackAt: {},
+				}),
+				readWorkflowHistoryStrict: () => history,
+			},
+		});
+		expect(shown.agents[0]!.lastEntryAt).toBe(at(20));
+		expect([shown.run.lastEntryAt, shown.run.quiet]).toEqual([at(20), false]);
+	});
+
 	it("a handback counts as the agent's activity", () => {
 		event("host_started", 0);
 		claude([says(3, "working")]);
