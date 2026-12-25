@@ -163,7 +163,9 @@ read, a newer entry may be in it. That agent's newest activity is then unknown
 and whisper never reports an older time in its place: `lastEntryAt` is `null`,
 and so is `quiet` while that agent holds the turn, unless the turn itself is
 younger than the idle cap (then `quiet` is `false`). In `show`, only that agent's
-`lastEntryAt` is `null`. A transcript that does not exist is not unreadable.
+`lastEntryAt` is `null`; its `lastMessages` and the items' `entryCount` hold only
+what could be read, so they may be incomplete. A transcript that does not exist
+is not unreadable.
 
 Codex keeps the sessions of all projects in one place. An unreadable Codex
 session that was written while a run was live makes that run's Codex activity
@@ -395,8 +397,12 @@ reversed, entries with equal times included.
 `history` is newest first: one item for each halt, resume, restart, park and
 usage-limit change. A halt that a restart makes on its own way to resuming the
 workflow is not listed, and neither is that resume; the `restart` item stands
-for both. In the same way `limit_resumed` stands for the resume the run's host
-makes when a usage limit resets.
+for both.
+
+`limit_resumed` marks the end of a usage-limit wait. When the run's host resumed
+the workflow, the item stands for that resume, which is not listed again. When
+someone else had already resumed the workflow, or had paused it before the wait,
+the host resumes nothing, and their resume is an item of its own.
 
 A workflow resumed outside auto-run, with `whisper workflow resume` or from the
 dashboard, is an `operator_resume` with a `null` `origin`, also when the resume

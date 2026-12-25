@@ -164,7 +164,11 @@ function runEventEntry(event: RunEvent): TimelineEntry | null {
 			);
 		}
 		case "limit_resumed":
-			return plain("resumed after limit reset");
+			return plain(
+				event.by === "external"
+					? "limit wait ended: the workflow was already running"
+					: "resumed after limit reset",
+			);
 		case "limit_wait_expired":
 			return plain("limit wait expired after 24 hours");
 		case "limit_wait_abandoned":

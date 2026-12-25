@@ -236,6 +236,17 @@ describe("timeline rendering", () => {
 		);
 	});
 
+	it("a limit wait that ended without a resume of the host's own does not claim one", () => {
+		const entries = runEventEntries([
+			{ at: at("10:00:00"), type: "limit_resumed", agent: "claude" },
+			{ at: at("11:00:00"), type: "limit_resumed", agent: "claude", by: "external" },
+		]);
+		expect(entries.map((entry) => entry.text)).toEqual([
+			"resumed after limit reset",
+			"limit wait ended: the workflow was already running",
+		]);
+	});
+
 	it("workflowEntries marks handoff, request, handback and phase-start entries", () => {
 		const history = emptyHistory({
 			lifecycle: [{ at: at("10:00:00"), name: "created", reason: null, key: null }],

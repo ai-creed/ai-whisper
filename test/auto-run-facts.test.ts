@@ -293,6 +293,18 @@ describe("stateSince", () => {
 			},
 			min(20),
 		],
+		[
+			"a limit wait that ended with the workflow already running",
+			{
+				events: [
+					event(110, "limit_wait", { workflowWas: "running" }),
+					event(20, "limit_resumed", { by: "external" }),
+				],
+				resumes: [resume(109, 110)],
+				seen: [],
+			},
+			min(20),
+		],
 	])("running since: %s", (_n, { events, resumes, seen }, expected) => {
 		const polled = [...events, ...seen].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 		for (const o of [observation({ events }), observation({ events: polled })]) {
