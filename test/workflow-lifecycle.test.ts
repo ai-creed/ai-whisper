@@ -516,6 +516,38 @@ describe("workflow lifecycle (halt/resume/cancel)", () => {
 		expect(resumed).toEqual([{ workflowId, phaseIndex: 0 }]);
 	});
 
+	it("workflow.resumed carries the message supplied with the resume, from a halt and from a pause, and no field without one", () => {
+		const { broker, workflowId } = setup();
+		const emitted: unknown[] = [];
+		broker.events.on("workflow.resumed", (e) => emitted.push(e));
+		const stop = {
+			halted: (now: string) =>
+				broker.control.haltWorkflow({ workflowId, reason: "stuck", now }),
+			paused: (now: string) => broker.control.pauseWorkflow({ workflowId, now }),
+		};
+		let minute = 10;
+		const next = () => `2026-04-21T00:${minute++}:00Z`;
+		for (const status of ["halted", "paused"] as const) {
+			for (const message of ["Use the second option.", undefined, "  \n"]) {
+				stop[status](next());
+				broker.control.resumeWorkflow({
+					workflowId,
+					now: next(),
+					...(message === undefined ? {} : { message }),
+				});
+			}
+		}
+		const bare = { workflowId, phaseIndex: 0 };
+		const withMessage = { ...bare, message: "Use the second option." };
+		const expected = [withMessage, bare, bare, withMessage, bare, bare];
+		expect(emitted).toEqual(expected);
+		expect(
+			listWorkflowEventsAfter(broker.db, { collabId: "collab_c1", afterId: 0 })
+				.filter((row) => row.eventName === "workflow.resumed")
+				.map((row) => row.payload),
+		).toEqual(expected);
+	});
+
 	it("cancelWorkflow sets status=canceled, closes open phase run, abandons chain, and emits workflow.canceled", () => {
 		const { broker, workflowId, chainId } = setupWithPhase();
 		const phaseRuns = broker.control.getWorkflowPhaseRuns(workflowId);

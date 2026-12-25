@@ -189,7 +189,7 @@ function snapshot(root: string): Array<[string, string, number]> {
 		});
 }
 
-describe("stateSince of a run the broker resumed", () => {
+describe("a run the broker resumed", () => {
 	const halt = (minutes: number) =>
 		broker!.control.haltWorkflow({
 			workflowId,
@@ -198,8 +198,12 @@ describe("stateSince of a run the broker resumed", () => {
 		});
 	const pause = (minutes: number) =>
 		broker!.control.pauseWorkflow({ workflowId, now: at(minutes) });
-	const resume = (minutes: number) =>
-		broker!.control.resumeWorkflow({ workflowId, now: at(minutes) });
+	const resume = (minutes: number, message?: string) =>
+		broker!.control.resumeWorkflow({
+			workflowId,
+			now: at(minutes),
+			...(message === undefined ? {} : { message }),
+		});
 	const recoveryHalt = (minutes: number) =>
 		broker!.control.haltWorkflowForRecovery({
 			workflowId,
@@ -208,13 +212,59 @@ describe("stateSince of a run the broker resumed", () => {
 		});
 	/** The host's next poll. */
 	const poll = (minutes: number, status: string) =>
-		event("workflow_status", minutes, { status, statusAt: at(minutes) });
+		event("workflow_status", minutes, {
+			status,
+			statusAt: at(minutes),
+			haltReason: status === "halted" ? "escalated" : null,
+		});
 	const expectRunningSince = async (minutes: number) => {
 		const [run] = await listed();
 		expect([run!.state, run!.stateSince]).toEqual(["running", at(minutes)]);
 	};
 
-	it("is the resume's own time, whatever the host saw of it", async () => {
+	it("show lists each resume once, with the message it was given", async () => {
+		halt(5);
+		poll(5, "halted");
+		resume(6, "Use the second option.");
+		pause(8);
+		resume(9);
+		halt(11);
+		poll(11, "halted");
+		resume(12, "In scope.");
+		event("judgement_resume", 12.01, {
+			reason: "in scope",
+			message: "In scope.",
+			origin: "o1",
+		});
+		const { run, history } = JSON.parse(
+			await runCli("show", "topic", "--json"),
+		) as {
+			run: { operatorResumes: number };
+			history: Array<Record<string, unknown>>;
+		};
+		expect(history).toEqual([
+			{
+				kind: "judgement_resume",
+				at: at(12.01),
+				reason: "in scope",
+				message: "In scope.",
+				number: 1,
+				origin: "o1",
+			},
+			{ kind: "halt", at: at(11), reason: "escalated" },
+			{ kind: "operator_resume", at: at(9), message: null, origin: null },
+			{
+				kind: "operator_resume",
+				at: at(6),
+				message: "Use the second option.",
+				origin: null,
+			},
+			{ kind: "halt", at: at(5), reason: "escalated" },
+		]);
+		expect(run.operatorResumes).toBe(0);
+	});
+
+	it("stateSince is the resume's own time, whatever the host saw of it", async () => {
 		await expectRunningSince(1);
 		halt(5);
 		resume(10);
@@ -241,7 +291,7 @@ describe("stateSince of a run the broker resumed", () => {
 		await expectRunningSince(30);
 	});
 
-	it("is moved by a halt that ended a pause, and not by a restart's own halt and resume", async () => {
+	it("stateSince is moved by a halt that ended a pause, and not by a restart's own halt and resume", async () => {
 		beginPhase(2);
 		pause(5);
 		recoveryHalt(7);

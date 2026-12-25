@@ -195,7 +195,7 @@ For a run whose agents' original transcripts are gone, `show` reads the copies k
 |--------|--------------|
 | `halt` | `reason` (the workflow's halt reason) |
 | `judgement_resume` | `reason`, `message`, `number` (1-based), `origin` |
-| `operator_resume` | `message`, `origin` |
+| `operator_resume` | `message` (a string, or `null` for a resume made outside auto-run without one), `origin` |
 | `restart` | `origin` |
 | `parked` | `reason`, `origin` |
 | `limit_wait` | none |
@@ -307,7 +307,7 @@ Where the waiter records are kept inside the run folder is the builder's choice.
 18. `agents[].alive` is `false` for an agent named by an `agent_exited` event after the latest `pair_bound`, for both agents when the host is dead, and for both before any `pair_bound`.
 19. `agents[].sessionLog` is an absolute path to an existing file, or `null`.
 20. Every entry of the run's timeline is counted in exactly one item's `entryCount`, the `ai-whisper` items included, also for a run with no phase and for a run whose original transcripts are gone. Each item's entries are one unbroken range of the ordered timeline. For a timeline that has, at one timestamp and in this order, a `phase started` entry, a handoff's header and request, and a message of the receiving agent, followed later by another message and the handback: the `phase started` entry is in the `ai-whisper` item before the turn, and the other five entries are in the turn.
-21. `history` lists every halt that `whisper auto-run log` shows, except a restart's own recovery halt, each with its reason, and every resume with its message.
+21. `history` lists every halt that `whisper auto-run log` shows, except a restart's own recovery halt, each with its reason, and every resume with its message. A resume made outside auto-run is an `operator_resume` with `origin` `null`, and its `message` is `null` when none was given.
 22. `show <run> --turn <id> --json` returns that turn's entries newest first; following `nextCursor` until it is `null` returns each entry exactly once, and the total equals `entryCount`.
 23. `--limit 0`, `--limit 501`, `--limit` or `--before` without `--turn`, an unknown turn id, a cursor the run did not produce and an unknown run each exit 1 with a message on standard error and empty standard output.
 24. A turn's `id` is the same on two calls made before and after further entries are written to the run.

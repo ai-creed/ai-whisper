@@ -98,7 +98,7 @@ Each run has these fields:
 | `createdAt` | string | When the run was started, as an ISO 8601 timestamp. |
 | `restarts` | number | How many times the run was restarted. |
 | `judgementResumes` | number | How many times the run was resumed by a supervisor's judgement. |
-| `operatorResumes` | number | How many times the operator resumed the run. |
+| `operatorResumes` | number | How many times the operator resumed the run with `whisper auto-run resume`. |
 | `maxJudgementResumes` | number | The run's cap on judgement resumes. |
 | `lastEntryAt` | string or null | Time of the newest activity of either agent (entries of any kind the agent wrote, handbacks included, and subagent records), as ISO 8601. `null` when there is none yet, or when an agent's newest activity cannot be told: `list` reads only the end of each transcript, and see "Unreadable transcripts". |
 | `turn` | object or null | The open turn: `{ "agent": "claude", "role": "implementer", "round": 1, "since": "<ISO time>" }`. `null` when no handoff is open. |
@@ -392,21 +392,27 @@ reversed, entries with equal times included.
 
 ### History
 
-`history` is newest first: one item for each halt, restart, park and
-usage-limit change, and for each resume made with `whisper auto-run resume`
-(`judgement_resume` and `operator_resume`). A workflow resumed with
-`whisper workflow resume` or from the dashboard has no `history` item, although
-`whisper auto-run log` prints `workflow resumed` for it; the resume is seen in
-`run.state` and `run.stateSince`. So a `halt` with no later resume item does not
-mean the run is still halted. A halt that a restart makes on its own way to
-resuming the workflow is not listed; the `restart` item stands for it. Each item
-has `kind` and `at`, and by kind:
+`history` is newest first: one item for each halt, resume, restart, park and
+usage-limit change. A halt that a restart makes on its own way to resuming the
+workflow is not listed, and neither is that resume; the `restart` item stands
+for both. In the same way `limit_resumed` stands for the resume the run's host
+makes when a usage limit resets.
+
+A workflow resumed outside auto-run, with `whisper workflow resume` or from the
+dashboard, is an `operator_resume` with a `null` `origin`, also when the resume
+ended a pause. Its `message` is the one given with the resume, or `null` when
+none was given or when an earlier whisper version recorded the resume without
+it. `run.operatorResumes` counts only the resumes made with
+`whisper auto-run resume`, so `history` can hold more `operator_resume` items
+than that number.
+
+Each item has `kind` and `at`, and by kind:
 
 | `kind` | Extra fields |
 |--------|--------------|
 | `halt` | `reason` (the workflow's halt reason, or `null`) |
 | `judgement_resume` | `reason`, `message`, `number` (counted from 1), `origin` |
-| `operator_resume` | `message`, `origin` |
+| `operator_resume` | `message` (a string, or `null`), `origin` |
 | `restart` | `origin` |
 | `parked` | `reason`, `origin` |
 | `limit_wait` | none |

@@ -36,7 +36,8 @@ export type BrokerEventMap = {
 	"workflow.halted": { workflowId: string; reason: string };
 	"workflow.canceled": { workflowId: string; reason: string };
 	"workflow.done": { workflowId: string };
-	"workflow.resumed": { workflowId: string; phaseIndex: number };
+	/** `message` is the note supplied with the resume, when there was one. */
+	"workflow.resumed": { workflowId: string; phaseIndex: number; message?: string };
 	"workflow.paused": { workflowId: string };
 };
 

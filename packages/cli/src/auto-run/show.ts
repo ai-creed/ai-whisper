@@ -45,7 +45,7 @@ export type HistoryItem =
 	| {
 			kind: "operator_resume";
 			at: string;
-			message: string;
+			message: string | null;
 			origin: string | null;
 	  }
 	| { kind: "restart"; at: string; origin: string | null }
@@ -133,6 +133,45 @@ function textOf(value: unknown): string {
 	return typeof value === "string" ? value : "";
 }
 
+/**
+ * The resumes no event of the run accounts for. The broker records auto-run's own resumes too, each
+ * just before the run's event for it, so every such event claims the newest record up to its time.
+ */
+function outsideResumes(
+	events: RunEvent[],
+	lifecycle: LifecycleRow[],
+): LifecycleRow[] {
+	const left = lifecycle.filter((row) => row.name === "resumed");
+	const claim = (event: RunEvent, since?: RunEvent): void => {
+		const row = left
+			.filter(({ at }) => Date.parse(at) <= Date.parse(event.at))
+			.at(-1);
+		if (!row) return;
+		if (since && Date.parse(row.at) < Date.parse(since.at)) return;
+		left.splice(left.indexOf(row), 1);
+	};
+	let restart: RunEvent | undefined;
+	let limitWait: RunEvent | undefined;
+	for (const event of events) {
+		if (event.type === "restart") restart = event;
+		else if (event.type === "limit_wait") limitWait = event;
+		else if (
+			event.type === "judgement_resume" ||
+			event.type === "operator_resume"
+		)
+			claim(event);
+		else if (event.type === "restart_resumed") claim(event, restart);
+		else if (
+			event.type === "limit_resumed" &&
+			// In both cases the host resumed nothing: someone else already had, or the pause was theirs.
+			event.by !== "external" &&
+			limitWait?.workflowWas !== "paused"
+		)
+			claim(event, limitWait);
+	}
+	return left;
+}
+
 /** Newest first. */
 export function buildHistory(
 	events: RunEvent[],
@@ -143,6 +182,14 @@ export function buildHistory(
 		if (row.name === "halted" && !isRecoveryHalt(row, events)) {
 			items.push({ kind: "halt", at: row.at, reason: row.reason });
 		}
+	}
+	for (const { at, message } of outsideResumes(events, lifecycle)) {
+		items.push({
+			kind: "operator_resume",
+			at,
+			message: message ?? null,
+			origin: null,
+		});
 	}
 	let judgements = 0;
 	for (const event of events) {

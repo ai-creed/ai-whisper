@@ -584,6 +584,84 @@ describe("show history", () => {
 		).toEqual(["owner says yes", "carry on"]);
 	});
 
+	const resumed = (minutes: number, message?: string): LifecycleRow => ({
+		at: at(minutes),
+		name: "resumed",
+		reason: null,
+		key: null,
+		...(message === undefined ? {} : { message }),
+	});
+
+	it("a resume made outside auto-run is an operator_resume without an origin", () => {
+		history.lifecycle = [
+			halted(1, "A"),
+			resumed(5, "from the dashboard"),
+			halted(10, "B"),
+			resumed(15),
+		];
+		expect(show().history).toEqual([
+			{ kind: "operator_resume", at: at(15), message: null, origin: null },
+			{ kind: "halt", at: at(10), reason: "B" },
+			{
+				kind: "operator_resume",
+				at: at(5),
+				message: "from the dashboard",
+				origin: null,
+			},
+			{ kind: "halt", at: at(1), reason: "A" },
+		]);
+		expect(show().run.operatorResumes).toBe(0);
+	});
+
+	it("a resume auto-run made is listed once, by its own event", () => {
+		history.lifecycle = [
+			resumed(4.99, "m1"),
+			resumed(9.99, "m2"),
+			halted(21, "pair lost"),
+			resumed(21.99),
+			resumed(29.99),
+			// The operator ends a limit wait with auto-run, and another one directly.
+			resumed(41, "m3"),
+			resumed(51, "direct"),
+			// The host resumes nothing after a wait on a workflow that was already paused.
+			resumed(58, "direct too"),
+		];
+		event("judgement_resume", 5, { reason: "r", message: "m1" });
+		event("operator_resume", 10, { message: "m2", origin: "o" });
+		restart(20);
+		event("restart_resumed", 22, { workflowId: "w1" });
+		event("limit_wait", 28, { agent: "claude", workflowWas: "running" });
+		event("limit_resumed", 30, { agent: "claude" });
+		event("limit_wait", 40, { agent: "claude", workflowWas: "running" });
+		event("operator_resume", 41.01, { message: "m3", origin: "o" });
+		event("limit_resumed", 42, { agent: "claude", by: "external" });
+		event("limit_wait", 50, { agent: "claude", workflowWas: "halted" });
+		event("limit_resumed", 52, { agent: "claude", by: "external" });
+		event("limit_wait", 57, { agent: "claude", workflowWas: "paused" });
+		event("limit_resumed", 59, { agent: "claude" });
+		const resumes = show().history.filter((h) => h.kind.endsWith("_resume"));
+		expect(resumes.map((h) => [h.kind, h.at, h.message, h.origin])).toEqual([
+			["operator_resume", at(58), "direct too", null],
+			["operator_resume", at(51), "direct", null],
+			["operator_resume", at(41.01), "m3", "o"],
+			["operator_resume", at(10), "m2", "o"],
+			["judgement_resume", at(5), "m1", null],
+		]);
+		expect(show().run.operatorResumes).toBe(2);
+	});
+
+	it("a halt and a resume of one time are in the reverse of the order the log prints", () => {
+		history.lifecycle = [resumed(5, "go"), halted(5, "A")];
+		expect(show().history.map((h) => h.kind)).toEqual([
+			"operator_resume",
+			"halt",
+		]);
+		const log = renderTimeline(workflowEntries(record, history), []);
+		expect(log.indexOf("] halted")).toBeLessThan(
+			log.indexOf("] workflow resumed"),
+		);
+	});
+
 	it("a recovery halt whose host died before restart_resumed is not listed, nor after the retry", () => {
 		history.lifecycle = [halted(11, "pair lost")];
 		restart(10);

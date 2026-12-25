@@ -1511,6 +1511,19 @@ export function createWorkflowControl(deps: WorkflowControlDeps) {
 		maybeCaptureQuiesceSnapshot({ workflowId: input.workflowId, now: input.now });
 	}
 
+	function recordResumed(workflow: WorkflowRecord, now: string, message?: string): void {
+		emitAndRecord(
+			workflow.collabId,
+			"workflow.resumed",
+			{
+				workflowId: workflow.workflowId,
+				phaseIndex: workflow.currentPhaseIndex,
+				...(message?.trim() ? { message } : {}),
+			},
+			now,
+		);
+	}
+
 	// Halted → running resume: flips status and captures a one-shot resume-seed
 	// marker (spec §1) before the status flip clears halt_reason.
 	function resumeHaltedWorkflow(
@@ -1560,12 +1573,7 @@ export function createWorkflowControl(deps: WorkflowControlDeps) {
 		});
 		tx.immediate();
 
-		emitAndRecord(
-			workflow.collabId,
-			"workflow.resumed",
-			{ workflowId: workflow.workflowId, phaseIndex: workflow.currentPhaseIndex },
-			now,
-		);
+		recordResumed(workflow, now, message);
 	}
 
 	/**
@@ -1691,12 +1699,7 @@ export function createWorkflowControl(deps: WorkflowControlDeps) {
 		});
 		tx.immediate();
 
-		emitAndRecord(
-			workflow.collabId,
-			"workflow.resumed",
-			{ workflowId: input.workflowId, phaseIndex: workflow.currentPhaseIndex },
-			input.now,
-		);
+		recordResumed(workflow, input.now, input.message);
 	}
 
 	function cancelWorkflow(input: { workflowId: string; now: string }): void {

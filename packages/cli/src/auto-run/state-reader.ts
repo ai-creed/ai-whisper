@@ -76,6 +76,8 @@ export interface LifecycleRow {
 	reason: string | null;
 	/** The identity of a halt (`run:<phaseRunId>` or `at:<time>`); null for every other row. */
 	key: string | null;
+	/** Only on a `resumed` row, and only when the resume was given one. */
+	message?: string;
 }
 
 export interface WorkflowHistory {
@@ -128,7 +130,7 @@ export interface RunFactsReader {
 export interface LifecycleSources {
 	workflow: WorkflowHistory["workflow"];
 	/** Source 1: the workflow's outbox rows, oldest first. */
-	outbox: Array<{ eventName: string; at: string }>;
+	outbox: Array<{ eventName: string; at: string; message?: string }>;
 	/** Source 2: the run's events; only `workflow_status` events are used. */
 	runEvents: RunEvent[];
 	/** Source 3: phase runs that ended escalated, with their chain's terminal reason. */
@@ -155,7 +157,9 @@ export function buildLifecycle(sources: LifecycleSources): LifecycleRow[] {
 	const fromOutbox: LifecycleRow[] = [];
 	for (const row of sources.outbox) {
 		const name = OUTBOX_NAMES[row.eventName];
-		if (name) fromOutbox.push({ at: row.at, name, reason: null, key: null });
+		if (!name) continue;
+		const message = name === "resumed" && row.message ? { message: row.message } : {};
+		fromOutbox.push({ at: row.at, name, reason: null, key: null, ...message });
 	}
 
 	const halts = new Map<string, LifecycleRow>();
@@ -231,15 +235,17 @@ function readOutbox(
 			"SELECT event_name, payload_json, created_at FROM workflow_event_outbox WHERE collab_id = ? ORDER BY id",
 		)
 		.all(collabId) as Array<{ event_name: string; payload_json: string; created_at: string }>;
-	return rows
-		.filter((row) => {
-			try {
-				return (JSON.parse(row.payload_json) as { workflowId?: unknown }).workflowId === workflowId;
-			} catch {
-				return false;
-			}
-		})
-		.map((row) => ({ eventName: row.event_name, at: row.created_at }));
+	return rows.flatMap((row) => {
+		let payload: { workflowId?: unknown; message?: unknown };
+		try {
+			payload = JSON.parse(row.payload_json) as typeof payload;
+		} catch {
+			return [];
+		}
+		if (payload.workflowId !== workflowId) return [];
+		const message = typeof payload.message === "string" ? { message: payload.message } : {};
+		return [{ eventName: row.event_name, at: row.created_at, ...message }];
+	});
 }
 
 /** The outbox carries no halts: an attempt that ended escalated after the pause is what shows one. */
