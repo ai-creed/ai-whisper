@@ -795,6 +795,23 @@ const seedDeadWaiter = () =>
 		at: at(1),
 	});
 
+/** A plan of three tasks: the first is complete and the second has been started. */
+function seedProgress(): void {
+	const ledger = path.join(
+		worktree,
+		".ai-whisper/plan-execution/p/progress.md",
+	);
+	mkdirSync(path.dirname(ledger), { recursive: true });
+	writeFileSync(
+		ledger,
+		"# Plan-execution ledger — plan: plan.md\nTask 1: complete (abc)\nTask 2: base abc\n",
+	);
+	writeFileSync(
+		path.join(worktree, "plan.md"),
+		"### Task 1: a\n### Task 2: b\n### Task 3: c\n",
+	);
+}
+
 const busy = () => {
 	throw Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" });
 };
@@ -849,13 +866,7 @@ describe("show failures and side effects", () => {
 			seedTimeline();
 			event("workflow_started", 1);
 			workflow = { ...workflow, updatedAt: at(50) };
-			const ledger = path.join(
-				worktree,
-				".ai-whisper/plan-execution/p/progress.md",
-			);
-			mkdirSync(path.dirname(ledger), { recursive: true });
-			writeFileSync(ledger, "# Plan-execution ledger — plan: plan.md\n");
-			writeFileSync(path.join(worktree, "plan.md"), "### Task 1: one\n");
+			seedProgress();
 			const facts: RunViewDeps["facts"] = {
 				readWorkflowStrict: () => workflow,
 				readWorkflowFacts: () =>
@@ -894,19 +905,113 @@ describe("show failures and side effects", () => {
 		expect(existsSync(path.join(runDir(RUN_ID), "transcripts"))).toBe(false);
 	});
 
+	const textOf = (over: Partial<RunViewDeps> = {}) =>
+		runAutoRunShow({ run: "topic", deps: deps(over) });
+
 	it("show without --json prints the same facts as text", () => {
 		seedTimeline();
-		const text = runAutoRunShow({ run: "topic", deps: deps() });
-		for (const part of [
-			"topic",
-			"claude",
-			"codex",
-			"writing-plans",
-			"plan-execution",
-			"go on",
-		]) {
-			expect(text).toContain(part);
-		}
+		event("workflow_started", 1);
+		event("agent_exited", 42, { agent: "codex" });
+		event("parked", 45, { reason: "needs a decision", origin: "o2" });
+		record = { ...record, startedBy: { origin: "o3" } };
+		writeRunRecord(record);
+		history.phaseRuns[0]!.outcome = "approved";
+		history.lifecycle = [
+			{ at: at(28), name: "halted", reason: "escalated", key: "at:h" },
+		];
+		for (const agent of ["claude", "codex"])
+			write(path.join(runDir(RUN_ID), `mount-${agent}.log`), ["screen"]);
+		writeWaiter(RUN_ID, {
+			pid: 4242,
+			startTime: "s",
+			origin: "o4",
+			at: at(41),
+		});
+		seedProgress();
+		const over: Partial<RunViewDeps> = {
+			nowMs: START + 46 * 60_000,
+			isWaiterAlive: () => true,
+			facts: {
+				readWorkflowStrict: () => workflow,
+				readWorkflowFacts: () =>
+					workflowFacts({
+						openTurn: { agent: "codex", round: 1, since: at(20) },
+					}),
+				readWorkflowHistoryStrict: () => history,
+			},
+		};
+		const shown = show(over);
+		const text = textOf(over);
+
+		const missing: string[] = [];
+		const check = (value: unknown, where: string): void => {
+			if (value !== null && typeof value === "object") {
+				for (const [key, inner] of Object.entries(value))
+					check(inner, `${where}.${key}`);
+				return;
+			}
+			// Null and true or false are words of their own, checked line by line below.
+			if (typeof value !== "string" && typeof value !== "number") return;
+			const printed =
+				where === ".run.type" ? "sdd" : String(value).replace(/\s+/g, " ").trim();
+			if (!text.includes(printed)) missing.push(`${where} ${printed}`);
+		};
+		check({ ...shown, schemaVersion: null }, "");
+		expect(missing).toEqual([]);
+
+		expect(text.split("\n").slice(0, 16)).toEqual([
+			"topic  sdd  running  plan-execution r1",
+			`  id ${RUN_ID}`,
+			`  state since ${at(40)}`,
+			"  reason -",
+			"  repository /repo",
+			`  worktree ${worktree} (present)`,
+			"  branch feat/topic from abc",
+			`  created ${at(0)}, started by o3`,
+			"  restarts 0, judgement resumes 1 of 2, operator resumes 1",
+			`  last entry ${at(21)}`,
+			`  turn codex, reviewer, round 1, since ${at(20)}`,
+			"  quiet yes",
+			"  progress 1 of 3, now on task 2",
+			`  supervisor o4, since ${at(41)}`,
+			expect.stringMatching(/^claude {2}implementer {2}alive {2}last entry /),
+			expect.stringMatching(/^ {2}log /),
+		]);
+		expect(text).toContain(`codex  reviewer  not running, exited ${at(42)}  `);
+		expect(text).toMatch(/^ {4}t-h2 {2}codex reviewer r1 {2}/m);
+		expect(text).toContain(
+			`  ${at(40)}  judgement_resume 1  r — m\n  ${at(30)}  operator_resume by o1  go on\n  ${at(28)}  halt  escalated`,
+		);
+	});
+
+	it("text says unknown or none where the JSON has null or false", () => {
+		seedTimeline();
+		history.lifecycle = [
+			{ at: at(44), name: "resumed", reason: null, key: null },
+		];
+		rmSync(worktree, { recursive: true });
+		const text = textOf();
+		for (const line of [
+			`  worktree ${worktree} (missing)`,
+			`  created ${at(0)}, started by -`,
+			"  turn -",
+			"  quiet no",
+			"  progress -",
+			"  supervisor -",
+			"  log - (120x40)",
+			`  ${at(44)}  operator_resume`,
+		])
+			expect(text.split("\n")).toContain(line);
+
+		const locked = textOf({
+			facts: {
+				readWorkflowStrict: busy,
+				readWorkflowFacts: busy,
+				readWorkflowHistoryStrict: busy,
+			},
+		});
+		for (const line of ["  state since -", "  last entry -", "  quiet unknown"])
+			expect(locked.split("\n")).toContain(line);
 	});
 });
 

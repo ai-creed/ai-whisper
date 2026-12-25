@@ -1,6 +1,6 @@
 import { renderAutoRunJson } from "../../auto-run/json-output.js";
 import { workflowTypeLabel } from "../../auto-run/run-store.js";
-import type { RunViewDeps } from "../../auto-run/run-view.js";
+import type { RunView, RunViewDeps } from "../../auto-run/run-view.js";
 import {
 	buildShow,
 	buildTurnPage,
@@ -18,21 +18,40 @@ function historyText(item: HistoryItem): string {
 		"reason" in item ? item.reason : null,
 		"message" in item ? item.message : null,
 	].filter((part): part is string => !!part);
-	return `  ${item.at}  ${item.kind}${detail.length > 0 ? `  ${oneLine(detail.join(" — "))}` : ""}`;
+	const number = "number" in item ? ` ${item.number}` : "";
+	const by = "origin" in item && item.origin !== null ? ` by ${item.origin}` : "";
+	return `  ${item.at}  ${item.kind}${number}${by}${detail.length > 0 ? `  ${oneLine(detail.join(" — "))}` : ""}`;
+}
+
+function runLines(run: RunView): string[] {
+	const { turn, progress, supervisor, startedBy } = run;
+	const origin = (from: { origin: string | null }) => from.origin ?? "no origin";
+	return [
+		`${run.name}  ${workflowTypeLabel(run.type)}  ${run.state}  ${run.phase ?? "-"} r${run.round ?? "-"}`,
+		`  id ${run.id}`,
+		`  state since ${run.stateSince ?? "-"}`,
+		`  reason ${run.reason === null ? "-" : oneLine(run.reason)}`,
+		`  repository ${run.repoRoot}`,
+		`  worktree ${run.worktree} (${run.worktreePresent ? "present" : "missing"})`,
+		`  branch ${run.branch} from ${run.baseCommit}`,
+		`  created ${run.createdAt}, started by ${startedBy ? origin(startedBy) : "-"}`,
+		`  restarts ${run.restarts}, judgement resumes ${run.judgementResumes} of ${run.maxJudgementResumes}, operator resumes ${run.operatorResumes}`,
+		`  last entry ${run.lastEntryAt ?? "-"}`,
+		`  turn ${turn ? `${turn.agent}, ${turn.role}, round ${turn.round}, since ${turn.since}` : "-"}`,
+		`  quiet ${run.quiet === null ? "unknown" : run.quiet ? "yes" : "no"}`,
+		`  progress ${progress ? `${progress.done} of ${progress.total}${progress.current === null ? "" : `, now on task ${progress.current}`}` : "-"}`,
+		`  supervisor ${supervisor ? `${origin(supervisor)}, since ${supervisor.since}` : "-"}`,
+	];
 }
 
 function renderShow({ run, agents, phases, history }: ShowData): string {
-	const lines = [
-		`${run.name}  ${workflowTypeLabel(run.type)}  ${run.state}  ${run.phase ?? "-"} r${run.round ?? "-"}`,
-	];
+	const lines = runLines(run);
 	for (const agent of agents) {
+		const exited = agent.exitedAt === null ? "" : `, exited ${agent.exitedAt}`;
 		lines.push(
-			`${agent.agent}  ${agent.role}  ${agent.alive ? "alive" : "not running"}  last entry ${agent.lastEntryAt ?? "-"}  last output ${agent.lastOutputAt ?? "-"}`,
+			`${agent.agent}  ${agent.role}  ${agent.alive ? "alive" : "not running"}${exited}  last entry ${agent.lastEntryAt ?? "-"}  last output ${agent.lastOutputAt ?? "-"}`,
+			`  log ${agent.sessionLog ?? "-"} (${agent.screen.cols}x${agent.screen.rows})`,
 		);
-		if (agent.sessionLog)
-			lines.push(
-				`  log ${agent.sessionLog} (${agent.screen.cols}x${agent.screen.rows})`,
-			);
 		for (const message of agent.lastMessages)
 			lines.push(`  ${message.at}  ${oneLine(message.text)}`);
 	}
@@ -43,7 +62,7 @@ function renderShow({ run, agents, phases, history }: ShowData): string {
 		);
 		for (const turn of phase.turns) {
 			lines.push(
-				`    ${turn.id}  ${turn.agent}${turn.round === null ? "" : ` r${turn.round}`}  ${turn.startedAt} to ${turn.endedAt ?? "now"}  ${turn.entryCount} entries${turn.summary ? `  ${oneLine(turn.summary)}` : ""}`,
+				`    ${turn.id}  ${turn.agent}${turn.role === null ? "" : ` ${turn.role}`}${turn.round === null ? "" : ` r${turn.round}`}  ${turn.startedAt} to ${turn.endedAt ?? "now"}  ${turn.entryCount} entries${turn.summary ? `  ${oneLine(turn.summary)}` : ""}`,
 			);
 		}
 	}
