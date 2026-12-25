@@ -102,6 +102,15 @@ describe("ai-whisper-auto-run skill", () => {
 		expect(evals.match(/whisper auto-run list(?! --since 7d)/g) ?? []).toEqual([]);
 	});
 
+	it("every live-run list row quoted in the evals carries its live facts", () => {
+		const evals = readFileSync(join(skillDir, "evals", "evals.json"), "utf8");
+		const rows = evals.match(/`[\w-]+ {2}[\w-]+ {2}(?:starting|running|halted|parked|limit_wait|pair_lost|stalled) {2}[^`]*`/g) ?? [];
+		expect(rows.length).toBeGreaterThanOrEqual(2);
+		for (const row of rows) {
+			expect(row).toMatch(/ {2}\d+[smhd](?: · \d+\/\d+)?(?: · (?:claude|codex)'s turn)? · last entry \d+[smhd] ago/);
+		}
+	});
+
 	it("version is 0.9.0 and the moved sections are reference files", () => {
 		expect(parseSkillVersion(text)).toBe("0.9.0");
 		for (const f of referenceFiles) {

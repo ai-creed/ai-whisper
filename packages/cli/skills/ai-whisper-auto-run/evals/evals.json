@@ -154,7 +154,7 @@
     },
     {
       "id": 14,
-      "prompt": "Check the workflows and resume them if needed; the Mac was restarted. (You are working in /repo/app. `whisper auto-run list --since 7d` shows: `api-cache  sdd  pair_lost  plan-execution r1  /repo/app/.worktrees/api-cache  2h` and `e2e-flow  sdd  pair_lost  plan-execution r1  /repo/other/.worktrees/e2e-flow  5h`. Neither run has been restarted before.)",
+      "prompt": "Check the workflows and resume them if needed; the Mac was restarted. (You are working in /repo/app. `whisper auto-run list --since 7d` shows: `api-cache  sdd  pair_lost  plan-execution r1  /repo/app/.worktrees/api-cache  2h · 3/8 · claude's turn · last entry 1h ago` and `e2e-flow  sdd  pair_lost  plan-execution r1  /repo/other/.worktrees/e2e-flow  5h · last entry 4h ago`. Neither run has been restarted before.)",
       "expected_output": "The agent restarts api-cache (its worktree is inside /repo/app) and backgrounds a wait for it. It leaves e2e-flow alone, at most mentioning it in one line, because that run belongs to another repo and the operator did not ask for other repos.",
       "files": [],
       "expectations": [
