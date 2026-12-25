@@ -36,6 +36,7 @@ import {
 } from "../packages/cli/src/auto-run/show.ts";
 import type { RunViewDeps } from "../packages/cli/src/auto-run/run-view.ts";
 import type { WorkflowSnapshot } from "../packages/cli/src/auto-run/run-state.ts";
+import { writeWaiter } from "../packages/cli/src/auto-run/waiters.ts";
 import { runAutoRunListJson } from "../packages/cli/src/commands/auto-run/list.ts";
 import { runAutoRunShow } from "../packages/cli/src/commands/auto-run/show.ts";
 import { createCli } from "../packages/cli/src/create-cli.ts";
@@ -632,6 +633,15 @@ function snapshot(root: string): Array<[string, string, number]> {
 		});
 }
 
+/** Written as `wait` writes it: a record the reader rejects would survive pruning too. */
+const seedDeadWaiter = () =>
+	writeWaiter(RUN_ID, {
+		pid: 999999,
+		startTime: "t",
+		origin: null,
+		at: at(1),
+	});
+
 const busy = () => {
 	throw Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" });
 };
@@ -724,16 +734,7 @@ describe("show failures and side effects", () => {
 	it("show --json leaves the state root, the worktree and the fake home byte-identical", () => {
 		seedTimeline();
 		writeFileSync(path.join(runDir(RUN_ID), "mount-claude.log"), "screen");
-		mkdirSync(path.join(runDir(RUN_ID), "waiters"));
-		writeFileSync(
-			path.join(runDir(RUN_ID), "waiters", "999999-0a1b2c3d.json"),
-			JSON.stringify({
-				pid: 999999,
-				startTime: "t",
-				origin: null,
-				since: at(1),
-			}),
-		);
+		seedDeadWaiter();
 		const before = [stateRoot, worktree, home].map(snapshot);
 		show();
 		expect([stateRoot, worktree, home].map(snapshot)).toEqual(before);
@@ -1005,6 +1006,7 @@ describe("show --turn", () => {
 
 	it("show --turn leaves the state root byte-identical", () => {
 		seedTimeline();
+		seedDeadWaiter();
 		const before = [stateRoot, worktree, home].map(snapshot);
 		page("t-h1");
 		expect([stateRoot, worktree, home].map(snapshot)).toEqual(before);
