@@ -105,9 +105,17 @@ export interface WorkflowHistoryReader {
 	readWorkflowHistory(workflowId: string, runEvents: RunEvent[]): WorkflowHistory | null;
 }
 
+export interface RecordedResume {
+	at: string;
+	/** When the pause it ended began; null when it ended a halt, as far as the database shows. */
+	pausedAt: string | null;
+}
+
 export interface WorkflowFacts {
 	openTurn: { agent: AutoRunAgent; round: number; since: string } | null;
 	lastHandbackAt: Partial<Record<AutoRunAgent, string>>;
+	/** Every resume the broker recorded, oldest first. */
+	resumes: RecordedResume[];
 }
 
 /** Every method throws when the database stays busy after one retry, and returns null for a missing row or file. */
@@ -210,6 +218,44 @@ export function buildLifecycle(sources: LifecycleSources): LifecycleRow[] {
 		.map((row, index) => ({ row, index }))
 		.sort((a, b) => timeOf(a.row.at) - timeOf(b.row.at) || a.index - b.index)
 		.map(({ row }) => row);
+}
+
+/** The workflow's outbox rows, oldest first. */
+function readOutbox(
+	db: Database.Database,
+	collabId: string,
+	workflowId: string,
+): LifecycleSources["outbox"] {
+	const rows = db
+		.prepare(
+			"SELECT event_name, payload_json, created_at FROM workflow_event_outbox WHERE collab_id = ? ORDER BY id",
+		)
+		.all(collabId) as Array<{ event_name: string; payload_json: string; created_at: string }>;
+	return rows
+		.filter((row) => {
+			try {
+				return (JSON.parse(row.payload_json) as { workflowId?: unknown }).workflowId === workflowId;
+			} catch {
+				return false;
+			}
+		})
+		.map((row) => ({ eventName: row.event_name, at: row.created_at }));
+}
+
+/** The outbox carries no halts: an attempt that ended escalated after the pause is what shows one. */
+function recordedResumes(
+	outbox: LifecycleSources["outbox"],
+	escalatedAt: string[],
+): RecordedResume[] {
+	return outbox.flatMap((row, index) => {
+		if (row.eventName !== "workflow.resumed") return [];
+		const previous = outbox[index - 1];
+		const pausedAt = previous?.eventName === "workflow.paused" ? previous.at : null;
+		const halted =
+			pausedAt !== null &&
+			escalatedAt.some((at) => timeOf(at) >= timeOf(pausedAt) && timeOf(at) <= timeOf(row.at));
+		return [{ at: row.at, pausedAt: halted ? null : pausedAt }];
+	});
 }
 
 const BUSY_RETRY_MS = 200;
@@ -425,8 +471,8 @@ export function createStateReader(
 		readWorkflowFacts(workflowId) {
 			return readStrict<WorkflowFacts | null>(null, (db) => {
 				const workflow = db
-					.prepare("SELECT status FROM workflows WHERE workflow_id = ?")
-					.get(workflowId) as { status: string } | undefined;
+					.prepare("SELECT status, collab_id FROM workflows WHERE workflow_id = ?")
+					.get(workflowId) as { status: string; collab_id: string } | undefined;
 				if (!workflow) return null;
 				const open =
 					workflow.status === "done" || workflow.status === "canceled"
@@ -451,6 +497,11 @@ export function createStateReader(
 						 GROUP BY target_agent`,
 					)
 					.all(workflowId) as Array<{ target_agent: string; at: string }>;
+				const escalated = db
+					.prepare(
+						"SELECT ended_at FROM workflow_phases WHERE workflow_id = ? AND outcome = 'escalated' AND ended_at IS NOT NULL",
+					)
+					.all(workflowId) as Array<{ ended_at: string }>;
 				return {
 					openTurn: open
 						? {
@@ -460,6 +511,10 @@ export function createStateReader(
 							}
 						: null,
 					lastHandbackAt: Object.fromEntries(handbacks.map((row) => [row.target_agent, row.at])),
+					resumes: recordedResumes(
+						readOutbox(db, workflow.collab_id, workflowId),
+						escalated.map((row) => row.ended_at),
+					),
 				};
 			});
 		},
@@ -510,26 +565,7 @@ export function createStateReader(
 					terminal_reason: string | null;
 				}>;
 
-				const outbox = (
-					db
-						.prepare(
-							"SELECT event_name, payload_json, created_at FROM workflow_event_outbox WHERE collab_id = ? ORDER BY id",
-						)
-						.all(row.collab_id) as Array<{
-						event_name: string;
-						payload_json: string;
-						created_at: string;
-					}>
-				)
-					.filter((entry) => {
-						try {
-							return (JSON.parse(entry.payload_json) as { workflowId?: unknown }).workflowId === workflowId;
-						} catch {
-							return false;
-						}
-					})
-					.map((entry) => ({ eventName: entry.event_name, at: entry.created_at }));
-
+				const outbox = readOutbox(db, row.collab_id, workflowId);
 				// The verdict comes from the handoff's own row, which is permanent. The evaluator
 				// diagnostics are swept after 30 days, so they are only a fallback for a handoff whose
 				// column is empty.

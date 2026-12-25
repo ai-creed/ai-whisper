@@ -46,7 +46,7 @@ import {
 import { runAutoRunLog } from "../packages/cli/src/commands/auto-run/log.ts";
 import { runAutoRunShow } from "../packages/cli/src/commands/auto-run/show.ts";
 import { createCli } from "../packages/cli/src/create-cli.ts";
-import { viewDeps } from "./helpers/auto-run-view-deps.ts";
+import { viewDeps, workflowFacts } from "./helpers/auto-run-view-deps.ts";
 
 const RUN_ID = "ar_20261129100000_a1b2c3";
 const START = Date.parse("2026-11-29T10:00:00.000Z");
@@ -154,7 +154,7 @@ function deps(over: Partial<RunViewDeps> = {}): RunViewDeps {
 		reader,
 		facts: {
 			readWorkflowStrict: () => workflow,
-			readWorkflowFacts: () => ({ openTurn: null, lastHandbackAt: {} }),
+			readWorkflowFacts: () => workflowFacts(),
 			readWorkflowHistoryStrict: () => history,
 		},
 		nowMs: NOW,
@@ -470,10 +470,10 @@ describe("show agents", () => {
 			nowMs: START + 30 * 60_000,
 			facts: {
 				readWorkflowStrict: () => workflow,
-				readWorkflowFacts: () => ({
-					openTurn: { agent: "claude", round: 1, since: at(2) },
-					lastHandbackAt: {},
-				}),
+				readWorkflowFacts: () =>
+					workflowFacts({
+						openTurn: { agent: "claude", round: 1, since: at(2) },
+					}),
 				readWorkflowHistoryStrict: () => history,
 			},
 		});
@@ -498,10 +498,11 @@ describe("show agents", () => {
 				nowMs: START + 30 * 60_000,
 				facts: {
 					readWorkflowStrict: () => workflow,
-					readWorkflowFacts: () => ({
-						openTurn: { agent: "claude", round: 1, since: at(turnSince) },
-						lastHandbackAt: { claude: at(2) },
-					}),
+					readWorkflowFacts: () =>
+						workflowFacts({
+							openTurn: { agent: "claude", round: 1, since: at(turnSince) },
+							lastHandbackAt: { claude: at(2) },
+						}),
 					readWorkflowHistoryStrict: () => history,
 				},
 			});
@@ -779,10 +780,10 @@ describe("show failures and side effects", () => {
 			writeFileSync(path.join(worktree, "plan.md"), "### Task 1: one\n");
 			const facts: RunViewDeps["facts"] = {
 				readWorkflowStrict: () => workflow,
-				readWorkflowFacts: () => ({
-					openTurn: { agent: "claude", round: 1, since: at(20) },
-					lastHandbackAt: {},
-				}),
+				readWorkflowFacts: () =>
+					workflowFacts({
+						openTurn: { agent: "claude", round: 1, since: at(20) },
+					}),
 				readWorkflowHistoryStrict: () => history,
 			};
 			const withheld = {
@@ -1190,7 +1191,7 @@ describe("show --turn", () => {
 		seedTurn(2);
 		const facts = {
 			readWorkflowStrict: () => workflow,
-			readWorkflowFacts: () => ({ openTurn: null, lastHandbackAt: {} }),
+			readWorkflowFacts: () => workflowFacts(),
 			readWorkflowHistoryStrict: () => history,
 		};
 		for (const name of [

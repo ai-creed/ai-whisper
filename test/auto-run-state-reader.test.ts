@@ -270,6 +270,7 @@ describe("createStateReader run facts", () => {
 		expect(reader.readWorkflowFacts(workflowId)).toEqual({
 			openTurn: { agent: "codex", round: 1, since: "2026-04-21T00:01:00Z" },
 			lastHandbackAt: {},
+			resumes: [],
 		});
 		execute(sqlitePath, "UPDATE relay_handoff SET status = 'accepted', round_number = 3 WHERE handoff_id = ?", handoffId);
 		expect(reader.readWorkflowFacts(workflowId)?.openTurn).toEqual({
@@ -290,6 +291,26 @@ describe("createStateReader run facts", () => {
 			round: 1,
 			since: "2026-04-21T00:01:00Z",
 		});
+	});
+
+	it("readWorkflowFacts tells a resume that ended a pause from one that ended a halt", async () => {
+		const { broker, sqlitePath, workflowId, beginPhase } = build();
+		const at = (minute: number) => `2026-04-21T00:0${minute}:00Z`;
+		const { control } = broker;
+		control.haltWorkflow({ workflowId, reason: "escalated", now: at(1) });
+		control.resumeWorkflow({ workflowId, now: at(2) });
+		control.pauseWorkflow({ workflowId, now: at(3) });
+		control.resumeWorkflow({ workflowId, now: at(4) });
+		beginPhase();
+		control.pauseWorkflow({ workflowId, now: at(5) });
+		control.haltWorkflowForRecovery({ workflowId, reason: "pair lost", now: at(6) });
+		control.resumeWorkflow({ workflowId, now: at(7) });
+		await broker.stop();
+		expect(createStateReader(sqlitePath).readWorkflowFacts(workflowId)?.resumes).toEqual([
+			{ at: at(2), pausedAt: null },
+			{ at: at(4), pausedAt: at(3) },
+			{ at: at(7), pausedAt: null },
+		]);
 	});
 
 	it("a failed, a declined and a phase-ended handoff are not open", async () => {

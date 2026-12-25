@@ -16,7 +16,7 @@ import {
 	type ListFlags,
 } from "../packages/cli/src/commands/auto-run/list.ts";
 import { runAutoRunPark } from "../packages/cli/src/commands/auto-run/park.ts";
-import { viewDeps } from "./helpers/auto-run-view-deps.ts";
+import { viewDeps, workflowFacts } from "./helpers/auto-run-view-deps.ts";
 
 const NOW = Date.parse("2026-11-29T12:00:00.000Z");
 const DAY = 86_400_000;
@@ -242,10 +242,11 @@ describe("auto-run list --live and --since", () => {
 		seed("busy-one", 0, inPlan, { worktree: present });
 		const facts = {
 			readWorkflowStrict: () => inPlan,
-			readWorkflowFacts: () => ({
-				openTurn: { agent: "claude" as const, round: 2, since: minutesAgo(20) },
-				lastHandbackAt: { claude: minutesAgo(30), codex: minutesAgo(3) },
-			}),
+			readWorkflowFacts: () =>
+				workflowFacts({
+					openTurn: { agent: "claude", round: 2, since: minutesAgo(20) },
+					lastHandbackAt: { claude: minutesAgo(30), codex: minutesAgo(3) },
+				}),
 			readWorkflowHistoryStrict: () => null,
 		};
 		const live = deps({ reader, facts });

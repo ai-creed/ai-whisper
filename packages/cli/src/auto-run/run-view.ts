@@ -209,7 +209,7 @@ export function readRunDetail(
 		supervisor: live ? readSupervisor(record.runId, deps.isWaiterAlive) : null,
 		startedBy: record.startedBy ? { origin: record.startedBy.origin } : null,
 		worktreePresent: isDirectory(record.worktree),
-		stateSince: busy ? null : stateSince(state, observation),
+		stateSince: busy ? null : stateSince(state, observation, facts?.resumes ?? []),
 	};
 	return { view, observation, busy, facts, activity, endTime: runEndTime(state, observation) };
 }

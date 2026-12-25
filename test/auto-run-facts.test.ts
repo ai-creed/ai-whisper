@@ -15,6 +15,7 @@ import {
 	type WorkflowSnapshot,
 } from "../packages/cli/src/auto-run/run-state.ts";
 import type { RunEvent, RunEventType, RunRecord } from "../packages/cli/src/auto-run/run-store.ts";
+import type { RecordedResume } from "../packages/cli/src/auto-run/state-reader.ts";
 
 const NOW = Date.parse("2026-11-29T12:00:00.000Z");
 const CAP = 15 * 60_000;
@@ -69,7 +70,8 @@ function observation(over: Partial<RunObservation> = {}): RunObservation {
 	};
 }
 
-const since = (o: RunObservation) => stateSince(deriveRunState(o), o);
+const since = (o: RunObservation, resumes: RecordedResume[] = []) =>
+	stateSince(deriveRunState(o), o, resumes);
 
 describe("isLive", () => {
 	it("is false only for the ended states", () => {
@@ -211,88 +213,120 @@ describe("stateSince", () => {
 			new Date(NOW - 50 * 60_000 + STALL_MS).toISOString(),
 		],
 	])("%s", (_n, state, over, expected) => {
-		expect(stateSince(state, observation(over))).toBe(expected);
+		expect(stateSince(state, observation(over), [])).toBe(expected);
 	});
 
 	const status = (minutesAgo: number, value: string) =>
 		event(minutesAgo, "workflow_status", { status: value, statusAt: min(minutesAgo) });
 
-	it.each<[string, RunEvent[], string]>([
+	const resume = (minutesAgo: number, pausedMinutesAgo?: number): RecordedResume => ({
+		at: min(minutesAgo),
+		pausedAt: pausedMinutesAgo === undefined ? null : min(pausedMinutesAgo),
+	});
+
+	/** `seen` is what the host records at its next poll; it can miss a status that lasted less than one. */
+	it.each<[string, { events: RunEvent[]; resumes: RecordedResume[]; seen: RunEvent[] }, string]>([
 		[
 			"resumed outside auto-run",
-			[event(180, "workflow_started"), status(180, "running"), status(120, "halted"), status(60, "running")],
+			{
+				events: [event(180, "workflow_started")],
+				resumes: [resume(60)],
+				seen: [status(180, "running"), status(120, "halted"), status(60, "running")],
+			},
 			min(60),
 		],
 		[
-			"the status recorded after a judgement_resume with an earlier time",
-			[status(120, "halted"), event(20, "judgement_resume"), status(21, "running")],
-			min(20),
+			"resumed outside auto-run after a second halt that no poll saw",
+			{
+				events: [event(180, "workflow_started"), event(90, "judgement_resume")],
+				resumes: [resume(90.01), resume(10)],
+				seen: [status(120, "halted"), status(10, "running")],
+			},
+			min(10),
 		],
 		[
-			"resumed outside auto-run after an earlier judgement_resume",
-			[status(120, "halted"), event(90, "judgement_resume"), status(80, "halted"), status(10, "running")],
+			"resumed outside auto-run after a limit wait that resumed nothing",
+			{
+				events: [
+					event(180, "workflow_started"),
+					event(170, "limit_wait", { workflowWas: "paused" }),
+					event(160, "limit_resumed"),
+				],
+				resumes: [resume(150, 175), resume(10)],
+				seen: [status(175, "paused"), status(150, "running"), status(10, "running")],
+			},
 			min(10),
 		],
 		[
 			"resumed outside auto-run after a restart that left it halted",
-			[
-				status(120, "halted"),
-				event(40, "restart", { resume: false }),
-				event(35, "pair_bound"),
-				status(10, "running"),
-			],
+			{
+				events: [event(40, "restart", { resume: false }), event(35, "pair_bound")],
+				resumes: [resume(10)],
+				seen: [status(120, "halted"), status(10, "running")],
+			},
 			min(10),
 		],
 		[
-			"resumed outside auto-run after a limit wait that expired",
-			[status(120, "halted"), event(119, "limit_wait"), event(40, "limit_wait_expired"), status(10, "running")],
+			"resumed outside auto-run after a limit wait that expired while paused",
+			{
+				events: [event(119, "limit_wait"), event(40, "limit_wait_expired")],
+				resumes: [resume(10, 118)],
+				seen: [status(118, "paused"), status(41, "halted"), status(10, "running")],
+			},
 			min(10),
 		],
 		[
 			"a pause that ends is not a new run",
-			[event(180, "workflow_started"), status(180, "running"), status(120, "paused"), status(60, "running")],
+			{
+				events: [event(180, "workflow_started")],
+				resumes: [resume(60, 120)],
+				seen: [status(180, "running"), status(120, "paused"), status(60, "running")],
+			},
 			min(180),
 		],
-	])("running since: %s", (_n, events, expected) => {
-		const o = observation({ events });
-		expect(deriveRunState(o)).toBe("running");
-		expect(since(o)).toBe(expected);
-	});
-
-	it.each<[string, RunEvent[]]>([
-		["an operator_resume", [event(20, "operator_resume")]],
-		["a judgement_resume", [event(20, "judgement_resume")]],
-		["the host ends a limit wait", [event(110, "limit_wait"), event(20, "limit_resumed")]],
 		[
-			"a restart that resumes the workflow",
-			[
-				event(100, "host_exited"),
-				event(20, "restart", { resume: true }),
-				event(15, "pair_bound"),
-				event(12, "restart_resumed"),
-			],
+			"a limit wait the host ended",
+			{
+				events: [event(110, "limit_wait", { workflowWas: "halted" }), event(20, "limit_resumed")],
+				resumes: [resume(20.01)],
+				seen: [status(120, "halted"), status(20.01, "running")],
+			},
+			min(20),
 		],
-	])("the running status seen after %s does not move stateSince", (_n, events) => {
-		const resumed = [status(120, "halted"), ...events];
-		for (const o of [
-			observation({ events: resumed }),
-			observation({ events: [...resumed, status(10, "running")] }),
-		]) {
+	])("running since: %s", (_n, { events, resumes, seen }, expected) => {
+		const polled = [...events, ...seen].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+		for (const o of [observation({ events }), observation({ events: polled })]) {
 			expect(deriveRunState(o)).toBe("running");
-			expect(since(o)).toBe(min(20));
+			expect(since(o, resumes)).toBe(expected);
 		}
 	});
 
-	it("a resume outside auto-run while a restarted pair binds does not move stateSince", () => {
-		const binding = [status(120, "halted"), event(20, "restart", { resume: false })];
-		const bound = [...binding, event(15, "pair_bound"), status(17, "running")];
+	it.each<[string, RunEvent[], RecordedResume, RunEvent, string]>([
+		["an operator_resume", [], resume(20.01), event(20, "operator_resume"), min(20.01)],
+		["a judgement_resume", [], resume(20.01), event(20, "judgement_resume"), min(20.01)],
+		[
+			"a restart that resumes the workflow",
+			[event(100, "host_exited"), event(20, "restart", { resume: true }), event(15, "pair_bound")],
+			resume(12.01),
+			event(12, "restart_resumed"),
+			min(20),
+		],
+		[
+			"a restarted pair that binds after a resume outside auto-run",
+			[event(20, "restart", { resume: false })],
+			resume(17),
+			event(15, "pair_bound"),
+			min(20),
+		],
+	])("stateSince does not move when the run records %s", (_n, events, resumed, recorded, expected) => {
+		const before = [event(180, "workflow_started"), status(120, "halted"), ...events];
 		for (const o of [
-			observation({ events: binding, workflow: HALTED }),
-			observation({ events: binding }),
-			observation({ events: bound }),
+			observation({ events: before }),
+			observation({ events: [...before, recorded] }),
+			observation({ events: [...before, recorded, status(10, "running")] }),
 		]) {
 			expect(deriveRunState(o)).toBe("running");
-			expect(since(o)).toBe(min(20));
+			expect(since(o, [resumed])).toBe(expected);
 		}
 	});
 

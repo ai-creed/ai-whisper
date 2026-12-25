@@ -26,7 +26,8 @@ import { createCli } from "../packages/cli/src/create-cli.ts";
 
 const COLLAB_ID = "collab_c1";
 const RUN_ID = "ar_20261129100000_a1b2c3";
-const START = Date.parse("2026-11-29T10:00:00.000Z");
+// Recent, because the CLI reads the real clock and 45 silent minutes make a run stalled.
+const START = Date.now() - 40 * 60_000;
 const at = (minutes: number) =>
 	new Date(START + minutes * 60_000).toISOString();
 
@@ -187,6 +188,77 @@ function snapshot(root: string): Array<[string, string, number]> {
 			];
 		});
 }
+
+describe("stateSince of a run the broker resumed", () => {
+	const halt = (minutes: number) =>
+		broker!.control.haltWorkflow({
+			workflowId,
+			reason: "escalated",
+			now: at(minutes),
+		});
+	const pause = (minutes: number) =>
+		broker!.control.pauseWorkflow({ workflowId, now: at(minutes) });
+	const resume = (minutes: number) =>
+		broker!.control.resumeWorkflow({ workflowId, now: at(minutes) });
+	const recoveryHalt = (minutes: number) =>
+		broker!.control.haltWorkflowForRecovery({
+			workflowId,
+			reason: "pair lost",
+			now: at(minutes),
+		});
+	/** The host's next poll. */
+	const poll = (minutes: number, status: string) =>
+		event("workflow_status", minutes, { status, statusAt: at(minutes) });
+	const expectRunningSince = async (minutes: number) => {
+		const [run] = await listed();
+		expect([run!.state, run!.stateSince]).toEqual(["running", at(minutes)]);
+	};
+
+	it("is the resume's own time, whatever the host saw of it", async () => {
+		await expectRunningSince(1);
+		halt(5);
+		resume(10);
+		await expectRunningSince(10);
+		poll(5, "halted");
+		poll(10, "running");
+		await expectRunningSince(10);
+
+		pause(12);
+		resume(14);
+		await expectRunningSince(10);
+
+		halt(20);
+		poll(20, "halted");
+		resume(25);
+		await expectRunningSince(25);
+		event("judgement_resume", 25.01, { reason: "in scope", message: "Go on." });
+		await expectRunningSince(25);
+		// Halted again and resumed before the host's next poll.
+		halt(26);
+		resume(30);
+		await expectRunningSince(30);
+		poll(30, "running");
+		await expectRunningSince(30);
+	});
+
+	it("is moved by a halt that ended a pause, and not by a restart's own halt and resume", async () => {
+		beginPhase(2);
+		pause(5);
+		recoveryHalt(7);
+		resume(9);
+		await expectRunningSince(9);
+
+		event("restart", 20, { resume: true, workflowWas: "running" });
+		event("pair_bound", 21);
+		await expectRunningSince(20);
+		recoveryHalt(22);
+		await expectRunningSince(20);
+		resume(23);
+		await expectRunningSince(20);
+		event("restart_resumed", 23.01);
+		await expectRunningSince(20);
+	});
+});
 
 describe("reading a cleanly closed database", () => {
 	it("list and show create, change and delete nothing", async () => {

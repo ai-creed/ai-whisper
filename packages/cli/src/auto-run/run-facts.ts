@@ -1,5 +1,6 @@
 import { STALL_MS, type RunObservation, type RunState, type WorkflowSnapshot } from "./run-state.js";
 import type { RunEvent, RunEventType } from "./run-store.js";
+import type { RecordedResume } from "./state-reader.js";
 
 export const ENDED_STATES: readonly RunState[] = ["done", "canceled", "setup_failed"];
 
@@ -27,8 +28,6 @@ const HALT_REVEALING: readonly RunEventType[] = [
 
 const RUNNING_SINCE: readonly RunEventType[] = [
 	"workflow_started",
-	"judgement_resume",
-	"operator_resume",
 	"restart",
 	"limit_resumed",
 	"limit_wait_abandoned",
@@ -78,40 +77,52 @@ function parkedSince(events: RunEvent[]): string | null {
 	return since;
 }
 
-const OWN_RESUMES: readonly RunEventType[] = ["judgement_resume", "operator_resume", "limit_resumed"];
+/**
+ * Until a restart has taken over, the run reads `running` from the restart itself, also while its
+ * host halts and resumes the workflow, so a resume before this time starts nothing.
+ */
+function takenOverMs(events: RunEvent[]): number {
+	const restart = lastOf(events, ["restart"]);
+	if (!restart) return -Infinity;
+	const last = restart.resume === true ? "restart_resumed" : "pair_bound";
+	const end = events.slice(events.lastIndexOf(restart)).find((event) => event.type === last);
+	return end ? Date.parse(end.at) : Infinity;
+}
 
-/** A restart can also give a halted workflow a new pair and leave it halted. */
-function resumesWorkflow(event: RunEvent): boolean {
-	return OWN_RESUMES.includes(event.type) || (event.type === "restart" && event.resume === true);
+/** A paused workflow's run already reads `running`, so ending the pause starts nothing. */
+function endedHalt(resume: RecordedResume, events: RunEvent[]): boolean {
+	if (resume.pausedAt === null) return true;
+	const pausedMs = Date.parse(resume.pausedAt);
+	const resumedMs = Date.parse(resume.at);
+	return events.some((event) => {
+		const halted =
+			event.type === "limit_wait_expired"
+				? event.at
+				: event.type === "workflow_status" && event.status === "halted"
+					? event.statusAt
+					: null;
+		if (typeof halted !== "string") return false;
+		const haltedMs = Date.parse(halted);
+		return haltedMs >= pausedMs && haltedMs <= resumedMs;
+	});
 }
 
 /**
- * A halted workflow resumed with `workflow resume` or from the dashboard leaves no resume event:
- * only the status the host saw next. After one of auto-run's own resumes that status is the same
- * resume again, with a later time. A status from before the pair was bound starts nothing either:
- * the run has read `running` since the restart that launched the pair.
+ * The broker records every resume, whoever made it, and does so before auto-run appends its own
+ * event. That event's later time counts only when the broker has no record of the resume.
  */
-function lastOutsideResume(events: RunEvent[]): string | null {
-	let halted = false;
-	let boundMs = -Infinity;
-	let resumedAt: string | null = null;
-	for (const event of events) {
-		if (resumesWorkflow(event)) halted = false;
-		else if (event.type === "pair_bound") boundMs = Date.parse(event.at);
-		else if (event.type === "workflow_status") {
-			const { status, statusAt } = event;
-			if (
-				halted &&
-				status === "running" &&
-				typeof statusAt === "string" &&
-				Date.parse(statusAt) > boundMs
-			) {
-				resumedAt = statusAt;
-			}
-			halted = status === "halted";
+function runningSince(events: RunEvent[], resumes: readonly RecordedResume[]): string | null {
+	const settledMs = takenOverMs(events);
+	let since = newest(events, RUNNING_SINCE);
+	for (const resume of resumes) {
+		if (Date.parse(resume.at) > settledMs && endedHalt(resume, events)) {
+			since = later(since, resume.at);
 		}
 	}
-	return resumedAt;
+	const own = lastOf(events, ["judgement_resume", "operator_resume"]);
+	if (!own) return since;
+	const recorded = resumes.filter(({ at }) => Date.parse(at) <= Date.parse(own.at)).at(-1);
+	return recorded && endedHalt(recorded, events) ? since : later(since, own.at);
 }
 
 /** By time, not by file order: the host can record a status after a later event was appended. */
@@ -126,7 +137,11 @@ function haltedSince(o: RunObservation): string | null {
 	return updatedAt === null ? null : later(updatedAt, newest(o.events, HALT_REVEALING));
 }
 
-export function stateSince(state: RunState, o: RunObservation): string | null {
+export function stateSince(
+	state: RunState,
+	o: RunObservation,
+	resumes: readonly RecordedResume[],
+): string | null {
 	switch (state) {
 		case "done":
 		case "canceled":
@@ -144,7 +159,7 @@ export function stateSince(state: RunState, o: RunObservation): string | null {
 			return last?.type === "host_exited" ? last.at : null;
 		}
 		case "running":
-			return later(newest(o.events, RUNNING_SINCE), lastOutsideResume(o.events));
+			return runningSince(o.events, resumes);
 		case "starting":
 			return newest(o.events, ["restart"]) ?? o.record.createdAt;
 		case "stalled":

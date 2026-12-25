@@ -1,6 +1,11 @@
 import os from "node:os";
 import path from "node:path";
 import type { RunViewDeps } from "../../packages/cli/src/auto-run/run-view.ts";
+import type { WorkflowFacts } from "../../packages/cli/src/auto-run/state-reader.ts";
+
+export function workflowFacts(over: Partial<WorkflowFacts> = {}): WorkflowFacts {
+	return { openTurn: null, lastHandbackAt: {}, resumes: [], ...over };
+}
 
 /** Completes a test's `RunViewDeps` around its own reader; any key in `over` replaces the default. */
 export function viewDeps(
@@ -9,7 +14,7 @@ export function viewDeps(
 	return {
 		facts: {
 			readWorkflowStrict: (id) => over.reader.readWorkflow(id),
-			readWorkflowFacts: () => ({ openTurn: null, lastHandbackAt: {} }),
+			readWorkflowFacts: () => workflowFacts(),
 			readWorkflowHistoryStrict: () => null,
 		},
 		isHostAlive: () => true,

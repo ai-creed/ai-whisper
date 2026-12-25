@@ -35,7 +35,7 @@ import type { StateReader, WorkflowFacts } from "../packages/cli/src/auto-run/st
 import { claudeProjectFolder } from "../packages/cli/src/auto-run/transcripts.ts";
 import { writeWaiter } from "../packages/cli/src/auto-run/waiters.ts";
 import { parseNoticeCapMs } from "../packages/cli/src/runtime/providers.ts";
-import { viewDeps } from "./helpers/auto-run-view-deps.ts";
+import { viewDeps, workflowFacts } from "./helpers/auto-run-view-deps.ts";
 
 const T0 = Date.parse("2026-11-29T12:00:00.000Z");
 
@@ -503,7 +503,7 @@ describe("auto-run status facts", () => {
 	): RunViewDeps["facts"] {
 		return {
 			readWorkflowStrict: () => snapshot,
-			readWorkflowFacts: () => ({ openTurn: null, lastHandbackAt: {}, ...facts }),
+			readWorkflowFacts: () => workflowFacts(facts),
 			readWorkflowHistoryStrict: () => null,
 		};
 	}
