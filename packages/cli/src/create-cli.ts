@@ -998,7 +998,7 @@ export function createCli(): Command {
 		.option("--live", "Keep every live run, and an ended run only while its worktree exists")
 		.option(
 			"--since <window>",
-			"Keep every live run, and an ended run only if it ended within 7d, 36h, ... or all (text default: 7d)",
+			"Keep every live run, and an ended run only if it ended within 7d, 36h, ... or all (text default without --live: 7d)",
 		)
 		.action(
 			autoRunAction((opts: JsonFlags & ListFlags) => {

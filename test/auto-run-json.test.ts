@@ -15,6 +15,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runAutoRunList, runAutoRunListJson } from "../packages/cli/src/commands/auto-run/list.ts";
 import { runAutoRunPark } from "../packages/cli/src/commands/auto-run/park.ts";
+import { runAutoRunShow } from "../packages/cli/src/commands/auto-run/show.ts";
 import { formatAutoRunStartJson } from "../packages/cli/src/commands/auto-run/start.ts";
 import { runAutoRunWait } from "../packages/cli/src/commands/auto-run/wait.ts";
 import type { WorkflowSnapshot } from "../packages/cli/src/auto-run/run-state.ts";
@@ -349,8 +350,28 @@ describe("auto-run views", () => {
 		expect(doc).toContain(`<!-- schema-version: ${AUTO_RUN_JSON_SCHEMA_VERSION} -->`);
 		const [listSection = "", startSection = ""] = doc.split("\n## 2. ");
 		expect(startSection).not.toBe("");
-		const views = readRunViews(seedEveryState());
+		const deps = seedEveryState();
+		const views = readRunViews(deps);
 		for (const word of ["`--live`", "`--since", "`filter`"]) expect(listSection).toContain(word);
+		for (const word of [
+			"whisper auto-run show",
+			"`--turn`",
+			"`--before`",
+			"`--limit`",
+			"`nextCursor`",
+			"AI_WHISPER_ORIGIN",
+			"`sessionLog`",
+			"`screen`",
+			"`lastMessages`",
+			"`entryCount`",
+			"judgement_resume",
+		]) {
+			expect(doc).toContain(word);
+		}
+		const shown = JSON.parse(runAutoRunShow({ run: "running", json: true, deps })) as {
+			agents: Array<Record<string, unknown>>;
+		};
+		for (const field of Object.keys(shown.agents[0]!)) expect(doc).toContain(`| \`${field}\` |`);
 		for (const field of Object.keys(views[0]!)) expect(listSection).toContain(`| \`${field}\` |`);
 		const stateRow = listSection.split("\n").find((line) => line.startsWith("| `state` |")) ?? "";
 		const listedStates = stateRow.slice(stateRow.indexOf("One of"), stateRow.indexOf("See section 4"));
@@ -369,6 +390,12 @@ describe("auto-run views", () => {
 		for (const field of Object.keys(started).filter((key) => key !== "schemaVersion")) {
 			expect(startSection).toContain(`| \`${field}\` |`);
 		}
+	});
+
+	it("CHANGELOG has an Unreleased entry for show and the list flags", () => {
+		const changelog = readFileSync(path.join(process.cwd(), "CHANGELOG.md"), "utf8");
+		const unreleased = changelog.split("\n## [Unreleased]")[1]?.split("\n## [")[0] ?? "";
+		for (const word of ["auto-run show", "--live", "--since"]) expect(unreleased).toContain(word);
 	});
 
 	it("a run whose workflow cannot be read: no phase, and a provisional state", () => {

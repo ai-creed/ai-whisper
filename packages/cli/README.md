@@ -137,7 +137,8 @@ For the full mental model, read [Concepts](docs/concepts.md).
 ```bash
 whisper auto-run start --spec docs/specs/cache.md --name cache --setup "pnpm install"
 whisper auto-run wait cache      # blocks while the run is healthy; the exit code is the outcome
-whisper auto-run list            # one line per run
+whisper auto-run list            # live runs, and runs ended in the last 7 days
+whisper auto-run show cache      # one run: its agents, phases and history
 whisper auto-run log cache       # the run's timeline
 ```
 
@@ -147,7 +148,8 @@ The commands (every one takes a run id or the run's name):
 |---|---|
 | `start --spec <path> --name <topic>` | Creates `.worktrees/<topic>` on a new branch, launches the run host, prints the run id and returns. Options: `--type` (`spec-driven-development` by default, `quick-task`, `complex-bug-fixing` or `ralph-loop`), `--branch` (default `feat/<name>`, or `fix/<name>` for `complex-bug-fixing`), `--base`, `--implementer`, `--reviewer`, `--setup`, `--max-judgement-resumes`. `--spec` is the input file for every type: a spec, task brief, bug report or goal. A `quick-task` brief that fails the task-brief validator is refused, with every violation printed, before any worktree, branch or run record exists. `--json` prints the new run's identity as JSON. |
 | `wait <run>` | Blocks while the run is healthy. Returns on `done` (exit 0), `halted` (10), `canceled` (11), `pair_lost` (12), `stalled` (13) or `setup_failed` (14). A command error exits 1. |
-| `list` | One line per run: name, type, state, phase and round, worktree, age. `--json` prints every run as JSON for programs. |
+| `list` | One line per run: name, type, state, phase and round, worktree, age, and for a live run its progress. `--live` keeps live runs and ended runs that still have a worktree; `--since <window>` (`7d`, `36h`, `all`) keeps live runs and runs ended within the window. With neither flag the text output behaves as `--since 7d` and says how many runs it hid. `--json` prints every run as JSON for programs unless a flag narrows it. |
+| `show <run>` | One run's agents, phases, turns and history. `--turn <id>` prints that turn's entries, a page at a time (`--limit`, `--before`). `--json` prints the same as JSON. |
 | `log <run>` | Rebuilds and prints the timeline; `--path` prints only the file's path. |
 | `park <run> --reason <text>` | Records that the run waits for the operator in its current condition. |
 | `resume <run> --by operator --message <text>` | Resumes a halted run with your own decision; needs no `--reason` and does not count against the cap. Without `--by operator` the command requires `--reason` (the supervisor cites the approved input) and counts against the supervisor's cap. |

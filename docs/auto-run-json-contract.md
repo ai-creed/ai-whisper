@@ -4,10 +4,12 @@
 
 **Status:** Stable, versioned. This document lists what programs that drive
 auto-runs may rely on when they run `whisper auto-run list --json`,
-`whisper auto-run start --json` and `whisper auto-run remove --json`. Everything
+`whisper auto-run show --json`, `whisper auto-run start --json` and
+`whisper auto-run remove --json`, and set `AI_WHISPER_ORIGIN`. Everything
 not listed here may change without notice. In particular, the layout of a run's
 folder under the state root is not part of this contract; read runs through
-these commands.
+these commands. The one exception is the file that `show` names in
+`sessionLog`, which a consumer may read (section 6).
 
 Each command prints one JSON object on standard output. The top-level object
 has a `schemaVersion` field, currently `1`. The entries of `runs` do not.
@@ -25,10 +27,10 @@ Prints the runs and exits 0. With no flags that is every run:
       "id": "ar_20261209170705_e2aee85c",
       "name": "project-alias",
       "type": "spec-driven-development",
-      "state": "halted",
-      "phase": "code-review",
-      "round": 5,
-      "reason": "max-rounds-reached (5/5)",
+      "state": "running",
+      "phase": "plan-execution",
+      "round": 1,
+      "reason": null,
       "repoRoot": "/Users/me/Dev/ai-cortex",
       "worktree": "/Users/me/Dev/ai-cortex/.worktrees/project-alias",
       "branch": "feat/project-alias",
@@ -39,13 +41,13 @@ Prints the runs and exits 0. With no flags that is every run:
       "operatorResumes": 1,
       "maxJudgementResumes": 2,
       "lastEntryAt": "2026-12-09T19:41:12.000Z",
-      "turn": null,
+      "turn": { "agent": "claude", "role": "implementer", "round": 1, "since": "2026-12-09T18:30:00.000Z" },
       "quiet": false,
-      "progress": null,
-      "supervisor": { "origin": "my-session", "since": "2026-12-09T19:42:00.000Z" },
+      "progress": { "done": 60, "total": 66, "current": "61" },
+      "supervisor": { "origin": "my-session", "since": "2026-12-09T19:12:00.000Z" },
       "startedBy": { "origin": "my-session" },
       "worktreePresent": true,
-      "stateSince": "2026-12-09T19:41:30.000Z"
+      "stateSince": "2026-12-09T19:10:00.000Z"
     }
   ]
 }
@@ -98,14 +100,14 @@ Each run has these fields:
 | `judgementResumes` | number | How many times the run was resumed by a supervisor's judgement. |
 | `operatorResumes` | number | How many times the operator resumed the run. |
 | `maxJudgementResumes` | number | The run's cap on judgement resumes. |
-| `lastEntryAt` | string or null | Time of the newest activity of either agent (entries of any kind the agent wrote, handbacks included, and subagent records), as ISO 8601. `null` when there is none yet, or when an agent's newest activity cannot be read. |
+| `lastEntryAt` | string or null | Time of the newest activity of either agent (entries of any kind the agent wrote, handbacks included, and subagent records), as ISO 8601. `null` when there is none yet, or when an agent's newest activity cannot be told: `list` reads only the end of each transcript. |
 | `turn` | object or null | The open turn: `{ "agent": "claude", "role": "implementer", "round": 1, "since": "<ISO time>" }`. `null` when no handoff is open. |
 | `quiet` | boolean or null | `true` when `state` is `running`, the workflow's own status is `running` (not `paused`), a turn is open, and more than the notice idle cap (`AI_WHISPER_NOTICE_IDLE_CAP_MS`, 15 minutes by default) has passed since the turn's **quiet start**. The quiet start is the later of the turn holder's newest activity and `turn.since`; for a holder with no activity at all it is `turn.since`. Only the holder's activity counts, not the other agent's. So a holder that was silent for 30 minutes and received its handoff one minute ago is not quiet. Exactly the cap is not yet quiet. `false` otherwise for a live run whose workflow could be read. `null` when whisper cannot tell. |
-| `progress` | object or null | Task progress: `{ "done": 60, "total": 66, "current": "61" }`. Present whenever the run is live and its `phase` is `plan-execution`, including while it is halted, parked or has lost its pair there. `null` in every other phase and whenever it cannot be read. |
+| `progress` | object or null | Task progress: `{ "done": 60, "total": 66, "current": "61" }`. Present whenever the run is live and its `phase` is `plan-execution`, including while it is halted, parked or has lost its pair there. `null` in every other phase and whenever it cannot be read. `done` and `total` count tasks; `current` is the id of the task in hand, a string, or `null`. |
 | `supervisor` | object or null | The session waiting on the run: `{ "origin": "<string or null>", "since": "<ISO time>" }`. `null` when no live `wait` exists for the run. |
 | `startedBy` | object or null | `{ "origin": "<string or null>" }` recorded by `auto-run start`. `null` for a run started by an earlier whisper version. |
 | `worktreePresent` | boolean | Whether the run's worktree directory exists now. |
-| `stateSince` | string or null | The time the run entered the state that `state` reports, as ISO 8601. For a `done` run it is the workflow's last update; for a `canceled` run the first `stop`, or the workflow's last update when it was canceled another way; for a `setup_failed` run the latest setup failure. For `halted`, `parked`, `pair_lost` and `limit_wait` it is the time of the event or workflow change that put the run there. For `running` it is the time of the start, resume or restart that last made it run. For `stalled`, which whisper works out when it reads the run, it is the time the stall rule was first met. `null` when whisper cannot tell, and whenever `state` is provisional because the database is busy. It does not change between two readings that report the same unbroken state. |
+| `stateSince` | string or null | The time the run entered the state that `state` reports, as ISO 8601. For a `done` run it is the workflow's last update; for a `canceled` run the first `stop`, or the workflow's last update when it was canceled another way; for a `setup_failed` run the latest setup failure. For `halted`, `parked`, `pair_lost` and `limit_wait` it is the time of the event or workflow change that put the run there. For `running` it is the time of the start, resume or restart that last made it run; this includes a halted workflow resumed outside auto-run, with `whisper workflow resume` or from the dashboard, as the run's host saw it. For `stalled`, which whisper works out when it reads the run, it is the time the stall rule was first met. `null` when whisper cannot tell, and whenever `state` is provisional because the database is busy. It does not change between two readings that report the same unbroken state. |
 
 For a run that is not live, the fields from `lastEntryAt` to `stateSince` are
 all `null` except `worktreePresent`, `startedBy` and `stateSince`.
@@ -138,7 +140,15 @@ derived as if the workflow did not exist:
 - A run ended with `whisper auto-run stop` still reads `canceled`. A run whose
   workflow was canceled in another way reads `pair_lost` or `running`, as above.
 - A parked run can stop reading `parked`.
-- `turn`, `quiet`, `lastEntryAt`, `progress` and `stateSince` are `null`.
+
+In a run read this way, and also when only a later read of the same run was
+busy (`phase` and `round` are then filled), `turn`, `quiet`, `lastEntryAt`,
+`progress` and `stateSince` are `null`. `quiet` is `false` only when the
+workflow was actually read.
+
+The filters work from the same readings: while the database is busy an ended run
+can read as live, so `--live` and `--since` may list it and the text footer may
+count too few.
 
 A run with `phase: null` and `state` `pair_lost` or `running` is therefore
 provisional: confirm it on a later call before you act on it. `pair_lost` with
@@ -246,3 +256,211 @@ gone while the branch and the run folder are still there. The branch and the run
 folder are removed only after the worktree, so a repeated call with the same
 arguments finishes the removal. Where the message names something to do first,
 do that first.
+
+## 6. `whisper auto-run show <run> --json`
+
+`<run>` is a run id or name. The command prints one object and exits 0:
+
+```json
+{
+  "schemaVersion": 1,
+  "run": { "...": "every field of this run's entry in list --json" },
+  "agents": [
+    {
+      "agent": "claude",
+      "role": "implementer",
+      "alive": true,
+      "exitedAt": null,
+      "lastEntryAt": "2026-12-09T19:41:12.000Z",
+      "lastOutputAt": "2026-12-09T19:41:40.000Z",
+      "lastMessages": [{ "at": "2026-12-09T19:40:50.000Z", "text": "Task 60 is approved; …" }],
+      "sessionLog": "/Users/me/.ai-whisper/auto-runs/ar_…/mount-claude.log",
+      "screen": { "cols": 120, "rows": 40 }
+    }
+  ],
+  "phases": [
+    {
+      "name": "plan-execution",
+      "startedAt": "2026-12-09T17:43:46.238Z",
+      "endedAt": null,
+      "outcome": null,
+      "turns": [
+        {
+          "id": "t-…",
+          "agent": "claude",
+          "role": "implementer",
+          "round": 1,
+          "startedAt": "2026-12-09T18:30:00.000Z",
+          "endedAt": null,
+          "entryCount": 1424,
+          "summary": "Task 60 is approved; …"
+        }
+      ]
+    }
+  ],
+  "history": [
+    { "kind": "halt", "at": "…", "reason": "escalated" },
+    { "kind": "judgement_resume", "at": "…", "reason": "…", "message": "…", "number": 1, "origin": null }
+  ]
+}
+```
+
+`run` holds the fields of section 1, under the same rules. `show` writes
+nothing: it appends no event, writes and deletes no file, and copies no
+transcript. When an agent's original transcripts are gone it reads the copies
+kept with the run.
+
+### Agents
+
+`agents` has one object for each agent of the pair, implementer first. These
+fields are filled for an ended run too.
+
+| Field | Type | Content |
+|-------|------|---------|
+| `agent` | string | `claude` or `codex`. |
+| `role` | string | `implementer` or `reviewer`. |
+| `alive` | boolean | `true` when the run's host is alive, the pair has been bound, and this agent has not exited since it was last bound. `false` otherwise, including before the first binding. |
+| `exitedAt` | string or null | When the agent exited since the pair was last bound, or `null`. |
+| `lastEntryAt` | string or null | Time of this agent's newest activity, subagent records included. The transcripts are read in full, so it can be filled where `run.lastEntryAt` is `null`. `null` when there is none, or when the database is busy. |
+| `lastOutputAt` | string or null | Modification time of the agent's session log, or `null` when the file is missing. It shows that the terminal drew something. It is not evidence of work: an idle agent's screen also repaints. |
+| `lastMessages` | array | The agent's newest messages, at most 3, newest first, each `{ "at", "text" }` with the text cut to 600 characters. Messages only: no tool calls and no handbacks. |
+| `sessionLog` | string or null | Absolute path of the file holding the agent's raw terminal output, or `null` when it does not exist. The file is append-only raw terminal bytes. A consumer may read it, including only its tail. |
+| `screen` | object | `{ "cols": <number>, "rows": <number> }`: the size of the terminal the agent runs in, which the bytes in `sessionLog` are drawn for. A consumer that renders them must use this size. Always present. |
+
+### Phases and turns
+
+`phases` is newest first, and so are each phase's `turns`.
+
+| Field | Type | Content |
+|-------|------|---------|
+| `name` | string or null | The phase's name. |
+| `startedAt` | string or null | When the phase started. |
+| `endedAt` | string or null | When it ended. `null` for the current phase. |
+| `outcome` | string or null | How it ended. `null` for the current phase. |
+| `turns` | array | The items of the phase, described below. |
+
+A run with no phase yet has one phase item with `name`, `startedAt`, `endedAt`
+and `outcome` all `null`, so every entry stays reachable.
+
+An item of `turns` is either an agent's turn, the stretch in which it holds a
+handoff, or an `ai-whisper` item holding the entries between turns:
+
+| Field | Type | Content |
+|-------|------|---------|
+| `id` | string | Opaque. It stays the same across calls for the same item, also after more entries are written. Pass it to `--turn`. |
+| `agent` | string | `claude`, `codex` or `ai-whisper`. |
+| `role` | string or null | `implementer` or `reviewer`; `null` for `ai-whisper`. |
+| `round` | number or null | The round of the handoff the turn answers; `null` for `ai-whisper`. |
+| `startedAt` | string | For a turn, when the handoff was created. For `ai-whisper`, the time of its first entry. |
+| `endedAt` | string or null | For a turn, when the handback arrived, or, without one, when the handoff was resolved or its phase or workflow ended; `null` while it is open. For `ai-whisper`, the time of its last entry. |
+| `entryCount` | number | Number of entries in the item. |
+| `summary` | string or null | The last message the turn's agent wrote in the turn, cut to 300 characters. Handbacks do not count. `null` when it wrote none, and for `ai-whisper`. |
+
+**Which item holds an entry** is decided by the entry's position in the run's
+ordered timeline, the one `whisper auto-run log` prints, never by comparing
+times: several entries often share a timestamp.
+
+- A turn is one unbroken range. It starts at its handoff's first entry and ends
+  at its handback. An open turn runs to the end of the timeline. A turn without
+  a handback ends at the last entry earlier than its end time, but keeps its
+  handoff's request. Where two turns would overlap, the later one takes the
+  shared entries.
+- Every other entry is in an `ai-whisper` item: before the first turn, between
+  two turns or after the last. No item is empty.
+- A phase begins at its `phase <name> started` entry. Entries before the first
+  such entry belong to the first phase. An `ai-whisper` range that crosses a
+  phase's start is split there, so the entries that close a phase stay in it. A
+  turn is listed under the phase of its handoff.
+
+So every entry is counted in exactly one item, and reading the phases, their
+items and each item's entries in the order given yields the timeline exactly
+reversed, entries with equal times included.
+
+### History
+
+`history` is newest first: one item for each halt, resume, restart, park and
+usage-limit change. It agrees with `whisper auto-run log`. A halt that a
+restart makes on its own way to resuming the workflow is not listed; the
+`restart` item stands for it. Each item has `kind` and `at`, and by kind:
+
+| `kind` | Extra fields |
+|--------|--------------|
+| `halt` | `reason` (the workflow's halt reason, or `null`) |
+| `judgement_resume` | `reason`, `message`, `number` (counted from 1), `origin` |
+| `operator_resume` | `message`, `origin` |
+| `restart` | `origin` |
+| `parked` | `reason`, `origin` |
+| `limit_wait` | none |
+| `limit_resumed` | none |
+| `limit_wait_expired` | none |
+| `limit_wait_abandoned` | none |
+
+`origin` is a string or `null` (see section 7). It is `null` for an event
+recorded by an earlier whisper version or by a process without an origin.
+
+### `--turn`: one item's entries
+
+```
+whisper auto-run show <run> --turn <id> [--before <cursor>] [--limit <n>] --json
+```
+
+`show` without `--turn` never returns entries. With it, the command prints:
+
+```json
+{
+  "schemaVersion": 1,
+  "turnId": "t-…",
+  "entries": [{ "at": "…", "actor": "claude", "kind": "message", "text": "…" }],
+  "nextCursor": null
+}
+```
+
+| Field | Type | Content |
+|-------|------|---------|
+| `turnId` | string | The id passed to `--turn`. |
+| `entries` | array | The item's entries in the reverse of their timeline order: newest first. `actor` is `claude`, `codex`, `ai-whisper` or `supervisor`. `kind` is `message`, `tool`, `event` or `block` (a handoff request or a handback). `text` is cut as `whisper auto-run log` cuts it. |
+| `nextCursor` | string or null | `null` when no older entry remains. Otherwise pass it as `--before` for the next older page. |
+
+- `--limit` is the page size: a whole number from 1 to 500, 50 when not given.
+- A cursor is opaque. It belongs to the run and item that produced it, and stays
+  valid while the run exists, also as newer entries are written.
+
+### Errors and a busy database
+
+Each of these exits 1, prints a message on standard error and nothing on
+standard output:
+
+- an unknown run;
+- a database error other than a busy database;
+- `--limit` or `--before` without `--turn`;
+- with `--turn`: an unknown id, a `--limit` outside 1 to 500, or a `--before`
+  value that is not a cursor of that run and item;
+- with `--turn`: a busy database. The message is
+  `The database is busy; try again.`, so a lock is not mistaken for a missing
+  turn.
+
+Without `--turn` a busy database exits 0. `phases` and `history` are then empty
+arrays (`phases` is never empty otherwise), `run` follows the busy rule of
+section 1, and each agent's `lastEntryAt` is `null`. The other agent fields are
+filled.
+
+Without `--json`, `show` prints the same facts as text, which is not part of
+this contract.
+
+## 7. `AI_WHISPER_ORIGIN`
+
+A terminal host can set the environment variable `AI_WHISPER_ORIGIN` to
+identify the terminal a whisper command runs in. whisper stores and returns the
+value and never interprets it. It is kept only when it is 1 to 200 printable
+ASCII characters; otherwise it is treated as not set.
+
+| Recorded by | Read back as |
+|-------------|--------------|
+| `auto-run start` | `startedBy.origin` |
+| `auto-run wait` | `supervisor.origin`, while that `wait` process is alive |
+| `auto-run resume`, `restart` and `park` | `origin` of the `history` item |
+
+When several `wait` commands are waiting on a run, `supervisor` is the one that
+started last. The run's host removes the variable from the environment of the
+agents it starts, so a whisper command an agent runs inside the run is not
+credited to the terminal that started the run.

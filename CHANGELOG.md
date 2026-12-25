@@ -10,6 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **`whisper auto-run remove <run> --expect-head <sha>` deletes a finished run.** It removes the run's git worktree, its local branch and its run folder, so a run that `stop` left behind no longer has to be cleaned up by hand. The run must be `done` or `canceled`, the worktree clean and on the run's branch, and the branch at the commit given with `--expect-head`; otherwise the command refuses with exit status 3 and removes nothing. It does not check whether the branch was merged, and files that git ignores in the worktree are deleted with it. Exit status 1 is an error, after which a repeated call finishes the removal once you have done what the message says, if it names something. `--json` prints the result for programs (see `docs/auto-run-json-contract.md`). Removing a run that still has its worktree needs git 2.46 or later.
+- **`whisper auto-run list` reports how a run is doing, and can be filtered.** Each run in `--json` gains `lastEntryAt`, `turn`, `quiet`, `progress`, `supervisor`, `startedBy`, `worktreePresent` and `stateSince`, and the top-level object gains `filter`. The text output shows a live run's task count, turn holder and time since its last entry, and marks a quiet one. `--live` keeps every live run and an ended run only while its worktree exists; `--since <window>` (`7d`, `36h` or `all`) keeps every live run and an ended run only if it ended within the window.
+- **`whisper auto-run show <run>` shows one run in detail.** Its agents (whether alive, newest messages, session log), its phases split into turns, and its history of halts, resumes, restarts, parks and usage-limit waits. `--turn <id>` pages through one turn's entries with `--limit` and `--before`. It writes nothing (see `docs/auto-run-json-contract.md`).
+- **auto-run records who started a run and who is waiting on it.** A terminal host can set `AI_WHISPER_ORIGIN`; `start` stores it with the run, `wait` keeps a waiter record while it runs, and `resume`, `restart` and `park` add it to the event they record. The run's agents do not inherit the variable.
+
+### Changed
+
+- **Text `whisper auto-run list` shows the last 7 days by default.** With neither `--live` nor `--since` it behaves as `--since 7d` and says how many older ended runs it hid; `--since all` lists them. `list --json` with no flags still prints every run.
+- **`ai-whisper-auto-run` is at 0.9.0.** The supervisor lists runs with `whisper auto-run list --since 7d`.
+- **`ai-whisper-plan-execution` is at 1.2.0.** Its ledger reference defines the `Task <N>: base <sha>` line and says that `whisper auto-run list` reads it and the `complete` line.
 
 ## [0.24.0] - 2026-12-21
 
