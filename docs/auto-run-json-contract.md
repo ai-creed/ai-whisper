@@ -141,10 +141,11 @@ derived as if the workflow did not exist:
   workflow was canceled in another way reads `pair_lost` or `running`, as above.
 - A parked run can stop reading `parked`.
 
-In a run read this way, and also when only a later read of the same run was
-busy (`phase` and `round` are then filled), `turn`, `quiet`, `lastEntryAt`,
-`progress` and `stateSince` are `null`. `quiet` is `false` only when the
-workflow was actually read.
+In a run read this way, `turn`, `quiet`, `lastEntryAt`, `progress` and
+`stateSince` are `null` too. They are also `null` when the workflow could be read
+and only a later read of the same run was busy; `state` and `reason` are then
+the real ones, and `list` still fills `phase` and `round`, while `show` does not
+(see section 6). `quiet` is `false` only when the workflow was actually read.
 
 The filters work from the same readings: while the database is busy an ended run
 can read as live, so `--live` and `--since` may list it and the text footer may
@@ -444,10 +445,12 @@ standard output:
   `The database is busy; try again.`, so a lock is not mistaken for a missing
   turn.
 
-Without `--turn` a busy database exits 0. `phases` and `history` are then empty
-arrays (`phases` is never empty otherwise), `run` follows the busy rule of
-section 1, and each agent's `lastEntryAt` is `null`. The other agent fields are
-filled.
+Without `--turn` a busy database exits 0. Whichever of its reads was busy,
+`phases` and `history` are then empty arrays (`phases` is never empty otherwise),
+`phase`, `round`, `turn`, `quiet`, `lastEntryAt`, `progress` and `stateSince` of
+`run` are `null`, and so is each agent's `lastEntryAt`. `run.state` and
+`run.reason` are provisional, as in section 1, only when the workflow itself
+could not be read. The other agent fields are filled.
 
 Without `--json`, `show` prints the same facts as text, which is not part of
 this contract.

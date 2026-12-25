@@ -632,6 +632,10 @@ function snapshot(root: string): Array<[string, string, number]> {
 		});
 }
 
+const busy = () => {
+	throw Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" });
+};
+
 describe("show failures and side effects", () => {
 	it("show: unknown run and a database error exit 1 with empty stdout", async () => {
 		const unknown = await runCli("show", "nope", "--json");
@@ -658,11 +662,6 @@ describe("show failures and side effects", () => {
 	it("show on a busy database exits 0 with phases [] and run.phase null", () => {
 		event("host_started", 0);
 		claude([says(3, "working")]);
-		const busy = () => {
-			throw Object.assign(new Error("database is locked"), {
-				code: "SQLITE_BUSY",
-			});
-		};
 		const shown = show({
 			facts: {
 				readWorkflowStrict: busy,
@@ -680,6 +679,47 @@ describe("show failures and side effects", () => {
 			{ at: at(3), text: "working" },
 		]);
 	});
+
+	it.each(["readWorkflowFacts", "readWorkflowHistoryStrict"] as const)(
+		"when only %s is busy, phases and history are empty and run withholds its live facts",
+		(method) => {
+			seedTimeline();
+			event("workflow_started", 1);
+			workflow = { ...workflow, updatedAt: at(50) };
+			const ledger = path.join(
+				worktree,
+				".ai-whisper/plan-execution/p/progress.md",
+			);
+			mkdirSync(path.dirname(ledger), { recursive: true });
+			writeFileSync(ledger, "# Plan-execution ledger — plan: plan.md\n");
+			writeFileSync(path.join(worktree, "plan.md"), "### Task 1: one\n");
+			const facts: RunViewDeps["facts"] = {
+				readWorkflowStrict: () => workflow,
+				readWorkflowFacts: () => ({
+					openTurn: { agent: "claude", round: 1, since: at(20) },
+					lastHandbackAt: {},
+				}),
+				readWorkflowHistoryStrict: () => history,
+			};
+			const withheld = {
+				phase: null,
+				round: null,
+				turn: null,
+				quiet: null,
+				lastEntryAt: null,
+				progress: null,
+				stateSince: null,
+			};
+			const { run } = show({ facts });
+			for (const field of Object.keys(withheld))
+				expect(run[field], field).not.toBeNull();
+
+			const shown = show({ facts: { ...facts, [method]: busy } });
+			expect([shown.phases, shown.history]).toEqual([[], []]);
+			expect(shown.run).toEqual({ ...run, ...withheld });
+			expect(shown.agents.map((a) => a.lastEntryAt)).toEqual([null, null]);
+		},
+	);
 
 	it("show --json leaves the state root, the worktree and the fake home byte-identical", () => {
 		seedTimeline();
@@ -949,11 +989,6 @@ describe("show --turn", () => {
 
 	it("show --turn on a busy database exits 1 and says busy", () => {
 		seedTurn(2);
-		const busy = () => {
-			throw Object.assign(new Error("database is locked"), {
-				code: "SQLITE_BUSY",
-			});
-		};
 		const facts = {
 			readWorkflowStrict: () => workflow,
 			readWorkflowFacts: () => ({ openTurn: null, lastHandbackAt: {} }),

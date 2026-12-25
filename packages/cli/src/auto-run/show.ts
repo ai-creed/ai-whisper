@@ -12,6 +12,7 @@ import {
 } from "./run-store.js";
 import {
 	readRunDetail,
+	type RunView,
 	type RunViewDeps,
 	type RunViewDetail,
 } from "./run-view.js";
@@ -98,7 +99,7 @@ export interface ShowPhase {
 }
 
 export interface ShowData {
-	run: RunViewDetail["view"];
+	run: RunView;
 	agents: ShowAgent[];
 	phases: ShowPhase[];
 	history: HistoryItem[];
@@ -308,12 +309,30 @@ function showAgent(
 	};
 }
 
+/**
+ * The database can lock after the workflow itself was read. A phase or a turn beside empty `phases`
+ * would then contradict them, so a busy answer looks the same whichever read was busy.
+ */
+function withoutLiveFacts(view: RunView): RunView {
+	return {
+		...view,
+		phase: null,
+		round: null,
+		lastEntryAt: null,
+		turn: null,
+		quiet: null,
+		progress: null,
+		stateSince: null,
+	};
+}
+
 export function buildShow(run: string, deps: RunViewDeps): ShowData {
 	const lookup = lookupFor(deps);
 	const data = load(run, deps, lookup);
 	const { record, events } = data.detail.observation;
+	const { view } = data.detail;
 	return {
-		run: data.detail.view,
+		run: data.busy ? withoutLiveFacts(view) : view,
 		agents: [record.implementer, record.reviewer].map((agent) =>
 			showAgent(data, agent, lookup),
 		),
