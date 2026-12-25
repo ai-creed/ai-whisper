@@ -4,6 +4,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { withCommittedWal } from "../packages/cli/src/auto-run/wal-overlay.ts";
+import { signWalHeader } from "./helpers/wal-header.ts";
 
 const WAL_HEADER = 32;
 const FRAME_HEADER = 24;
@@ -83,8 +84,8 @@ function settledBySqlite({ main, wal }: Pair): Buffer {
 /** Buffers are compared as a whole: a diff of two databases would take minutes to print. */
 function expectAsSqlite(pair: Pair, label: string): Buffer {
 	const overlaid = withCommittedWal(pair.main, pair.wal);
-	expect(overlaid?.equals(settledBySqlite(pair)), label).toBe(true);
-	return overlaid!;
+	expect(overlaid.equals(settledBySqlite(pair)), label).toBe(true);
+	return overlaid;
 }
 
 const grown = (pageSize: number) =>
@@ -167,29 +168,49 @@ describe.each([512, 4096, 65536])(
 	},
 );
 
-it("an empty WAL adds nothing", () => {
-	const { main } = grown(4096);
-	expect(withCommittedWal(main, Buffer.alloc(0))!.equals(main)).toBe(true);
+describe("a WAL that SQLite takes for an empty one adds nothing", () => {
+	it.each<[string, (wal: Buffer) => Buffer]>([
+		["no bytes", (wal) => wal.subarray(0, 0)],
+		["half a header", (wal) => wal.subarray(0, 16)],
+		["a header short of one byte", (wal) => wal.subarray(0, 31)],
+		["a header alone", (wal) => wal.subarray(0, 32)],
+		["an unknown magic number", (wal) => (wal.writeUInt32BE(0x377f0684, 0), wal)],
+		["a damaged header", (wal) => ((wal[12]! ^= 0xff), wal)],
+	])("%s", (_name, damage) => {
+		const { main, wal } = grown(4096);
+		expect(expectAsSqlite({ main, wal }, "whole").equals(main)).toBe(false);
+		const damaged = { main, wal: damage(wal) };
+		expect(expectAsSqlite(damaged, "damaged").equals(main)).toBe(true);
+	});
 });
 
-describe("a WAL that cannot be verified", () => {
-	const isKnown = ({ main, wal }: Pair) => withCommittedWal(main, wal) !== null;
+describe("a WAL that cannot be the database's own is an error", () => {
+	const errorOf = (run: () => unknown): { code?: string; message?: string } => {
+		try {
+			run();
+		} catch (error) {
+			return error as { code?: string };
+		}
+		return {};
+	};
 
-	it.each<[string, (pair: Pair) => void]>([
-		["an unknown magic number", ({ wal }) => wal.writeUInt32BE(0x377f0684, 0)],
-		["another format version", ({ wal }) => wal.writeUInt32BE(3007001, 4)],
-		["a damaged header", ({ wal }) => (wal[12]! ^= 0xff)],
-		["another page size", ({ main }) => main.writeUInt16BE(8192, 16)],
-	])("%s gives no database", (_name, damage) => {
+	it("an unknown format version, as for SQLite", () => {
 		const pair = grown(4096);
-		expect(isKnown(pair)).toBe(true);
-		damage(pair);
-		expect(isKnown(pair)).toBe(false);
+		pair.wal.writeUInt32BE(3007001, 4);
+		signWalHeader(pair.wal);
+		expect(errorOf(() => settledBySqlite(pair)).code).toBe("SQLITE_CANTOPEN");
+		expect(errorOf(() => withCommittedWal(pair.main, pair.wal))).toMatchObject({
+			code: "SQLITE_CANTOPEN",
+			message: "the database's -wal has the unknown format version 3007001",
+		});
 	});
 
-	it("a part of a header, or of a database, gives none either", () => {
-		const { main, wal } = grown(4096);
-		expect(isKnown({ main, wal: wal.subarray(0, 31) })).toBe(false);
-		expect(isKnown({ main: main.subarray(0, 50), wal })).toBe(false);
+	it("another page size", () => {
+		const { main } = grown(4096);
+		const { wal } = grown(512);
+		expect(errorOf(() => withCommittedWal(main, wal))).toMatchObject({
+			code: "SQLITE_CORRUPT",
+			message: "the -wal beside the database belongs to one with another page size",
+		});
 	});
 });

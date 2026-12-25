@@ -125,9 +125,16 @@ Rules:
   standard error, and the exit code is 1. A busy database is retried once; if it
   is still busy, the command succeeds and the affected run is read without its
   workflow (see "Busy database").
+- Two errors come from the database files themselves: `state.db` or
+  `state.db-wal` is 2 GiB or larger, or the `state.db-wal` has a format version
+  whisper does not know or another page size than the database.
 - Check the exit code before you parse standard output.
 
 ### Busy database
+
+The database is busy while a process holds it exclusively, or changes it so
+often that no consistent copy can be read within 2 seconds. Ordinary writes do
+not make it busy.
 
 When the database is still busy after one retry, the command exits 0 and the
 affected run has `phase` and `round` as `null`. Its `state` and `reason` are
@@ -323,11 +330,10 @@ do that first.
 
 `run` holds the fields of section 1, under the same rules. `show` writes
 nothing: it appends no event, writes and deletes no file, and copies no
-transcript. For `list` and `show` alike, the one file whose bytes a read can
-change is an existing `state.db-shm`, the index SQLite keeps beside whisper's
-database while a process has it open, or after such a process was killed. When
-an agent's original transcripts are gone `show` reads the copies kept with the
-run.
+transcript. Neither `list` nor `show` changes a byte of whisper's database files,
+also while another process has the database open: each command reads the files
+once and answers from a copy in memory. When an agent's original transcripts are
+gone `show` reads the copies kept with the run.
 
 ### Agents
 
@@ -471,7 +477,7 @@ Each of these exits 1, prints a message on standard error and nothing on
 standard output:
 
 - an unknown run;
-- a database error other than a busy database;
+- a database error other than a busy database, such as the two in section 1;
 - `--limit` or `--before` without `--turn`;
 - with `--turn`: an unknown id, a `--limit` outside 1 to 500, or a `--before`
   value that is not a cursor of that run and item;

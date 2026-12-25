@@ -7,6 +7,7 @@ import {
 	rmSync,
 	statSync,
 	symlinkSync,
+	truncateSync,
 	writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -24,8 +25,17 @@ import {
 	type RunEvent,
 	type RunRecord,
 } from "../packages/cli/src/auto-run/run-store.ts";
+import { createSnapshotReader } from "../packages/cli/src/auto-run/snapshot-reader.ts";
 import { createStateReader } from "../packages/cli/src/auto-run/state-reader.ts";
 import { createCli } from "../packages/cli/src/create-cli.ts";
+import {
+	killDatabaseProcesses,
+	snapshotFromOutside,
+	startDatabaseProcess,
+	type DatabaseProcess,
+	type Snapshot,
+} from "./helpers/database-process.ts";
+import { signWalHeader } from "./helpers/wal-header.ts";
 
 /** Lets a test act between two reads of the code under test. */
 const readHook = vi.hoisted(() => ({
@@ -40,6 +50,49 @@ vi.mock("node:fs", async (importOriginal) => {
 	};
 	return { ...fs, readFileSync: readAndTell };
 });
+
+/**
+ * The files this process opened through SQLite, without the question whether one is locked, and how
+ * many databases it opened in memory.
+ */
+const native = vi.hoisted(() => ({
+	opened: [] as string[],
+	images: 0,
+	asking: false,
+}));
+vi.mock("better-sqlite3", async (importOriginal) => {
+	const { default: Real } = await importOriginal<{ default: typeof Database }>();
+	const watched = new Proxy(Real, {
+		construct(target, args: ConstructorParameters<typeof Database>) {
+			if (typeof args[0] !== "string") native.images += 1;
+			else if (!native.asking) native.opened.push(args[0]);
+			return new target(...args);
+		},
+	});
+	return { default: watched };
+});
+vi.mock(
+	"../packages/cli/src/auto-run/exclusive-holder.ts",
+	async (importOriginal) => {
+		const real =
+			await importOriginal<
+				typeof import("../packages/cli/src/auto-run/exclusive-holder.ts")
+			>();
+		return {
+			isHeldExclusively(file: string): boolean {
+				// SQLite answers a process that has the database open itself as if another one had locked
+				// it. `list` and `show` never have it open; here the broker shares their process.
+				if (broker) return false;
+				native.asking = true;
+				try {
+					return real.isHeldExclusively(file);
+				} finally {
+					native.asking = false;
+				}
+			},
+		};
+	},
+);
 
 const COLLAB_ID = "collab_c1";
 const RUN_ID = "ar_20261129100000_a1b2c3";
@@ -150,15 +203,26 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+	readHook.after = null;
+	await killDatabaseProcesses();
 	await closeBroker();
 	vi.unstubAllEnvs();
 	for (const dir of [stateRoot, home, worktree])
 		rmSync(dir, { recursive: true, force: true });
 });
 
-async function runCli(...args: string[]): Promise<string> {
+interface Outcome {
+	out: string;
+	err: string;
+	exit: number | string;
+}
+
+/** Runs `list` or `show`; neither may ever open the database itself through SQLite. */
+async function runAnyCli(...args: string[]): Promise<Outcome> {
 	const previousExitCode = process.exitCode;
 	process.exitCode = undefined;
+	native.opened.length = 0;
+	native.images = 0;
 	let out = "";
 	let err = "";
 	const logSpy = vi
@@ -173,13 +237,19 @@ async function runCli(...args: string[]): Promise<string> {
 		});
 	try {
 		await createCli().parseAsync(["node", "whisper", "auto-run", ...args]);
-		expect([err, process.exitCode ?? 0]).toEqual(["", 0]);
-		return out;
+		expect(native.opened).toEqual([]);
+		return { out, err, exit: process.exitCode ?? 0 };
 	} finally {
 		logSpy.mockRestore();
 		errorSpy.mockRestore();
 		process.exitCode = previousExitCode;
 	}
+}
+
+async function runCli(...args: string[]): Promise<string> {
+	const { out, err, exit } = await runAnyCli(...args);
+	expect([err, exit]).toEqual(["", 0]);
+	return out;
 }
 
 interface Run {
@@ -392,8 +462,8 @@ async function expectReadsLeaveNoTrace(): Promise<void> {
  * Closes the broker, then puts the files back as they were while it had them open, as a backup
  * without the `-shm` does.
  */
-async function restoreWithWal(): Promise<void> {
-	const saved = ["", "-wal"].map((suffix) => {
+async function restoreWithWal(suffixes = ["", "-wal"]): Promise<void> {
+	const saved = suffixes.map((suffix) => {
 		const file = `${databasePath()}${suffix}`;
 		return [file, readFileSync(file)] as const;
 	});
@@ -434,10 +504,10 @@ describe("reading a database with a -wal and no -shm", () => {
 		expect(brokerFiles()).toEqual(["state.db", "state.db-wal"]);
 	});
 
-	it("one reader follows a broker that takes such a database over", async () => {
+	it("each reader sees what a broker that takes such a database over has written", async () => {
 		await leavePhaseInWal();
-		const reader = createStateReader(databasePath());
 		const state = () => {
+			const reader = createSnapshotReader(databasePath());
 			const workflow = reader.readWorkflow(workflowId)!;
 			return [workflow.status, workflow.phaseName];
 		};
@@ -464,29 +534,18 @@ describe("reading a database with a -wal and no -shm", () => {
 		"a process that writes to the database while it is read, and %s, is not missed",
 		async (_name, closes) => {
 			await leavePhaseInWal();
-			let writer: Database.Database | undefined;
+			const writer = startDatabaseProcess(databasePath());
 			readHook.after = (file) => {
 				if (!String(file).endsWith("-wal")) return;
 				readHook.after = null;
-				writer = new Database(databasePath());
-				writer.exec("UPDATE workflows SET status = 'halted'");
-				if (closes) writer.close();
+				writer.run("open().exec(\"UPDATE workflows SET status = 'halted'\");");
+				if (closes) writer.run("db.close();");
 			};
-			const reader = createStateReader(databasePath());
+			const reader = createSnapshotReader(databasePath());
 			expect(reader.readWorkflow(workflowId)!.status).toBe("halted");
-			expect(writer).toBeDefined();
-			writer!.close();
+			expect(readHook.after).toBeNull();
 		},
 	);
-
-	it("a WAL that cannot be verified is left to SQLite", async () => {
-		await leavePhaseInWal();
-		const wal = readFileSync(walPath());
-		wal.writeUInt32BE(0, 0);
-		writeFileSync(walPath(), wal);
-		// SQLite takes a WAL without a valid header for an empty one.
-		expect((await listed())[0]!.phase).toBeNull();
-	});
 });
 
 describe("reading a cleanly closed database", () => {
@@ -497,10 +556,11 @@ describe("reading a cleanly closed database", () => {
 		await expectReadsLeaveNoTrace();
 	});
 
-	it("one reader follows the database as it is opened, written, and closed again", async () => {
+	it("each reader sees the database as it is opened, written, and closed again", async () => {
 		await closeBroker();
-		const reader = createStateReader(databasePath());
-		const phase = () => reader.readWorkflow(workflowId)!.phaseName;
+		const read = () =>
+			createSnapshotReader(databasePath()).readWorkflow(workflowId)!;
+		const phase = () => read().phaseName;
 		expect(phase()).toBeNull();
 
 		openBroker();
@@ -523,8 +583,18 @@ describe("reading a cleanly closed database", () => {
 			now: at(5),
 		});
 		await closeBroker();
-		expect(reader.readWorkflow(workflowId)!.status).toBe("halted");
+		expect(read().status).toBe("halted");
 		expect(brokerFiles()).toEqual(["state.db"]);
+	});
+
+	it("one reader sees the database as it was at its first read, for as long as it is used", async () => {
+		await closeBroker();
+		const reader = createSnapshotReader(databasePath());
+		const phase = () => reader.readWorkflow(workflowId)!.phaseName;
+		expect(phase()).toBeNull();
+		openBroker();
+		beginPhase(2);
+		expect(phase()).toBeNull();
 	});
 
 	it("a database behind a symbolic link is read with its WAL, and closed without a trace", async () => {
@@ -536,8 +606,8 @@ describe("reading a cleanly closed database", () => {
 			[stateRoot, worktree]
 				.flatMap((dir) => readdirSync(dir))
 				.filter((name) => name.includes(".db"));
-		const reader = createStateReader(databasePath());
-		const status = () => reader.readWorkflow(workflowId)?.status;
+		const status = () =>
+			createSnapshotReader(databasePath()).readWorkflow(workflowId)?.status;
 		expect(status()).toBe("running");
 		expect(databaseFiles()).toEqual(["state.db", "real.db"]);
 
@@ -549,6 +619,8 @@ describe("reading a cleanly closed database", () => {
 		expect(statSync(`${target}-wal`).size).toBeGreaterThan(0);
 		expect(status()).toBe("halted");
 		expect((await listed())[0]!.state).toBe("halted");
+		const pollingReader = createStateReader(databasePath());
+		expect(pollingReader.readWorkflow(workflowId)?.status).toBe("halted");
 
 		await closeBroker();
 		expect(status()).toBe("halted");
@@ -561,9 +633,272 @@ describe("reading a cleanly closed database", () => {
 	});
 });
 
+describe("reading beside another process", () => {
+	const everything = () => snapshotFromOutside(stateRoot, home, worktree);
+	const HALT = "db.exec(\"UPDATE workflows SET status = 'halted'\");";
+
+	/** `list --json`, `show --json` and `show --turn --json`, on a run in its first phase. */
+	async function everyRead(): Promise<string[][]> {
+		beginPhase(2);
+		await closeBroker();
+		const shown = JSON.parse(await runCli("show", "topic", "--json")) as {
+			phases: Array<{ turns: Array<{ id: string }> }>;
+		};
+		return [
+			["list", "--json"],
+			["show", "topic", "--json"],
+			["show", "topic", "--turn", shown.phases[0]!.turns[0]!.id, "--json"],
+		];
+	}
+
+	function openInAnotherProcess(): DatabaseProcess {
+		const other = startDatabaseProcess(databasePath());
+		other.run("open();");
+		return other;
+	}
+
+	/** The run's state in the output of `list --json` or `show --json`. */
+	function stateIn(out: string): string {
+		const json = JSON.parse(out) as { runs?: Run[]; run?: Run };
+		return (json.runs?.[0] ?? json.run)!.state;
+	}
+
+	/** Leaves the files a process had open, with a halt that only the `-wal` holds. */
+	async function leaveHaltInWal(suffixes: string[]): Promise<void> {
+		openBroker().control.haltWorkflow({
+			workflowId,
+			reason: "escalated",
+			now: at(5),
+		});
+		await restoreWithWal(suffixes);
+	}
+
+	it.each([
+		["list --json", 0],
+		["show --json", 1],
+		["show --turn --json", 2],
+	])(
+		"%s leaves only the database when a process commits and closes it right after the WAL was read",
+		async (_name, index) => {
+			const args = (await everyRead())[index]!;
+			await leaveHaltInWal(["", "-wal"]);
+			const other = startDatabaseProcess(databasePath());
+			let left: Snapshot = [];
+			readHook.after = (file) => {
+				if (!String(file).endsWith("-wal")) return;
+				readHook.after = null;
+				other.run("open().exec(\"UPDATE workflows SET status = 'running'\");");
+				other.run("db.close();");
+				expect(brokerFiles()).toEqual(["state.db"]);
+				left = everything();
+			};
+			const out = await runCli(...args);
+			expect(left).not.toEqual([]);
+			expect(brokerFiles()).toEqual(["state.db"]);
+			expect(everything()).toEqual(left);
+			if (!args.includes("--turn")) expect(stateIn(out)).toBe("running");
+		},
+	);
+
+	it.each<[string, (wal: Buffer) => Buffer]>([
+		["16 bytes long", (wal) => wal.subarray(0, 16)],
+		["one byte short of a header", (wal) => wal.subarray(0, 31)],
+		["a header alone", (wal) => wal.subarray(0, 32)],
+		["without its magic number", (wal) => (wal.writeUInt32BE(0, 0), wal)],
+		["with a damaged header", (wal) => ((wal[12]! ^= 0xff), wal)],
+	])(
+		"a -wal %s, with no -shm, counts as empty, as it does for SQLite, and stays as it is",
+		async (_name, damage) => {
+			const reads = await everyRead();
+			await leaveHaltInWal(["", "-wal"]);
+			const wal = `${databasePath()}-wal`;
+			writeFileSync(wal, damage(readFileSync(wal)));
+
+			const copy = path.join(home, "copy.db");
+			for (const suffix of ["", "-wal"])
+				writeFileSync(copy + suffix, readFileSync(databasePath() + suffix));
+			const sqlite = new Database(copy);
+			const { status } = sqlite
+				.prepare("SELECT status FROM workflows")
+				.get() as { status: string };
+			sqlite.close();
+			rmSync(copy);
+			expect(status).toBe("running");
+
+			const before = everything();
+			for (const args of reads) {
+				const out = await runCli(...args);
+				if (!args.includes("--turn")) expect(stateIn(out)).toBe(status);
+			}
+			expect(brokerFiles()).toEqual(["state.db", "state.db-wal"]);
+			expect(everything()).toEqual(before);
+		},
+	);
+
+	it("the first read after a commit beside a live process changes no byte, also not in the -shm", async () => {
+		const reads = await everyRead();
+		const other = openInAnotherProcess();
+		other.run('db.pragma("wal_checkpoint(TRUNCATE)");');
+		for (const [index, args] of reads.entries()) {
+			other.run(`db.exec("CREATE TABLE extra_${index} (x)"); ${HALT}`);
+			const before = everything();
+			expect(before.map(([name]) => name)).toContain("state.db-shm");
+			const out = await runCli(...args);
+			expect(everything()).toEqual(before);
+			if (!args.includes("--turn")) expect(stateIn(out)).toBe("halted");
+		}
+	});
+
+	it.each([
+		[
+			"restored with their -shm",
+			() => leaveHaltInWal(["", "-wal", "-shm"]),
+		],
+		[
+			"left by a killed process",
+			async () => {
+				const other = openInAnotherProcess();
+				other.run(HALT);
+				await other.kill();
+			},
+		],
+	])("files %s are read as they are", async (_name, leave) => {
+		const reads = await everyRead();
+		await leave();
+		expect(brokerFiles()).toEqual([
+			"state.db",
+			"state.db-shm",
+			"state.db-wal",
+		]);
+		const before = everything();
+		for (const args of reads) {
+			const out = await runCli(...args);
+			if (!args.includes("--turn")) expect(stateIn(out)).toBe("halted");
+		}
+		expect(everything()).toEqual(before);
+	});
+
+	it("an empty database file keeps the -wal beside it", async () => {
+		const reads = await everyRead();
+		await leaveHaltInWal(["", "-wal"]);
+		writeFileSync(databasePath(), "");
+		const before = everything();
+		for (const args of reads)
+			expect(await runAnyCli(...args)).toEqual({
+				out: "",
+				err: "no such table: workflows\n",
+				exit: 1,
+			});
+		expect(everything()).toEqual(before);
+	});
+
+	it.each<[string, () => void, RegExp]>([
+		[
+			"a -wal of an unknown format version",
+			() => {
+				const wal = readFileSync(`${databasePath()}-wal`);
+				wal.writeUInt32BE(3007001, 4);
+				signWalHeader(wal);
+				writeFileSync(`${databasePath()}-wal`, wal);
+			},
+			/^the database's -wal has the unknown format version 3007001\n$/,
+		],
+		[
+			"a -wal of a database with another page size",
+			() => {
+				const main = readFileSync(databasePath());
+				main.writeUInt16BE(8192, 16);
+				writeFileSync(databasePath(), main);
+			},
+			/^the -wal beside the database belongs to one with another page size\n$/,
+		],
+		[
+			"a database of 2 GiB",
+			() => truncateSync(databasePath(), 2 ** 31),
+			/state\.db has 2147483648 bytes; .* up to 2 GiB\n$/,
+		],
+	])("%s is an error, not a busy database", async (_name, damage, message) => {
+		const reads = await everyRead();
+		await leaveHaltInWal(["", "-wal"]);
+		damage();
+		const stats = () =>
+			brokerFiles().map((name) => {
+				const { size, mtimeNs } = statSync(path.join(stateRoot, name), {
+					bigint: true,
+				});
+				return [name, size, mtimeNs];
+			});
+		const before = stats();
+		for (const args of reads) {
+			const { out, err, exit } = await runAnyCli(...args);
+			expect([out, exit]).toEqual(["", 1]);
+			expect(err).toMatch(message);
+		}
+		expect(stats()).toEqual(before);
+	});
+
+	it("a database that never holds still is busy, and is not opened either", async () => {
+		const [list] = await everyRead();
+		const other = openInAnotherProcess();
+		other.run(`${HALT} db.exec("CREATE TABLE busy (n)");`);
+		readHook.after = (file) => {
+			if (!String(file).endsWith("state.db")) return;
+			other.run(
+				'db.pragma("wal_checkpoint(TRUNCATE)"); db.exec("INSERT INTO busy VALUES (1)");',
+			);
+		};
+		const [run] = (JSON.parse(await runCli(...list!)) as { runs: Run[] }).runs;
+		expect([run!.phase, run!.stateSince]).toEqual([null, null]);
+		readHook.after = null;
+		expect(stateIn(await runCli(...list!))).toBe("halted");
+	});
+
+	it.each([
+		["no -shm", "connect()", ["state.db", "state.db-wal"]],
+		["a -shm", "open()", ["state.db", "state.db-shm", "state.db-wal"]],
+	])(
+		"a process that holds the database exclusively, with %s, makes it busy",
+		async (_name, connection, files) => {
+			const [list, , turn] = await everyRead();
+			const other = startDatabaseProcess(databasePath());
+			other.run(
+				`const held = ${connection}; held.pragma("locking_mode = EXCLUSIVE"); held.exec("BEGIN EXCLUSIVE");`,
+			);
+			expect(brokerFiles()).toEqual(files);
+			const before = everything();
+			const [run] = (JSON.parse(await runCli(...list!)) as { runs: Run[] })
+				.runs;
+			expect([run!.phase, run!.stateSince]).toEqual([null, null]);
+			expect(await runAnyCli(...turn!)).toEqual({
+				out: "",
+				err: "The database is busy; try again.\n",
+				exit: 1,
+			});
+			expect(everything()).toEqual(before);
+		},
+		45_000,
+	);
+});
+
+/** Leaves the database open in another process, which commits about a hundred times a second. */
+async function handToBusyProcess(): Promise<void> {
+	await restoreWithWal();
+	startDatabaseProcess(databasePath()).run(`
+		db = open();
+		db.exec("CREATE TABLE busy (n)");
+		let last = 0;
+		between(() => {
+			if (performance.now() - last < 10) return;
+			last = performance.now();
+			db.exec("INSERT INTO busy VALUES (1)");
+		});
+	`);
+}
+
 it.each([
 	["a large closed database", closeBroker],
-	["a large database with a -wal and no -shm", restoreWithWal],
+	["a large database with a -wal and no -shm", () => restoreWithWal()],
+	["a large database another process keeps writing to", handToBusyProcess],
 ])(
 	"%s is read once for the whole command, not once per run",
 	async (_name, leave) => {
@@ -583,6 +918,7 @@ it.each([
 		const started = performance.now();
 		const runs = await listed();
 		expect(performance.now() - started).toBeLessThan(2000);
+		expect(native.images).toBe(1);
 		expect(runs).toHaveLength(105);
 		expect(brokerFiles()).toEqual(files);
 		expect(existsSync(path.join(runDir(RUN_ID), "transcripts"))).toBe(false);

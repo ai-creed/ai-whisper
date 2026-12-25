@@ -54,6 +54,7 @@ import { CollabResolverError } from "./runtime/collab-resolver.js";
 import { resolveCliVersion } from "./runtime/cli-package-info.js";
 import { readOrigin } from "./auto-run/origin.js";
 import { AUTO_RUN_AGENTS, type AutoRunAgent } from "./auto-run/run-store.js";
+import { createSnapshotReader } from "./auto-run/snapshot-reader.js";
 import { createStateReader } from "./auto-run/state-reader.js";
 import { isConfirmedHost, isHostAlive } from "./auto-run/wait.js";
 import { defaultWaiterAlive } from "./auto-run/waiters.js";
@@ -125,7 +126,7 @@ function autoRunAction<Args extends unknown[]>(
 }
 
 function runViewDeps(): RunViewDeps {
-	const reader = createStateReader();
+	const reader = createSnapshotReader();
 	return {
 		reader,
 		facts: reader,
