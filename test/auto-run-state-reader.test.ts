@@ -4,6 +4,7 @@ import { join } from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBrokerRuntime } from "../packages/broker/src/index.ts";
+import { appendWorkflowEvent } from "../packages/broker/src/storage/repositories/workflow-event-outbox-repository.ts";
 import { createStateReader, isBusy } from "../packages/cli/src/auto-run/state-reader.ts";
 
 const COLLAB_ID = "collab_c1";
@@ -305,11 +306,39 @@ describe("createStateReader run facts", () => {
 		control.pauseWorkflow({ workflowId, now: at(5) });
 		control.haltWorkflowForRecovery({ workflowId, reason: "pair lost", now: at(6) });
 		control.resumeWorkflow({ workflowId, now: at(7) });
+		// The attempt is closed by now, so this halt leaves no phase run behind that shows it.
+		control.pauseWorkflow({ workflowId, now: at(8) });
+		control.haltWorkflowForRecovery({ workflowId, reason: "pair lost", now: at(8) });
+		control.resumeWorkflow({ workflowId, now: at(9) });
 		await broker.stop();
-		expect(createStateReader(sqlitePath).readWorkflowFacts(workflowId)?.resumes).toEqual([
+		const resumes = () => createStateReader(sqlitePath).readWorkflowFacts(workflowId)?.resumes;
+		const known = [
 			{ at: at(2), pausedAt: null },
 			{ at: at(4), pausedAt: at(3) },
 			{ at: at(7), pausedAt: null },
+		];
+		expect(resumes()).toEqual([...known, { at: at(9), pausedAt: null }]);
+
+		// Rows from before the broker recorded the status: the halt they cannot show reads as a pause.
+		execute(
+			sqlitePath,
+			"UPDATE workflow_event_outbox SET payload_json = json_remove(payload_json, '$.previousStatus')",
+		);
+		expect(resumes()).toEqual([...known, { at: at(9), pausedAt: at(8) }]);
+	});
+
+	it("a resume that replaced neither a halt nor a pause is not one of a halt", async () => {
+		const { broker, sqlitePath, workflowId } = build();
+		const now = "2026-04-21T00:03:00Z";
+		appendWorkflowEvent(broker.db, {
+			collabId: COLLAB_ID,
+			eventName: "workflow.resumed",
+			payload: { workflowId, phaseIndex: 0, previousStatus: "running" },
+			now,
+		});
+		await broker.stop();
+		expect(createStateReader(sqlitePath).readWorkflowFacts(workflowId)?.resumes).toEqual([
+			{ at: now, pausedAt: now },
 		]);
 	});
 

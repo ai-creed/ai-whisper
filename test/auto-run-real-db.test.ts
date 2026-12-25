@@ -308,22 +308,67 @@ describe("a run the broker resumed", () => {
 		await expectRunningSince(30);
 	});
 
-	it("stateSince is moved by a halt that ended a pause, and not by a restart's own halt and resume", async () => {
-		beginPhase(2);
+	it.each([
+		["in a phase", true],
+		["before any phase", false],
+	])(
+		"stateSince is moved by a halt that ended a pause %s, and not by a restart's own halt and resume",
+		async (_when, inPhase) => {
+			if (inPhase) beginPhase(2);
+			pause(5);
+			recoveryHalt(7);
+			resume(9);
+			await expectRunningSince(9);
+			event("judgement_resume", 9.01, { reason: "in scope", message: "Go on." });
+			await expectRunningSince(9);
+			poll(7, "halted");
+			await expectRunningSince(9);
+			pause(12);
+			resume(14);
+			await expectRunningSince(9);
+
+			event("restart", 20, { resume: true, workflowWas: "running" });
+			event("pair_bound", 21);
+			await expectRunningSince(20);
+			recoveryHalt(22);
+			await expectRunningSince(20);
+			resume(23);
+			await expectRunningSince(20);
+			event("restart_resumed", 23.01);
+			await expectRunningSince(20);
+
+			pause(25);
+			recoveryHalt(26);
+			resume(28);
+			await expectRunningSince(28);
+		},
+	);
+
+	it("a halt before any phase and its resume are each listed once, and a busy database gives null", async () => {
 		pause(5);
 		recoveryHalt(7);
-		resume(9);
-		await expectRunningSince(9);
+		resume(9, "Go on.");
+		const history = async () =>
+			(
+				JSON.parse(await runCli("show", "topic", "--json")) as {
+					history: Array<{ kind: string; at: string; message?: string }>;
+				}
+			).history.map((item) => [item.kind, item.at, item.message]);
+		const resumed = ["operator_resume", at(9), "Go on."];
+		expect(await history()).toEqual([resumed]);
+		poll(7, "halted");
+		expect(await history()).toEqual([resumed, ["halt", at(7), undefined]]);
 
-		event("restart", 20, { resume: true, workflowWas: "running" });
-		event("pair_bound", 21);
-		await expectRunningSince(20);
-		recoveryHalt(22);
-		await expectRunningSince(20);
-		resume(23);
-		await expectRunningSince(20);
-		event("restart_resumed", 23.01);
-		await expectRunningSince(20);
+		await closeBroker();
+		const lock = new Database(databasePath());
+		try {
+			lock.pragma("locking_mode = EXCLUSIVE");
+			lock.exec("BEGIN EXCLUSIVE");
+			expect((await listed())[0]!.stateSince).toBeNull();
+		} finally {
+			lock.close();
+		}
+		await expectRunningSince(9);
 	});
 });
 

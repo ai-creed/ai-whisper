@@ -17,7 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Text `whisper auto-run list` shows the last 7 days by default.** With neither `--live` nor `--since` it behaves as `--since 7d` and says how many older ended runs it hid; `--since all` lists them. `list --json` with no flags still prints every run.
-- **The broker's `workflow.resumed` event carries the message given with the resume.** The new `message` field is absent when there was none. `auto-run show` reads it for a workflow resumed outside auto-run.
+- **The broker's `workflow.resumed` event carries the message given with the resume, and the status the resume replaced.** The new `message` field is absent when there was none; `auto-run show` reads it for a workflow resumed outside auto-run. The new `previousStatus` field, normally `halted` or `paused`, tells `stateSince` whether the resume ended a halt.
+- **`whisper auto-run log` no longer says "resumed after limit reset" when the host resumed nothing because the workflow was already running.** Such a limit wait now ends with "limit wait ended: the workflow was already running".
 - **`ai-whisper-auto-run` is at 0.9.0.** The supervisor lists runs with `whisper auto-run list --since 7d`.
 - **`ai-whisper-plan-execution` is at 1.2.0.** Its ledger reference defines the `Task <N>: base <sha>` line and says that `whisper auto-run list` reads it and the `complete` line.
 

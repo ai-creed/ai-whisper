@@ -1511,13 +1511,20 @@ export function createWorkflowControl(deps: WorkflowControlDeps) {
 		maybeCaptureQuiesceSnapshot({ workflowId: input.workflowId, now: input.now });
 	}
 
-	function recordResumed(workflow: WorkflowRecord, now: string, message?: string): void {
+	/** `previousStatus` is read in the resume's transaction: a halt can land after `workflow` was read. */
+	function recordResumed(
+		workflow: WorkflowRecord,
+		previousStatus: WorkflowStatus,
+		now: string,
+		message?: string,
+	): void {
 		emitAndRecord(
 			workflow.collabId,
 			"workflow.resumed",
 			{
 				workflowId: workflow.workflowId,
 				phaseIndex: workflow.currentPhaseIndex,
+				previousStatus,
 				...(message?.trim() ? { message } : {}),
 			},
 			now,
@@ -1564,16 +1571,18 @@ export function createWorkflowControl(deps: WorkflowControlDeps) {
 				patch: { resumeSeed: marker },
 				now,
 			});
+			const { status } = getWorkflowById(db, workflow.workflowId)!;
 			setWorkflowStatus(db, {
 				workflowId: workflow.workflowId,
 				status: "running",
 				haltReason: null,
 				now,
 			});
+			return status;
 		});
-		tx.immediate();
+		const previousStatus = tx.immediate();
 
-		recordResumed(workflow, now, message);
+		recordResumed(workflow, previousStatus, now, message);
 	}
 
 	/**
@@ -1681,6 +1690,7 @@ export function createWorkflowControl(deps: WorkflowControlDeps) {
 				});
 			}
 
+			const { status } = getWorkflowById(db, input.workflowId)!;
 			setWorkflowStatus(db, {
 				workflowId: input.workflowId,
 				status: "running",
@@ -1696,10 +1706,11 @@ export function createWorkflowControl(deps: WorkflowControlDeps) {
 				},
 				now: input.now,
 			});
+			return status;
 		});
-		tx.immediate();
+		const previousStatus = tx.immediate();
 
-		recordResumed(workflow, input.now, input.message);
+		recordResumed(workflow, previousStatus, input.now, input.message);
 	}
 
 	function cancelWorkflow(input: { workflowId: string; now: string }): void {

@@ -131,7 +131,7 @@ export interface RunFactsReader {
 export interface LifecycleSources {
 	workflow: WorkflowHistory["workflow"];
 	/** Source 1: the workflow's outbox rows, oldest first. */
-	outbox: Array<{ eventName: string; at: string; message?: string }>;
+	outbox: Array<{ eventName: string; at: string; message?: string; previousStatus?: string }>;
 	/** Source 2: the run's events; only `workflow_status` events are used. */
 	runEvents: RunEvent[];
 	/** Source 3: phase runs that ended escalated, with their chain's terminal reason. */
@@ -237,19 +237,29 @@ function readOutbox(
 		)
 		.all(collabId) as Array<{ event_name: string; payload_json: string; created_at: string }>;
 	return rows.flatMap((row) => {
-		let payload: { workflowId?: unknown; message?: unknown };
+		let payload: { workflowId?: unknown; message?: unknown; previousStatus?: unknown };
 		try {
 			payload = JSON.parse(row.payload_json) as typeof payload;
 		} catch {
 			return [];
 		}
+		const { message, previousStatus } = payload;
 		if (payload.workflowId !== workflowId) return [];
-		const message = typeof payload.message === "string" ? { message: payload.message } : {};
-		return [{ eventName: row.event_name, at: row.created_at, ...message }];
+		return [
+			{
+				eventName: row.event_name,
+				at: row.created_at,
+				...(typeof message === "string" ? { message } : {}),
+				...(typeof previousStatus === "string" ? { previousStatus } : {}),
+			},
+		];
 	});
 }
 
-/** The outbox carries no halts: an attempt that ended escalated after the pause is what shows one. */
+/**
+ * The outbox carries no halts. A resume says which status it replaced; one recorded before the
+ * broker did so shows a halt only by an attempt that ended escalated after the pause.
+ */
 function recordedResumes(
 	outbox: LifecycleSources["outbox"],
 	escalatedAt: string[],
@@ -258,6 +268,9 @@ function recordedResumes(
 		if (row.eventName !== "workflow.resumed") return [];
 		const previous = outbox[index - 1];
 		const pausedAt = previous?.eventName === "workflow.paused" ? previous.at : null;
+		if (row.previousStatus !== undefined) {
+			return [{ at: row.at, pausedAt: row.previousStatus === "halted" ? null : (pausedAt ?? row.at) }];
+		}
 		const halted =
 			pausedAt !== null &&
 			escalatedAt.some((at) => timeOf(at) >= timeOf(pausedAt) && timeOf(at) <= timeOf(row.at));

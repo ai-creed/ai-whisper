@@ -89,7 +89,10 @@ function takenOverMs(events: RunEvent[]): number {
 	return end ? Date.parse(end.at) : Infinity;
 }
 
-/** A paused workflow's run already reads `running`, so ending the pause starts nothing. */
+/**
+ * A paused workflow's run already reads `running`, so ending the pause starts nothing. The run's
+ * events can show a halt that the database does not, for a resume an earlier version recorded.
+ */
 function endedHalt(resume: RecordedResume, events: RunEvent[]): boolean {
 	if (resume.pausedAt === null) return true;
 	const pausedMs = Date.parse(resume.pausedAt);

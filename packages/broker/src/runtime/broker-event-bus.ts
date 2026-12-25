@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import type { AgentType } from "@ai-whisper/shared";
+import type { WorkflowStatus } from "../storage/repositories/workflow-repository.js";
 
 export type BrokerEventMap = {
 	"chain.resolved": { collabId: string; chainId: string };
@@ -36,8 +37,16 @@ export type BrokerEventMap = {
 	"workflow.halted": { workflowId: string; reason: string };
 	"workflow.canceled": { workflowId: string; reason: string };
 	"workflow.done": { workflowId: string };
-	/** `message` is the note supplied with the resume, when there was one. */
-	"workflow.resumed": { workflowId: string; phaseIndex: number; message?: string };
+	/**
+	 * `previousStatus` is the status the resume replaced, absent from rows an earlier version recorded.
+	 * `message` is the note supplied with the resume, when there was one.
+	 */
+	"workflow.resumed": {
+		workflowId: string;
+		phaseIndex: number;
+		previousStatus?: WorkflowStatus;
+		message?: string;
+	};
 	"workflow.paused": { workflowId: string };
 };
 
