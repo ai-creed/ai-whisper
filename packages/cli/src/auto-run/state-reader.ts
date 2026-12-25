@@ -53,9 +53,14 @@ export interface HandoffRow {
 	handedBackAt: string | null;
 	verdict: string | null;
 	verdictAt: string | null;
+	phaseRunId: string | null;
+	status: string;
+	resolvedAt: string | null;
+	lastActivityAt: string;
 }
 
 export interface PhaseRunRow {
+	phaseRunId: string;
 	phaseIndex: number;
 	phaseName: string;
 	startedAt: string;
@@ -98,6 +103,18 @@ export interface TurnChangeReader {
 /** Kept apart from StateReader so callers that only poll status need not provide it. */
 export interface WorkflowHistoryReader {
 	readWorkflowHistory(workflowId: string, runEvents: RunEvent[]): WorkflowHistory | null;
+}
+
+export interface WorkflowFacts {
+	openTurn: { agent: AutoRunAgent; round: number; since: string } | null;
+	lastHandbackAt: Partial<Record<AutoRunAgent, string>>;
+}
+
+/** Every method throws when the database stays busy after one retry, and returns null for a missing row or file. */
+export interface RunFactsReader {
+	readWorkflowStrict(workflowId: string): WorkflowSnapshot | null;
+	readWorkflowFacts(workflowId: string): WorkflowFacts | null;
+	readWorkflowHistoryStrict(workflowId: string, runEvents: RunEvent[]): WorkflowHistory | null;
 }
 
 export interface LifecycleSources {
@@ -211,7 +228,7 @@ export function isBusy(error: unknown): boolean {
 
 export function createStateReader(
 	sqlitePath: string = getSharedSqlitePath(),
-): StateReader & WorkflowHistoryReader & HandbackReader & TurnChangeReader {
+): StateReader & WorkflowHistoryReader & HandbackReader & TurnChangeReader & RunFactsReader {
 	function attempt<T>(fn: (db: Database.Database) => T): T {
 		const db = new Database(sqlitePath, { readonly: true, fileMustExist: true });
 		try {
@@ -234,17 +251,21 @@ export function createStateReader(
 		return attempt(fn);
 	}
 
-	/** Like `readStrict`, but a database that stays busy reads as `fallback`. */
-	function read<T>(fallback: T, fn: (db: Database.Database) => T): T {
+	function fallbackWhenBusy<T>(fallback: T, run: () => T): T {
 		try {
-			return readStrict(fallback, fn);
+			return run();
 		} catch (error) {
 			if (isBusy(error)) return fallback;
 			throw error;
 		}
 	}
 
-	return {
+	/** Like `readStrict`, but a database that stays busy reads as `fallback`. */
+	function read<T>(fallback: T, fn: (db: Database.Database) => T): T {
+		return fallbackWhenBusy(fallback, () => readStrict(fallback, fn));
+	}
+
+	const reader: ReturnType<typeof createStateReader> = {
 		readCollabForWorkspace(workspaceRoot) {
 			return read<{ collabId: string; status: string } | null>(null, (db) => {
 				const row = db
@@ -283,8 +304,11 @@ export function createStateReader(
 			});
 		},
 
-		readWorkflow(workflowId) {
-			return read<WorkflowSnapshot | null>(null, (db) => {
+		readWorkflow: (workflowId) =>
+			fallbackWhenBusy(null, () => reader.readWorkflowStrict(workflowId)),
+
+		readWorkflowStrict(workflowId) {
+			return readStrict<WorkflowSnapshot | null>(null, (db) => {
 				const workflow = db
 					.prepare(
 						"SELECT status, halt_reason, updated_at FROM workflows WHERE workflow_id = ?",
@@ -353,8 +377,53 @@ export function createStateReader(
 			});
 		},
 
-		readWorkflowHistory(workflowId, runEvents) {
-			return read<WorkflowHistory | null>(null, (db) => {
+		readWorkflowFacts(workflowId) {
+			return readStrict<WorkflowFacts | null>(null, (db) => {
+				const workflow = db
+					.prepare("SELECT status FROM workflows WHERE workflow_id = ?")
+					.get(workflowId) as { status: string } | undefined;
+				if (!workflow) return null;
+				const open =
+					workflow.status === "done" || workflow.status === "canceled"
+						? undefined
+						: (db
+								.prepare(
+									`SELECT h.target_agent, h.round_number, h.created_at
+									 FROM relay_handoff h
+									 LEFT JOIN workflow_phases p ON p.phase_run_id = h.phase_run_id
+									 WHERE h.workflow_id = ? AND h.status IN ('pending', 'deferred', 'accepted')
+									   AND p.ended_at IS NULL
+									 ORDER BY h.created_at DESC, h.rowid DESC
+									 LIMIT 1`,
+								)
+								.get(workflowId) as
+								| { target_agent: string; round_number: number | null; created_at: string }
+								| undefined);
+				const handbacks = db
+					.prepare(
+						`SELECT target_agent, MAX(COALESCE(resolved_at, last_activity_at)) AS at
+						 FROM relay_handoff WHERE workflow_id = ? AND handback_text IS NOT NULL
+						 GROUP BY target_agent`,
+					)
+					.all(workflowId) as Array<{ target_agent: string; at: string }>;
+				return {
+					openTurn: open
+						? {
+								agent: open.target_agent as AutoRunAgent,
+								round: open.round_number ?? 1,
+								since: open.created_at,
+							}
+						: null,
+					lastHandbackAt: Object.fromEntries(handbacks.map((row) => [row.target_agent, row.at])),
+				};
+			});
+		},
+
+		readWorkflowHistory: (workflowId, runEvents) =>
+			fallbackWhenBusy(null, () => reader.readWorkflowHistoryStrict(workflowId, runEvents)),
+
+		readWorkflowHistoryStrict(workflowId, runEvents) {
+			return readStrict<WorkflowHistory | null>(null, (db) => {
 				const row = db
 					.prepare(
 						"SELECT collab_id, status, halt_reason, created_at, updated_at FROM workflows WHERE workflow_id = ?",
@@ -423,7 +492,7 @@ export function createStateReader(
 					.prepare(
 						`SELECT h.handoff_id, p.phase_name, h.round_number, h.handoff_step, h.sender_agent,
 						        h.target_agent, h.request_text, h.created_at, h.handback_text, h.resolved_at,
-						        h.last_activity_at,
+						        h.last_activity_at, h.phase_run_id, h.status,
 						        COALESCE(h.evaluator_verdict, v.verdict) AS verdict,
 						        CASE WHEN h.evaluator_verdict IS NOT NULL THEN h.evaluator_evaluated_at
 						             ELSE v.created_at END AS verdict_at
@@ -449,6 +518,8 @@ export function createStateReader(
 					handback_text: string | null;
 					resolved_at: string | null;
 					last_activity_at: string;
+					phase_run_id: string | null;
+					status: string;
 					verdict: string | null;
 					verdict_at: string | null;
 				}>;
@@ -456,6 +527,7 @@ export function createStateReader(
 				return {
 					workflow,
 					phaseRuns: phases.map((phase) => ({
+						phaseRunId: phase.phase_run_id,
 						phaseIndex: phase.phase_index,
 						phaseName: phase.phase_name,
 						startedAt: phase.started_at,
@@ -495,9 +567,14 @@ export function createStateReader(
 								: (handoff.resolved_at ?? handoff.last_activity_at),
 						verdict: handoff.verdict,
 						verdictAt: handoff.verdict_at,
+						phaseRunId: handoff.phase_run_id,
+						status: handoff.status,
+						resolvedAt: handoff.resolved_at,
+						lastActivityAt: handoff.last_activity_at,
 					})),
 				};
 			});
 		},
 	};
+	return reader;
 }

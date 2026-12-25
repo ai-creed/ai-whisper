@@ -147,6 +147,10 @@ describe("timeline rendering", () => {
 					handedBackAt: null,
 					verdict: null,
 					verdictAt: null,
+					phaseRunId: null,
+					status: "pending",
+					resolvedAt: null,
+					lastActivityAt: at("10:02:14"),
 				},
 				{
 					handoffId: "ho_2",
@@ -161,6 +165,10 @@ describe("timeline rendering", () => {
 					handedBackAt: at("10:19:40"),
 					verdict: "findings",
 					verdictAt: at("10:19:41"),
+					phaseRunId: null,
+					status: "handed_back",
+					resolvedAt: at("10:19:40"),
+					lastActivityAt: at("10:14:02"),
 				},
 			],
 		});
@@ -281,6 +289,10 @@ describe("timeline rendering", () => {
 					handedBackAt: at("10:15:00"),
 					verdict: null,
 					verdictAt: null,
+					phaseRunId: null,
+					status: "handed_back",
+					resolvedAt: at("10:15:00"),
+					lastActivityAt: at("10:14:02"),
 				},
 			],
 		});
@@ -395,8 +407,8 @@ describe("timeline rendering", () => {
 		const history = emptyHistory({
 			lifecycle,
 			phaseRuns: [
-				{ phaseIndex: 0, phaseName: "spec-refining", startedAt: at("10:00:01"), endedAt: at("10:10:00"), outcome: "escalated" },
-				{ phaseIndex: 0, phaseName: "spec-refining", startedAt: at("10:20:01"), endedAt: at("10:40:00"), outcome: "done" },
+				{ phaseRunId: "wfp_1", phaseIndex: 0, phaseName: "spec-refining", startedAt: at("10:00:01"), endedAt: at("10:10:00"), outcome: "escalated" },
+				{ phaseRunId: "wfp_2", phaseIndex: 0, phaseName: "spec-refining", startedAt: at("10:20:01"), endedAt: at("10:40:00"), outcome: "done" },
 			],
 			handoffs: [
 				{
@@ -412,6 +424,10 @@ describe("timeline rendering", () => {
 					handedBackAt: null,
 					verdict: null,
 					verdictAt: null,
+					phaseRunId: null,
+					status: "pending",
+					resolvedAt: null,
+					lastActivityAt: at("10:00:01"),
 				},
 			],
 		});
@@ -714,6 +730,10 @@ describe("rebuildTimeline", () => {
 			handedBackAt: text === null ? null : at(t),
 			verdict: null,
 			verdictAt: null,
+			phaseRunId: null,
+			status: text === null ? "pending" : "handed_back",
+			resolvedAt: text === null ? null : at(t),
+			lastActivityAt: at(t),
 		});
 		const withReviews = (
 			...handoffs: WorkflowHistory["handoffs"]
@@ -1194,8 +1214,16 @@ describe("timeline against a real database", () => {
 			haltReason: null,
 		});
 		expect(history.phaseRuns).toEqual([
-			{ phaseIndex: 0, phaseName: "spec-refining", startedAt: at("10:01:00"), endedAt: null, outcome: null },
+			{
+				phaseRunId: expect.any(String),
+				phaseIndex: 0,
+				phaseName: "spec-refining",
+				startedAt: at("10:01:00"),
+				endedAt: null,
+				outcome: null,
+			},
 		]);
+		expect(history.handoffs[0]!.phaseRunId).toBe(history.phaseRuns[0]!.phaseRunId);
 		expect(history.lifecycle).toEqual([{ at: at("10:00:00"), name: "created", reason: null, key: null }]);
 		expect(history.handoffs).toHaveLength(2);
 		expect(history.handoffs[0]).toEqual({
@@ -1211,6 +1239,10 @@ describe("timeline against a real database", () => {
 			handedBackAt: at("10:05:00"),
 			verdict: "findings",
 			verdictAt: at("10:05:03"),
+			phaseRunId: expect.any(String),
+			status: "handed_back",
+			resolvedAt: at("10:05:00"),
+			lastActivityAt: at("10:05:00"),
 		});
 		expect(history.handoffs[1]).toMatchObject({
 			phaseName: "spec-refining",
