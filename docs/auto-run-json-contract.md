@@ -14,11 +14,12 @@ has a `schemaVersion` field, currently `1`. The entries of `runs` do not.
 
 ## 1. `whisper auto-run list --json`
 
-Prints every run and exits 0:
+Prints the runs and exits 0. With no flags that is every run:
 
 ```json
 {
   "schemaVersion": 1,
+  "filter": { "live": false, "since": "all" },
   "runs": [
     {
       "id": "ar_20261209170705_e2aee85c",
@@ -50,6 +51,33 @@ Prints every run and exits 0:
 }
 ```
 
+### Filtering
+
+A run is live unless its `state` is `done`, `canceled` or `setup_failed`. Both
+flags narrow the ended runs only: every live run is listed, whatever its age.
+
+- `--live` keeps an ended run only while its worktree exists
+  (`worktreePresent`), however long ago it ended.
+- `--since <window>` keeps an ended run only if it ended within the window. The
+  window is a number of days or hours of at least 1, such as `7d` or `36h`, or
+  `all`. A run ended at the workflow's last update when it is `done`, at the
+  first `stop` when it is `canceled` (or the workflow's last update when it was
+  canceled another way), and at the latest setup failure when it is
+  `setup_failed`. An ended run whose end time cannot be read is left out by any
+  window other than `all`.
+- With both flags an ended run must pass both.
+- Any other `--since` value is an error: nothing is printed on standard output,
+  the message goes to standard error, and the exit code is 1.
+
+`--json` applies no default: without flags it prints every run. The text output
+differs: with neither flag it behaves as `--since 7d` and, when that hides runs,
+ends with their number. With `--live` alone it applies no window.
+
+`filter` holds the values applied: `live` is a boolean, and `since` is the value
+as given, or `"all"` when `--since` was not passed.
+
+### Run fields
+
 Each run has these fields:
 
 | Field | Type | Content |
@@ -79,14 +107,14 @@ Each run has these fields:
 | `worktreePresent` | boolean | Whether the run's worktree directory exists now. |
 | `stateSince` | string or null | The time the run entered the state that `state` reports, as ISO 8601. For a `done` run it is the workflow's last update; for a `canceled` run the first `stop`, or the workflow's last update when it was canceled another way; for a `setup_failed` run the latest setup failure. For `halted`, `parked`, `pair_lost` and `limit_wait` it is the time of the event or workflow change that put the run there. For `running` it is the time of the start, resume or restart that last made it run. For `stalled`, which whisper works out when it reads the run, it is the time the stall rule was first met. `null` when whisper cannot tell, and whenever `state` is provisional because the database is busy. It does not change between two readings that report the same unbroken state. |
 
-A run is live unless its `state` is `done`, `canceled` or `setup_failed`. For a
-run that is not live, the fields from `lastEntryAt` to `stateSince` are all
-`null` except `worktreePresent`, `startedBy` and `stateSince`.
+For a run that is not live, the fields from `lastEntryAt` to `stateSince` are
+all `null` except `worktreePresent`, `startedBy` and `stateSince`.
 
 Rules:
 
 - Runs are ordered newest first, the same order as the text output.
-- With no runs the output is `{"schemaVersion":1,"runs":[]}`.
+- With no runs and no flags the output is
+  `{"schemaVersion":1,"filter":{"live":false,"since":"all"},"runs":[]}`.
 - The output is one line of JSON followed by a newline.
 - A run whose record cannot be read is left out of `runs`, as it is in the text
   output.

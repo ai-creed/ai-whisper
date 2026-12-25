@@ -62,7 +62,7 @@ import { parseNoticeCapMs } from "./runtime/providers.js";
 import { runAutoRunHostCommand } from "./commands/auto-run/host.js";
 import { checkJsonFlags, type JsonFlags } from "./auto-run/json-output.js";
 import type { RunViewDeps } from "./auto-run/run-view.js";
-import { runAutoRunList, runAutoRunListJson } from "./commands/auto-run/list.js";
+import { runAutoRunList, runAutoRunListJson, type ListFlags } from "./commands/auto-run/list.js";
 import { runAutoRunLog } from "./commands/auto-run/log.js";
 import { runAutoRunPark } from "./commands/auto-run/park.js";
 import {
@@ -982,8 +982,13 @@ export function createCli(): Command {
 		.description("List auto-runs, newest first")
 		.option("--json", "Print machine-readable JSON instead of text")
 		.option("--pretty", "With --json, indent the JSON for reading")
+		.option("--live", "Keep every live run, and an ended run only while its worktree exists")
+		.option(
+			"--since <window>",
+			"Keep every live run, and an ended run only if it ended within 7d, 36h, ... or all (text default: 7d)",
+		)
 		.action(
-			autoRunAction((opts: JsonFlags) => {
+			autoRunAction((opts: JsonFlags & ListFlags) => {
 				checkJsonFlags(opts);
 				const reader = createStateReader();
 				const deps: RunViewDeps = {
@@ -994,7 +999,9 @@ export function createCli(): Command {
 					isWaiterAlive: defaultWaiterAlive,
 					noticeCapMs: parseNoticeCapMs(),
 				};
-				console.log(opts.json ? runAutoRunListJson(deps, opts.pretty) : runAutoRunList(deps));
+				console.log(
+					opts.json ? runAutoRunListJson(deps, opts, opts.pretty) : runAutoRunList(deps, opts),
+				);
 			}),
 		);
 

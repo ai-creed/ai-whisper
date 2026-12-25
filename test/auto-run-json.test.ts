@@ -326,16 +326,20 @@ describe("auto-run views", () => {
 
 	it("list json: empty list", () => {
 		expect(runAutoRunListJson(viewDeps({ reader: stubReader(), nowMs: T0 }))).toBe(
-			'{"schemaVersion":1,"runs":[]}',
+			'{"schemaVersion":1,"filter":{"live":false,"since":"all"},"runs":[]}',
 		);
 	});
 
 	it("list json: the views, compact on one line and pretty with tabs", () => {
 		const deps = seedEveryState();
 		const compact = runAutoRunListJson(deps);
-		const pretty = runAutoRunListJson(deps, true);
+		const pretty = runAutoRunListJson(deps, {}, true);
 		expect(compact).not.toContain("\n");
-		expect(JSON.parse(compact)).toEqual({ schemaVersion: 1, runs: readRunViews(deps) });
+		expect(JSON.parse(compact)).toEqual({
+			schemaVersion: 1,
+			filter: { live: false, since: "all" },
+			runs: readRunViews(deps),
+		});
 		expect(pretty).toContain('\n\t"runs": [');
 		expect(JSON.stringify(JSON.parse(pretty))).toBe(compact);
 	});
@@ -346,6 +350,7 @@ describe("auto-run views", () => {
 		const [listSection = "", startSection = ""] = doc.split("\n## 2. ");
 		expect(startSection).not.toBe("");
 		const views = readRunViews(seedEveryState());
+		for (const word of ["`--live`", "`--since", "`filter`"]) expect(listSection).toContain(word);
 		for (const field of Object.keys(views[0]!)) expect(listSection).toContain(`| \`${field}\` |`);
 		const stateRow = listSection.split("\n").find((line) => line.startsWith("| `state` |")) ?? "";
 		const listedStates = stateRow.slice(stateRow.indexOf("One of"), stateRow.indexOf("See section 4"));

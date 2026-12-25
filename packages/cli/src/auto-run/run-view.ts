@@ -214,11 +214,32 @@ export function readRunDetail(
 	return { view, observation, busy, facts, activity, endTime: runEndTime(state, observation) };
 }
 
-export function readRunViews(deps: RunViewDeps): RunView[] {
+function readRunDetails(deps: RunViewDeps): RunViewDetail[] {
 	const lookup = createActivityLookup({
 		...(deps.home === undefined ? {} : { home: deps.home }),
 		isHostAlive: (host) => deps.isHostAlive(host),
 		nowMs: deps.nowMs,
 	});
-	return listRunRecords().map((record) => readRunDetail(record, deps, lookup).view);
+	return listRunRecords().map((record) => readRunDetail(record, deps, lookup));
+}
+
+export function readRunViews(deps: RunViewDeps): RunView[] {
+	return readRunDetails(deps).map((detail) => detail.view);
+}
+
+/** Both filters narrow ended runs only: a live run is always kept. */
+export function readFilteredViews(
+	deps: RunViewDeps,
+	filter: { live: boolean; sinceMs: number | "all" },
+): { views: RunView[]; hidden: number } {
+	const all = readRunDetails(deps);
+	const views = all
+		.filter(({ view, endTime }) => {
+			if (isLive(view.state)) return true;
+			if (filter.live && !view.worktreePresent) return false;
+			if (filter.sinceMs === "all") return true;
+			return endTime !== null && Date.parse(endTime) >= deps.nowMs - filter.sinceMs;
+		})
+		.map((detail) => detail.view);
+	return { views, hidden: all.length - views.length };
 }

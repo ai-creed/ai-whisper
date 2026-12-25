@@ -106,10 +106,40 @@ describe("auto-run list flags", () => {
 
 	it("list --json with no runs", async () => {
 		expect(await runCli("list", "--json")).toEqual({
-			out: '{"schemaVersion":1,"runs":[]}\n',
+			out: '{"schemaVersion":1,"filter":{"live":false,"since":"all"},"runs":[]}\n',
 			err: "",
 			exitCode: 0,
 		});
+	});
+
+	it.each([
+		["--since", "7"],
+		["--since", "week"],
+		["--since", "0d"],
+	])("list %s %s exits 1 with empty stdout", async (flag, value) => {
+		seedRun();
+		for (const args of [["list"], ["list", "--json"]]) {
+			const result = await runCli(...args, flag, value);
+			expect(result.out).toBe("");
+			expect(result.err).toContain("--since");
+			expect(result.exitCode).toBe(1);
+		}
+	});
+
+	it("list passes --live and --since on to both outputs", async () => {
+		seedRun();
+		// Far older than any window against the real clock the command reads.
+		appendRunEvent("ar_20261129120000_0a1", { at: "2000-01-01T00:00:00.000Z", type: "setup_failed" });
+		const listed = async (...flags: string[]) => {
+			const { out } = await runCli("list", "--json", ...flags);
+			return (JSON.parse(out) as { runs: unknown[] }).runs.length;
+		};
+		expect(await listed()).toBe(1);
+		expect(await listed("--since", "1d")).toBe(0);
+		expect(await listed("--live")).toBe(0);
+		expect((await runCli("list")).out).toContain("1 older ended run(s) hidden");
+		expect((await runCli("list", "--since", "all")).out).toContain("broken  ");
+		expect((await runCli("list", "--live")).out).toBe("No auto-runs.\n");
 	});
 
 	it("list --json and --pretty carry the same data", async () => {

@@ -7,6 +7,15 @@ export function isLive(state: RunState): boolean {
 	return !ENDED_STATES.includes(state);
 }
 
+const WINDOW_UNIT_MS = { d: 86_400_000, h: 3_600_000 };
+
+export function parseSinceWindow(value: string): number | "all" {
+	if (value === "all") return "all";
+	const [, count, unit] = /^(\d+)([dh])$/.exec(value) ?? [];
+	if (Number(count) >= 1) return Number(count) * WINDOW_UNIT_MS[unit as keyof typeof WINDOW_UNIT_MS];
+	throw new Error(`--since takes a number of days or hours such as 7d or 36h, or "all"; got "${value}".`);
+}
+
 /** A halt held back by a limit wait or a restart becomes the run's state only when one of these ends that. */
 const HALT_REVEALING: readonly RunEventType[] = [
 	"limit_wait_expired",
