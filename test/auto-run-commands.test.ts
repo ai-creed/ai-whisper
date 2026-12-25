@@ -147,6 +147,7 @@ describe("auto-run commands", () => {
 			cwd: repo,
 			spec: "spec.md",
 			name: "nightly",
+			origin: null,
 			reader: stubReader(),
 			isHostAlive: () => true,
 			launchHost,
@@ -419,7 +420,7 @@ describe("auto-run commands", () => {
 			expect(out[1]).toMatch(/\s2d$/);
 
 			const halted = stubReader(() => workflow({ status: "halted", haltReason: "escalated" }));
-			runAutoRunPark({ run: "nightly", reason: "needs a human", reader: halted, nowMs: T0, isHostAlive: alive });
+			runAutoRunPark({ run: "nightly", reason: "needs a human", origin: null, reader: halted, nowMs: T0, isHostAlive: alive });
 			out = runAutoRunList({ reader: halted, nowMs: T0, isHostAlive: alive }).split("\n");
 			expect(out[0]).toBe(
 				"nightly  sdd  parked  implement r2  /repo/.worktrees/nightly  3h — needs a human",
@@ -450,6 +451,7 @@ describe("auto-run commands", () => {
 				runAutoRunPark({
 					run: "nightly",
 					reason: "why",
+					origin: null,
 					reader: stubReader(() => workflow()),
 					nowMs: T0,
 					isHostAlive: alive,
@@ -464,6 +466,7 @@ describe("auto-run commands", () => {
 				runAutoRunPark({
 					run: "nightly",
 					reason: "   ",
+					origin: null,
 					reader: stubReader(() => workflow({ status: "halted", haltReason: "x" })),
 					nowMs: T0,
 					isHostAlive: alive,
@@ -478,6 +481,7 @@ describe("auto-run commands", () => {
 			const message = runAutoRunPark({
 				run: "nightly",
 				reason: "waiting for the operator",
+				origin: null,
 				reader: stubReader(halted),
 				nowMs: T0,
 				isHostAlive: alive,

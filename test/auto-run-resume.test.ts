@@ -84,6 +84,7 @@ describe("auto-run resume", () => {
 			message: "Use the existing helper.",
 			reason: "Stays within the approved spec.",
 			by: "supervisor",
+			origin: null,
 			reader: readerOf(workflow),
 			isHostAlive: () => true,
 			resumeWorkflow,
@@ -230,6 +231,7 @@ describe("auto-run resume", () => {
 			at: T0,
 			type: "operator_resume",
 			message: "Use the existing helper.",
+			origin: null,
 		});
 		await expect(resume({ by: "supervisor" }).promise).rejects.toThrow("judgement resumes");
 	});
@@ -281,6 +283,7 @@ describe("auto-run resume", () => {
 				haltReason: "reviewer rejected twice",
 				reason: "Stays within the approved spec.",
 				message: "Use the existing helper.",
+				origin: null,
 			},
 		]);
 	});

@@ -52,6 +52,7 @@ import { buildEnvReport, renderEnvReportText } from "./commands/env/report.js";
 import { connectAgentCommand, connectToWorkspaceBroker } from "./runtime/broker-connect.js";
 import { CollabResolverError } from "./runtime/collab-resolver.js";
 import { resolveCliVersion } from "./runtime/cli-package-info.js";
+import { readOrigin } from "./auto-run/origin.js";
 import { AUTO_RUN_AGENTS, type AutoRunAgent } from "./auto-run/run-store.js";
 import { createStateReader } from "./auto-run/state-reader.js";
 import { isConfirmedHost, isHostAlive } from "./auto-run/wait.js";
@@ -928,6 +929,7 @@ export function createCli(): Command {
 						...(opts.maxJudgementResumes !== undefined
 							? { maxJudgementResumes: opts.maxJudgementResumes }
 							: {}),
+						origin: readOrigin(),
 						reader: createStateReader(),
 						isHostAlive: (host) => isHostAlive(host),
 						launchHost: launchAutoRunHost,
@@ -987,6 +989,7 @@ export function createCli(): Command {
 					runAutoRunPark({
 						run,
 						reason: opts.reason,
+						origin: readOrigin(),
 						reader: createStateReader(),
 						nowMs: Date.now(),
 						isHostAlive: (host) => isHostAlive(host),
@@ -1103,6 +1106,7 @@ export function createCli(): Command {
 							message: opts.message,
 							...(opts.reason !== undefined ? { reason: opts.reason } : {}),
 							by: opts.by,
+							origin: readOrigin(),
 							reader: createStateReader(),
 							isHostAlive: (host) => isHostAlive(host),
 							now: () => new Date().toISOString(),
@@ -1136,6 +1140,7 @@ export function createCli(): Command {
 				console.log(
 					await runAutoRunRestart({
 						run,
+						origin: readOrigin(),
 						reader: createStateReader(),
 						nowMs: Date.now(),
 						isHostAlive: (host) => isHostAlive(host),

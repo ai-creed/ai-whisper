@@ -105,7 +105,7 @@ function seedEveryState(): RunViewDeps {
 		nowMs: T0,
 		isHostAlive: (host) => host?.pid !== 999,
 	};
-	runAutoRunPark({ run: "parked", reason: "needs a human", ...deps });
+	runAutoRunPark({ run: "parked", reason: "needs a human", origin: null, ...deps });
 	return deps;
 }
 
@@ -243,7 +243,7 @@ describe("auto-run views", () => {
 			isHostAlive: () => true,
 		};
 		writeRunRecord(record(1, "again"));
-		runAutoRunPark({ run: "again", reason: "old park", ...deps });
+		runAutoRunPark({ run: "again", reason: "old park", origin: null, ...deps });
 		appendRunEvent(runId(1), { at: new Date(T0).toISOString(), type: "operator_resume" });
 		snapshot = workflow({
 			status: "halted",

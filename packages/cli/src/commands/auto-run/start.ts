@@ -36,6 +36,7 @@ export interface AutoRunStartInput {
 	reviewer?: AutoRunAgent;
 	setup?: string;
 	maxJudgementResumes?: number;
+	origin: string | null;
 	reader: StateReader;
 	isHostAlive(host: RunRecord["host"]): boolean;
 	launchHost(runId: string): void;
@@ -145,6 +146,7 @@ export async function runAutoRunStart(input: AutoRunStartInput): Promise<AutoRun
 		host: null,
 		collabId: null,
 		workflowId: null,
+		startedBy: { origin: input.origin },
 	});
 	input.launchHost(runId);
 	return {

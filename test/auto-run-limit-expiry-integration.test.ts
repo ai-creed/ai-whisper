@@ -168,6 +168,7 @@ describe("auto-run limit expiry against the real broker", () => {
 				message,
 				reason,
 				by: "supervisor",
+				origin: null,
 				reader,
 				isHostAlive: () => true,
 				resumeWorkflow: async (record, text) =>

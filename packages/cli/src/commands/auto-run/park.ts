@@ -6,6 +6,7 @@ import { observeRun } from "../../auto-run/wait.js";
 export function runAutoRunPark(input: {
 	run: string;
 	reason: string;
+	origin: string | null;
 	reader: StateReader;
 	nowMs: number;
 	isHostAlive(host: RunRecord["host"]): boolean;
@@ -26,6 +27,7 @@ export function runAutoRunPark(input: {
 		reason,
 		outcome: raw.outcome,
 		condition: conditionKey(observation, raw.outcome),
+		origin: input.origin,
 	});
 	return `Parked auto-run ${record.name}: ${reason}`;
 }

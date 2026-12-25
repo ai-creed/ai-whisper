@@ -90,6 +90,7 @@ function deps(snapshot: WorkflowSnapshot | null, opts: { hostAlive?: boolean; r?
 		log,
 		input: {
 			run: "nightly",
+			origin: null,
 			reader: opts.r ?? reader(snapshot),
 			nowMs: T0,
 			isHostAlive: (host) => host !== null && alive,
@@ -362,6 +363,7 @@ describe("auto-run restart", () => {
 				message: "Use per-process caching.",
 				reason: "Spec section 4.",
 				by: "supervisor",
+				origin: null,
 				reader: reader(halted),
 				isHostAlive: () => true,
 				resumeWorkflow: async (_r, message) => {
