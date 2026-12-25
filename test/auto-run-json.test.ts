@@ -503,16 +503,34 @@ describe("auto-run status facts", () => {
 		}
 	});
 
-	it("an ended run has only worktreePresent, startedBy and stateSince", () => {
-		const views = readRunViews(seedEveryState()).filter((view) =>
-			["done", "canceled", "setup_failed"].includes(view.state),
-		);
-		expect(views.map((view) => view.state)).toEqual(["setup_failed", "done", "canceled"]);
-		for (const view of views) {
-			const { lastEntryAt, turn, quiet, progress, supervisor, stateSince } = view;
-			expect([lastEntryAt, turn, quiet, progress, supervisor]).toEqual([null, null, null, null, null]);
-			expect(stateSince).toBe(ago(0));
-		}
+	it.each<[string, string, WorkflowSnapshot["status"], "setup_failed" | "stopped" | null]>([
+		["done", "done", "done", null],
+		["canceled", "canceled", "canceled", null],
+		["setup_failed", "setup_failed", "running", "setup_failed"],
+		["stopped with its workflow still running", "canceled", "running", "stopped"],
+	])("an ended run has only worktreePresent, startedBy and stateSince: %s", (_n, state, status, ending) => {
+		// Everything a live run would report from is there to be read.
+		const run = liveRun(1, { startedBy: { origin: "session-a" } });
+		writeLedger(run.worktree);
+		writeLines(claudeFile(run), [claudeSays(run, 3)]);
+		writeWaiter(run.runId, { pid: 4242, startTime: "s", origin: "session-b", at: ago(4) });
+		if (ending) appendRunEvent(run.runId, { at: ago(2), type: ending });
+		const snapshot = workflow({ status, phaseName: "plan-execution", updatedAt: ago(1) });
+		const view = only({
+			facts: factsWith(turnOf("claude", 20), snapshot),
+			isWaiterAlive: () => true,
+		});
+		expect(view.state).toBe(state);
+		expect(view).toMatchObject({
+			lastEntryAt: null,
+			turn: null,
+			quiet: null,
+			progress: null,
+			supervisor: null,
+			startedBy: { origin: "session-a" },
+			worktreePresent: true,
+			stateSince: ending ? ago(2) : ago(1),
+		});
 	});
 
 	it("turn names the holder and its role", () => {

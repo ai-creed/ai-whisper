@@ -214,6 +214,36 @@ describe("stateSince", () => {
 		expect(stateSince(state, observation(over))).toBe(expected);
 	});
 
+	const status = (minutesAgo: number, value: string) =>
+		event(minutesAgo, "workflow_status", { status: value, statusAt: min(minutesAgo) });
+
+	it.each<[string, RunEvent[], string]>([
+		[
+			"resumed outside auto-run",
+			[event(180, "workflow_started"), status(180, "running"), status(120, "halted"), status(60, "running")],
+			min(60),
+		],
+		[
+			"the status recorded after a judgement_resume with an earlier time",
+			[status(120, "halted"), event(20, "judgement_resume"), status(21, "running")],
+			min(20),
+		],
+		[
+			"resumed outside auto-run after an earlier judgement_resume",
+			[status(120, "halted"), event(90, "judgement_resume"), status(80, "halted"), status(10, "running")],
+			min(10),
+		],
+		[
+			"a pause that ends is not a new run",
+			[event(180, "workflow_started"), status(180, "running"), status(120, "paused"), status(60, "running")],
+			min(180),
+		],
+	])("running since: %s", (_n, events, expected) => {
+		const o = observation({ events });
+		expect(deriveRunState(o)).toBe("running");
+		expect(since(o)).toBe(expected);
+	});
+
 	it("halted then judgement_resume takes the resume's time", () => {
 		const o = observation({ events: [event(90, "workflow_started"), event(5, "judgement_resume")] });
 		expect(deriveRunState(o)).toBe("running");

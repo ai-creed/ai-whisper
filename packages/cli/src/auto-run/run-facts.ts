@@ -69,11 +69,33 @@ function parkedSince(events: RunEvent[]): string | null {
 	return since;
 }
 
+/**
+ * A halted workflow resumed with `workflow resume` or from the dashboard leaves no resume event:
+ * only the status the host saw next.
+ */
+function lastSeenResume(events: RunEvent[]): string | null {
+	let previous: unknown = null;
+	let resumedAt: string | null = null;
+	for (const event of events) {
+		if (event.type !== "workflow_status") continue;
+		if (previous === "halted" && event.status === "running" && typeof event.statusAt === "string") {
+			resumedAt = event.statusAt;
+		}
+		previous = event.status;
+	}
+	return resumedAt;
+}
+
+/** By time, not by file order: the host can record a status after a later event was appended. */
+function later(a: string | null, b: string | null): string | null {
+	if (a === null) return b;
+	if (b === null) return a;
+	return Date.parse(b) > Date.parse(a) ? b : a;
+}
+
 function haltedSince(o: RunObservation): string | null {
 	const updatedAt = o.workflow?.updatedAt ?? null;
-	const revealed = newest(o.events, HALT_REVEALING);
-	if (updatedAt === null || revealed === null) return updatedAt;
-	return Date.parse(revealed) > Date.parse(updatedAt) ? revealed : updatedAt;
+	return updatedAt === null ? null : later(updatedAt, newest(o.events, HALT_REVEALING));
 }
 
 export function stateSince(state: RunState, o: RunObservation): string | null {
@@ -94,7 +116,7 @@ export function stateSince(state: RunState, o: RunObservation): string | null {
 			return last?.type === "host_exited" ? last.at : null;
 		}
 		case "running":
-			return newest(o.events, RUNNING_SINCE);
+			return later(newest(o.events, RUNNING_SINCE), lastSeenResume(o.events));
 		case "starting":
 			return newest(o.events, ["restart"]) ?? o.record.createdAt;
 		case "stalled":
