@@ -144,7 +144,7 @@ describe("ai-whisper-auto-run skill", () => {
 		const planText = readFileSync(join(sourceSkillsDir, "ai-whisper-plan-execution", "SKILL.md"), "utf8");
 		expect(planText).toContain("Edit/Write");
 		expect(planText).toContain("Bash `description`");
-		expect(parseSkillVersion(planText)).toBe("1.1.0");
+		expect(parseSkillVersion(planText)).toBe("1.2.0");
 	});
 
 	it("it names every auto-run command it relies on", () => {
