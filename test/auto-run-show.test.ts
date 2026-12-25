@@ -1018,6 +1018,73 @@ describe("show --turn", () => {
 		).toEqual(["first"]);
 	});
 
+	/** The rest of `t-h1` after the page that gave `cursor`, one entry at a time, newest first. */
+	const rest = (cursor: string | null) => {
+		const found: string[] = [];
+		while (cursor !== null && found.length < 100) {
+			const next = page("t-h1", { before: cursor, limit: 1 });
+			found.push(...texts([next]));
+			cursor = next.nextCursor;
+		}
+		return found;
+	};
+	const REQUEST = [
+		"request h1",
+		"handoff codex → claude · plan-execution, round 1",
+	];
+
+	it("an entry written late between or before those left is returned, and none is skipped or repeated", () => {
+		event("host_started", 0);
+		history.handoffs = [handoff("h1", 11, { handedBackAt: at(20) })];
+		const [a, b, c, d, e] = [12, 13, 14, 15, 16].map((minute, i) =>
+			says(minute, "abcde"[i]!),
+		);
+		claude([b, d, e]);
+		const first = page("t-h1", { limit: 3 });
+		expect(texts([first])).toEqual(["handback h1", "e", "d"]);
+		expect(rest(first.nextCursor)).toEqual(["b", ...REQUEST]);
+
+		claude([a, b, c, d, e]);
+		expect(rest(first.nextCursor)).toEqual(["c", "b", "a", ...REQUEST]);
+	});
+
+	it("a cursor among entries of one time keeps its place when more of that time arrive", () => {
+		event("host_started", 0);
+		history.handoffs = [handoff("h1", 11, { handedBackAt: at(20) })];
+		claude([says(14, "same"), says(14, "same"), says(14, "last")]);
+		const first = page("t-h1", { limit: 3 });
+		expect(texts([first])).toEqual(["handback h1", "last", "same"]);
+		expect(rest(first.nextCursor)).toEqual(["same", ...REQUEST]);
+
+		// An earlier file name puts its entries first among those of one time.
+		write(path.join(projectDir(), "s0.jsonl"), [
+			says(14, "other session"),
+			says(14, "last"),
+		]);
+		expect(rest(first.nextCursor)).toEqual([
+			"same",
+			"last",
+			"other session",
+			...REQUEST,
+		]);
+	});
+
+	it("a cursor keeps its place when its own entry changes or is gone", () => {
+		event("host_started", 0);
+		history.handoffs = [handoff("h1", 11, { handedBackAt: at(20) })];
+		claude([says(12, "a"), says(14, "b")]);
+		const onMessage = page("t-h1", { limit: 2 }).nextCursor;
+		const onRequest = page("t-h1", { limit: 4 }).nextCursor;
+		expect(rest(onMessage)).toEqual(["a", ...REQUEST]);
+		expect(rest(onRequest)).toEqual([REQUEST[1]]);
+
+		claude([says(12, "a")]);
+		expect(rest(onMessage)).toEqual(["a", ...REQUEST]);
+		// A resume puts its notice in front of a request that is still pending.
+		history.handoffs[0]!.requestText = "notice\nrequest h1";
+		expect(rest(onRequest)).toEqual([REQUEST[1]]);
+	});
+
 	it("a cursor on the opening item still works after it grows and the first phase starts", () => {
 		event("host_started", 0);
 		event("operator_resume", 2, { message: "one" });
@@ -1051,8 +1118,10 @@ describe("show --turn", () => {
 		history.handoffs = [handoff("h1", 11)];
 
 		const cursor = page("t-h1", { limit: 1 }).nextCursor!;
-		expect(cursor).toMatch(/^c5\.[0-9a-f]{12}$/);
-		expect(page("t-h1", { run: "other" }).entries).toHaveLength(5);
+		// The other run's turn holds the very entry this cursor names.
+		expect(page("t-h1", { run: "other" }).entries).toEqual(
+			page("t-h1").entries,
+		);
 		expect(() => page("t-h1", { run: "other", before: cursor })).toThrow(
 			"cursor",
 		);
@@ -1067,11 +1136,14 @@ describe("show --turn", () => {
 		["--limit", "501", "--limit"],
 		["--limit", "1.5", "--limit"],
 		["--limit", "1e2", "--limit"],
+		["--before", "", "cursor"],
 		["--before", "zzz", "cursor"],
 		["--before", "c3", "cursor"],
-		["--before", "c999.<own>", "cursor"],
-		["--before", "c1.<own>", "cursor"],
-	])("show --turn x %s %s", async (flag, value, message) => {
+		["--before", "c2.0123456789ab", "cursor"],
+		["--before", "<own>0", "cursor"],
+		["--before", "c1<rest>", "cursor"],
+		["--before", "c9999999999999<rest>", "cursor"],
+	])("show --turn x %s %j", async (flag, value, message) => {
 		vi.stubEnv("HOME", home);
 		seedTimeline();
 		const valid = await runCli(
@@ -1084,7 +1156,9 @@ describe("show --turn", () => {
 			"--json",
 		);
 		expect(valid).toMatchObject({ err: "", exitCode: 0 });
-		const own = (JSON.parse(valid.out) as Page).nextCursor!.split(".")[1]!;
+		const own = (JSON.parse(valid.out) as Page).nextCursor!;
+		// The cursor's first number is a time: the cases put it before and past every entry.
+		const afterTime = own.slice(own.indexOf("."));
 
 		const result = await runCli(
 			"show",
@@ -1092,7 +1166,7 @@ describe("show --turn", () => {
 			"--turn",
 			"g-start",
 			flag,
-			value.replace("<own>", own),
+			value.replace("<own>", own).replace("<rest>", afterTime),
 			"--json",
 		);
 		expect(result).toMatchObject({ out: "", exitCode: 1 });

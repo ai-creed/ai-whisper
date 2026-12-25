@@ -369,24 +369,70 @@ export interface TurnPage {
 	nextCursor: string | null;
 }
 
-function cursorTag(runId: string, itemId: string): string {
-	return createHash("sha256")
-		.update(`${runId}\n${itemId}`)
-		.digest("hex")
-		.slice(0, 12);
+function shortHash(text: string): string {
+	return createHash("sha256").update(text).digest("hex").slice(0, 12);
+}
+
+/** What makes an entry itself among those of its time. A pending handoff's text can still change. */
+function entryHash({ actor, kind, text, ref }: TimelineEntry): string {
+	return shortHash(JSON.stringify(ref ?? [actor, kind, text]));
+}
+
+/** The entries from `start` on that share the time `ms`, with their positions. */
+function* tiedFrom(
+	entries: TimelineEntry[],
+	start: number,
+	ms: number,
+): Generator<[number, TimelineEntry]> {
+	for (let i = start; i < entries.length; i++) {
+		if (Date.parse(entries[i]!.at) !== ms) return;
+		yield [i, entries[i]!];
+	}
+}
+
+function firstAt(entries: TimelineEntry[], ms: number): number {
+	const index = entries.findIndex((entry) => Date.parse(entry.at) >= ms);
+	return index < 0 ? entries.length : index;
 }
 
 /**
- * A cursor counts from the item's oldest entry, so it stays on the same entry as newer ones are
- * appended, and its tag keeps it from being read against another run or item.
+ * Names the oldest entry served: its time, which of the equal entries of that time it is, and its
+ * hash. A position would not do, because an agent's entry can reach the timeline after newer ones
+ * were read. The last part ties the cursor to its run and item.
  */
-function cursorIndex(cursor: string, tag: string, count: number): number {
-	const match = /^c([1-9]\d*)\.([0-9a-f]{12})$/.exec(cursor);
-	const index = Number(match?.[1]);
-	if (match?.[2] !== tag || index < 2 || index > count) {
+function cursorOf(
+	scope: string,
+	entries: TimelineEntry[],
+	index: number,
+): string {
+	const entry = entries[index]!;
+	const ms = Date.parse(entry.at);
+	const hash = entryHash(entry);
+	let nth = 0;
+	for (const [i, tied] of tiedFrom(entries, firstAt(entries, ms), ms)) {
+		if (i <= index && entryHash(tied) === hash) nth++;
+	}
+	const place = `${ms}.${nth}.${hash}`;
+	return `c${place}.${shortHash(`${scope}\n${place}`)}`;
+}
+
+/** The position of the entry a cursor names, or where its time begins when it is no longer there. */
+function cursorIndex(
+	scope: string,
+	entries: TimelineEntry[],
+	cursor: string,
+): number {
+	const [, place, ms, nth, hash, tag] =
+		/^c((-?\d+)\.(\d+)\.([0-9a-f]{12}))\.([0-9a-f]{12})$/.exec(cursor) ?? [];
+	if (place === undefined || tag !== shortHash(`${scope}\n${place}`)) {
 		throw new Error(`Not a cursor of this run and turn: ${cursor}`);
 	}
-	return index;
+	const start = firstAt(entries, Number(ms));
+	let left = Number(nth);
+	for (const [i, tied] of tiedFrom(entries, start, Number(ms))) {
+		if (entryHash(tied) === hash && --left === 0) return i;
+	}
+	return start;
 }
 
 /** One item's entries, newest first. */
@@ -410,11 +456,11 @@ export function buildTurnPage(
 	const { record } = data.detail.observation;
 	if (!item) throw new Error(`Unknown turn ${turnId} in run ${record.name}.`);
 
-	const tag = cursorTag(record.runId, turnId);
+	const scope = `${record.runId}\n${turnId}`;
 	const end =
 		before === undefined
 			? item.entries.length
-			: cursorIndex(before, tag, item.entries.length) - 1;
+			: cursorIndex(scope, item.entries, before);
 	const start = Math.max(0, end - limit);
 	return {
 		turnId,
@@ -422,6 +468,6 @@ export function buildTurnPage(
 			.slice(start, end)
 			.reverse()
 			.map(({ at, actor, kind, text }) => ({ at, actor, kind, text })),
-		nextCursor: start > 0 ? `c${start + 1}.${tag}` : null,
+		nextCursor: start > 0 ? cursorOf(scope, item.entries, start) : null,
 	};
 }
