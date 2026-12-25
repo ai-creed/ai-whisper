@@ -3,6 +3,7 @@ import Database from "better-sqlite3";
 import { getSharedSqlitePath } from "../runtime/state-root.js";
 import type { WorkflowSnapshot } from "./run-state.js";
 import type { AutoRunAgent, RunEvent } from "./run-store.js";
+import { withCommittedWal } from "./wal-overlay.js";
 
 /** One agent's `session_binding` row: a new mount that binds replaces its session id and time. */
 export interface BindingIdentity {
@@ -281,29 +282,61 @@ export function isBusy(error: unknown): boolean {
 /** Bytes 18 and 19 of the file header: 2 in a WAL database, 1 in one with a rollback journal. */
 const JOURNAL_VERSION_AT = [18, 19] as const;
 
+/** Changes with every write to the file; null when there is no such file. */
+function fileIdentity(file: string): string | null {
+	const stat = statSync(file, { bigint: true, throwIfNoEntry: false });
+	return stat ? `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}` : null;
+}
+
+/**
+ * True when a process has the database open in exclusive locking mode: it then keeps a `-wal` and no
+ * `-shm`, as if the `-wal` had been left behind. The check asks for the same mode, so SQLite wants
+ * the lock before anything else and creates no `-shm`. A read-only connection never gets that lock,
+ * but the refusal is a busy error only when someone holds it.
+ */
+function isHeldExclusively(file: string): boolean {
+	const db = new Database(file, { readonly: true, fileMustExist: true, timeout: 0 });
+	try {
+		db.pragma("locking_mode = EXCLUSIVE");
+		db.prepare("SELECT name FROM sqlite_master LIMIT 1").get();
+		return false;
+	} catch (error) {
+		return isBusy(error);
+	} finally {
+		db.close();
+	}
+}
+
 /**
  * Serves a WAL database that no process has open from memory. SQLite creates `-wal` and `-shm`
- * beside such a file even for a read-only connection, which cannot delete them again. Without a
- * `-wal` the file itself holds every committed change, so a copy of it misses nothing.
+ * beside such a file even for a read-only connection, which cannot delete them again. The file and
+ * a `-wal` left beside it hold every committed change, so a copy of the two misses nothing.
  */
 function createClosedDatabaseCopy(sqlitePath: string): () => Database.Database | null {
 	let copy: { identity: string; db: Database.Database } | null = null;
 
-	const identityOf = (file: string): string => {
-		const { dev, ino, size, mtimeNs } = statSync(file, { bigint: true });
-		return `${dev}:${ino}:${size}:${mtimeNs}`;
-	};
 	const load = (): typeof copy => {
 		// SQLite keeps the `-wal` beside the file itself, not beside a symbolic link to it.
 		const file = realpathSync(sqlitePath);
-		const wal = `${file}-wal`;
-		if (existsSync(wal)) return null;
-		const identity = identityOf(file);
+		const walFile = `${file}-wal`;
+		/** Null when both files are there, which may mean that a process has the database open. */
+		const identify = (): string | null => {
+			const wal = fileIdentity(walFile);
+			if (wal !== null && existsSync(`${file}-shm`)) return null;
+			return `${fileIdentity(file)} ${wal}`;
+		};
+		const identity = identify();
+		if (identity === null) return null;
 		if (copy?.identity === identity) return copy;
-		const bytes = readFileSync(file);
-		// A process that opened the database meanwhile may have changed the file under the read.
-		if (existsSync(wal) || identityOf(file) !== identity) return null;
-		if (JOURNAL_VERSION_AT.some((offset) => bytes[offset] !== 2)) return null;
+		const hasWal = existsSync(walFile);
+		if (hasWal && isHeldExclusively(file)) return null;
+		const main = readFileSync(file);
+		const wal = hasWal ? readFileSync(walFile) : Buffer.alloc(0);
+		// A process that opened the database meanwhile may have changed the files under the read. It
+		// creates the `-shm` before it writes, and removes both files when it closes the database.
+		if (identify() !== identity) return null;
+		const bytes = withCommittedWal(main, wal);
+		if (!bytes || JOURNAL_VERSION_AT.some((offset) => bytes[offset] !== 2)) return null;
 		// A database in memory has no WAL, and SQLite refuses to open one that says it does.
 		for (const offset of JOURNAL_VERSION_AT) bytes[offset] = 1;
 		return { identity, db: new Database(bytes, { readonly: true }) };

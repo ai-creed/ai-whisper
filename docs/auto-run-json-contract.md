@@ -323,8 +323,11 @@ do that first.
 
 `run` holds the fields of section 1, under the same rules. `show` writes
 nothing: it appends no event, writes and deletes no file, and copies no
-transcript. When an agent's original transcripts are gone it reads the copies
-kept with the run.
+transcript. For `list` and `show` alike, the one file whose bytes a read can
+change is an existing `state.db-shm`, the index SQLite keeps beside whisper's
+database while a process has it open, or after such a process was killed. When
+an agent's original transcripts are gone `show` reads the copies kept with the
+run.
 
 ### Agents
 

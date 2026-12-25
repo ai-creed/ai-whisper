@@ -7,6 +7,7 @@ import {
 	rmSync,
 	statSync,
 	symlinkSync,
+	writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -25,6 +26,20 @@ import {
 } from "../packages/cli/src/auto-run/run-store.ts";
 import { createStateReader } from "../packages/cli/src/auto-run/state-reader.ts";
 import { createCli } from "../packages/cli/src/create-cli.ts";
+
+/** Lets a test act between two reads of the code under test. */
+const readHook = vi.hoisted(() => ({
+	after: null as ((file: unknown) => void) | null,
+}));
+vi.mock("node:fs", async (importOriginal) => {
+	const fs = await importOriginal<typeof import("node:fs")>();
+	const readAndTell = (...args: Parameters<typeof fs.readFileSync>) => {
+		const read = fs.readFileSync(...args);
+		readHook.after?.(args[0]);
+		return read;
+	};
+	return { ...fs, readFileSync: readAndTell };
+});
 
 const COLLAB_ID = "collab_c1";
 const RUN_ID = "ar_20261129100000_a1b2c3";
@@ -312,29 +327,129 @@ describe("a run the broker resumed", () => {
 	});
 });
 
+/** Runs every form of `list` and `show` on a run in its first phase, and checks what they leave. */
+async function expectReadsLeaveNoTrace(): Promise<void> {
+	const roots = () => [stateRoot, home, worktree].map(snapshot);
+	const before = roots();
+	expect((await listed())[0]!.phase).toBe("spec-refining");
+	const shown = JSON.parse(await runCli("show", "topic", "--json")) as {
+		phases: Array<{ name: string; turns: Array<{ id: string }> }>;
+	};
+	expect(shown.phases.map((phase) => phase.name)).toEqual(["spec-refining"]);
+	const turn = shown.phases[0]!.turns[0]!.id;
+	await runCli("show", "topic", "--turn", turn, "--json");
+	for (const args of [["list"], ["show", "topic"]])
+		expect(await runCli(...args)).toContain("spec-refining");
+	expect(roots()).toEqual(before);
+}
+
+/**
+ * Closes the broker, then puts the files back as they were while it had them open, as a backup
+ * without the `-shm` does.
+ */
+async function restoreWithWal(): Promise<void> {
+	const saved = ["", "-wal"].map((suffix) => {
+		const file = `${databasePath()}${suffix}`;
+		return [file, readFileSync(file)] as const;
+	});
+	await closeBroker();
+	for (const [file, bytes] of saved) writeFileSync(file, bytes);
+}
+
+const brokerFiles = () =>
+	readdirSync(stateRoot).filter((name) => name.startsWith("state"));
+
+describe("reading a database with a -wal and no -shm", () => {
+	const walPath = () => `${databasePath()}-wal`;
+
+	/** The main file knows the run, and only the WAL knows its phase. */
+	async function leavePhaseInWal(): Promise<void> {
+		await closeBroker();
+		openBroker();
+		beginPhase(2);
+		await restoreWithWal();
+	}
+
+	it("list and show see what only the WAL holds, and create, change and delete nothing", async () => {
+		await leavePhaseInWal();
+		const wal = readFileSync(walPath());
+		rmSync(walPath());
+		expect((await listed())[0]!.phase).toBeNull();
+		writeFileSync(walPath(), wal);
+
+		await expectReadsLeaveNoTrace();
+		expect(brokerFiles()).toEqual(["state.db", "state.db-wal"]);
+	});
+
+	it("an empty WAL is read without a trace too", async () => {
+		beginPhase(2);
+		await closeBroker();
+		writeFileSync(walPath(), "");
+		await expectReadsLeaveNoTrace();
+		expect(brokerFiles()).toEqual(["state.db", "state.db-wal"]);
+	});
+
+	it("one reader follows a broker that takes such a database over", async () => {
+		await leavePhaseInWal();
+		const reader = createStateReader(databasePath());
+		const state = () => {
+			const workflow = reader.readWorkflow(workflowId)!;
+			return [workflow.status, workflow.phaseName];
+		};
+		expect(state()).toEqual(["running", "spec-refining"]);
+		expect(state()).toEqual(["running", "spec-refining"]);
+		expect(brokerFiles()).toEqual(["state.db", "state.db-wal"]);
+
+		openBroker().control.haltWorkflowForRecovery({
+			workflowId,
+			reason: "pair lost",
+			now: at(5),
+		});
+		expect(brokerFiles()).toContain("state.db-shm");
+		expect(state()).toEqual(["halted", "spec-refining"]);
+		await restoreWithWal();
+		expect(state()).toEqual(["halted", "spec-refining"]);
+		expect(brokerFiles()).toEqual(["state.db", "state.db-wal"]);
+	});
+
+	it.each([
+		["keeps it open", false],
+		["closes it again", true],
+	])(
+		"a process that writes to the database while it is read, and %s, is not missed",
+		async (_name, closes) => {
+			await leavePhaseInWal();
+			let writer: Database.Database | undefined;
+			readHook.after = (file) => {
+				if (!String(file).endsWith("-wal")) return;
+				readHook.after = null;
+				writer = new Database(databasePath());
+				writer.exec("UPDATE workflows SET status = 'halted'");
+				if (closes) writer.close();
+			};
+			const reader = createStateReader(databasePath());
+			expect(reader.readWorkflow(workflowId)!.status).toBe("halted");
+			expect(writer).toBeDefined();
+			writer!.close();
+		},
+	);
+
+	it("a WAL that cannot be verified is left to SQLite", async () => {
+		await leavePhaseInWal();
+		const wal = readFileSync(walPath());
+		wal.writeUInt32BE(0, 0);
+		writeFileSync(walPath(), wal);
+		// SQLite takes a WAL without a valid header for an empty one.
+		expect((await listed())[0]!.phase).toBeNull();
+	});
+});
+
 describe("reading a cleanly closed database", () => {
 	it("list and show create, change and delete nothing", async () => {
 		beginPhase(2);
 		await closeBroker();
 		expect(readdirSync(stateRoot).sort()).toEqual(["auto-runs", "state.db"]);
-		const roots = () => [stateRoot, home, worktree].map(snapshot);
-		const before = roots();
-
-		expect((await listed())[0]!.phase).toBe("spec-refining");
-		const shown = JSON.parse(await runCli("show", "topic", "--json")) as {
-			phases: Array<{ name: string; turns: Array<{ id: string }> }>;
-		};
-		expect(shown.phases.map((phase) => phase.name)).toEqual(["spec-refining"]);
-		await runCli(
-			"show",
-			"topic",
-			"--turn",
-			shown.phases[0]!.turns[0]!.id,
-			"--json",
-		);
-		await runCli("list");
-		await runCli("show", "topic");
-		expect(roots()).toEqual(before);
+		await expectReadsLeaveNoTrace();
 	});
 
 	it("one reader follows the database as it is opened, written, and closed again", async () => {
@@ -364,9 +479,7 @@ describe("reading a cleanly closed database", () => {
 		});
 		await closeBroker();
 		expect(reader.readWorkflow(workflowId)!.status).toBe("halted");
-		expect(
-			readdirSync(stateRoot).filter((name) => name.startsWith("state")),
-		).toEqual(["state.db"]);
+		expect(brokerFiles()).toEqual(["state.db"]);
 	});
 
 	it("a database behind a symbolic link is read with its WAL, and closed without a trace", async () => {
@@ -401,23 +514,32 @@ describe("reading a cleanly closed database", () => {
 		rmSync(databasePath());
 		expect([status(), databaseFiles()]).toEqual([undefined, []]);
 	});
+});
 
-	it("reads a large database once for the whole command, not once per run", async () => {
-		await closeBroker();
-		const db = new Database(databasePath());
+it.each([
+	["a large closed database", closeBroker],
+	["a large database with a -wal and no -shm", restoreWithWal],
+])(
+	"%s is read once for the whole command, not once per run",
+	async (_name, leave) => {
+		const { db } = broker!;
+		db.pragma("wal_autocheckpoint = 0");
 		db.exec("CREATE TABLE padding (bytes BLOB)");
-		db.prepare("INSERT INTO padding VALUES (zeroblob(?))").run(
-			64 * 1024 * 1024,
-		);
-		db.close();
+		const pad = db.prepare("INSERT INTO padding VALUES (zeroblob(?))");
+		pad.run(64 * 1024 * 1024);
+		db.pragma("wal_checkpoint(TRUNCATE)");
+		pad.run(16 * 1024 * 1024);
+		await leave();
 		for (let i = 1; i < 105; i++)
 			writeRunRecord(
 				record({ runId: `ar_${20261129100000 + i}_0a1`, name: `run-${i}` }),
 			);
+		const files = brokerFiles();
 		const started = performance.now();
 		const runs = await listed();
 		expect(performance.now() - started).toBeLessThan(2000);
 		expect(runs).toHaveLength(105);
+		expect(brokerFiles()).toEqual(files);
 		expect(existsSync(path.join(runDir(RUN_ID), "transcripts"))).toBe(false);
-	});
-});
+	},
+);
