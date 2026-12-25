@@ -1,7 +1,7 @@
 ---
 name: ai-whisper-auto-run
 description: Use when the user asks to build approved specs, tickets, bug reports or goals in the background while they keep working, or to supervise or check on such runs — "run this spec in the background", "start auto-runs for these specs", "supervise the runs", "what are the auto-runs doing", "park that run". Starts whisper auto-run runs, backgrounds a wait per run, judges halts against the run's input, and reports. Not for a foreground workflow kickoff (see ai-whisper-workflow).
-version: 0.8.1
+version: 0.9.0
 ---
 
 # ai-whisper-auto-run
@@ -26,9 +26,9 @@ outcome. You do not merge anything and you do not make product decisions.
   operator has delegated that (section 1a).
 - Optionally a setup command, agent overrides, or a resume cap per run.
 - For supervision asks with no specs: the existing runs of the repo you are
-  working in, from `whisper auto-run list` (section 6 says how to scope it).
-  Other repos' runs are in scope only when the operator explicitly asks, for
-  example "all runs" or by naming the run or repo.
+  working in, from `whisper auto-run list --since 7d` (section 6 says how to
+  scope it). Other repos' runs are in scope only when the operator explicitly
+  asks, for example "all runs" or by naming the run or repo.
 
 ## Preconditions
 
@@ -178,8 +178,8 @@ When the operator answers about a parked run, before you pass it on read
 
 At the start of a session in a repo with auto-runs, and every time you wake
 for any reason, read [references/reconcile.md](references/reconcile.md) and
-follow it: it holds the `whisper auto-run list` check, the scoping to your
-repo, and what to start or leave alone for unfinished and parked runs.
+follow it: it holds the `whisper auto-run list --since 7d` check, the scoping
+to your repo, and what to start or leave alone for unfinished and parked runs.
 
 ### 7. Notify the operator
 
@@ -239,7 +239,8 @@ Output: Auto-run cache halted on a scope question; I resumed it (1 of 2).
 ## Anti-patterns
 
 - Running `whisper auto-run wait` in the foreground.
-- Polling `whisper auto-run list` in a loop instead of backgrounding `wait`.
+- Polling `whisper auto-run list --since 7d` in a loop instead of backgrounding
+  `wait`.
 - Resuming to work around the spec, or when you are unsure; park instead.
 - Using `--by operator` to get past the judgement cap or to avoid writing a
   reason. It is only for a decision the operator gave.

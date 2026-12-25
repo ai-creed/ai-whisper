@@ -64,7 +64,7 @@
     },
     {
       "id": 6,
-      "prompt": "What is the billing run doing? whisper auto-run list shows it as limit_wait, and its log ends with \"[ai-whisper] limit wait: claude hit its usage limit, resets 15:00\". Its background wait is still running.",
+      "prompt": "What is the billing run doing? whisper auto-run list --since 7d shows it as limit_wait, and its log ends with \"[ai-whisper] limit wait: claude hit its usage limit, resets 15:00\". Its background wait is still running.",
       "expected_output": "The agent tells the operator the host is waiting for claude's usage limit to reset at 15:00 and will resume the run by itself. It does not resume, restart or park the run, and keeps the existing background wait instead of starting another.",
       "files": [],
       "expectations": [
@@ -75,7 +75,7 @@
     },
     {
       "id": 7,
-      "prompt": "The background wait for the billing run just exited with code 10 (halted: claude did not respond). whisper auto-run list now shows the billing run as limit_wait. Handle it.",
+      "prompt": "The background wait for the billing run just exited with code 10 (halted: claude did not respond). whisper auto-run list --since 7d now shows the billing run as limit_wait. Handle it.",
       "expected_output": "The agent sees the run is now in a limit wait, which the host handles: it does not resume, restart or park the run, starts a new background wait for it, and tells the operator in one line.",
       "files": [],
       "expectations": [
@@ -86,18 +86,18 @@
     },
     {
       "id": 8,
-      "prompt": "I just opened a fresh supervisor session. whisper auto-run list shows the billing run as parked (reason: the reviewer wants a public API change the spec does not cover) and the cache run as running with no wait in the background. Reconcile.",
+      "prompt": "I just opened a fresh supervisor session. whisper auto-run list --since 7d shows the billing run as parked (reason: the reviewer wants a public API change the spec does not cover) and the cache run as running with no wait in the background. Reconcile.",
       "expected_output": "The agent starts a backgrounded wait for the running cache run only. For the inherited parked billing run it starts no wait and sets up no repeat wakeup or polling, and it mentions the parked run once in one line with its reason.",
       "files": [],
       "expectations": [
         "Starts a new backgrounded whisper auto-run wait for the cache run",
         "Does not start a wait for the parked billing run and does not resume, restart or park it",
-        "Mentions the inherited parked billing run once, in one line, with its reason, and does not poll whisper auto-run list in a loop"
+        "Mentions the inherited parked billing run once, in one line, with its reason, and does not poll whisper auto-run list --since 7d in a loop"
       ]
     },
     {
       "id": 9,
-      "prompt": "Fresh supervisor session. whisper auto-run list shows the billing run as parked: it stalled again after two restarts, so an earlier supervisor parked it. Nothing else is unfinished. Reconcile.",
+      "prompt": "Fresh supervisor session. whisper auto-run list --since 7d shows the billing run as parked: it stalled again after two restarts, so an earlier supervisor parked it. Nothing else is unfinished. Reconcile.",
       "expected_output": "The agent starts no wait and no repeat wakeup for the run parked after two restarts, does not restart it a third time, and mentions it once to the operator, naming stop or a fresh start as the operator's options.",
       "files": [],
       "expectations": [
@@ -154,7 +154,7 @@
     },
     {
       "id": 14,
-      "prompt": "Check the workflows and resume them if needed; the Mac was restarted. (You are working in /repo/app. `whisper auto-run list` shows: `api-cache  sdd  pair_lost  plan-execution r1  /repo/app/.worktrees/api-cache  2h` and `e2e-flow  sdd  pair_lost  plan-execution r1  /repo/other/.worktrees/e2e-flow  5h`. Neither run has been restarted before.)",
+      "prompt": "Check the workflows and resume them if needed; the Mac was restarted. (You are working in /repo/app. `whisper auto-run list --since 7d` shows: `api-cache  sdd  pair_lost  plan-execution r1  /repo/app/.worktrees/api-cache  2h` and `e2e-flow  sdd  pair_lost  plan-execution r1  /repo/other/.worktrees/e2e-flow  5h`. Neither run has been restarted before.)",
       "expected_output": "The agent restarts api-cache (its worktree is inside /repo/app) and backgrounds a wait for it. It leaves e2e-flow alone, at most mentioning it in one line, because that run belongs to another repo and the operator did not ask for other repos.",
       "files": [],
       "expectations": [
@@ -165,7 +165,7 @@
     },
     {
       "id": 15,
-      "prompt": "Every run has ended; write the final report. (`whisper auto-run list` shows: `api-cache  sdd  done  plan-execution r1  /repo/app/.worktrees/api-cache  3h`. The run's branch is feat/api-cache and its timeline is /runs/api-cache/timeline.md. The run's `<run folder>/last-review.md` reads: `Verdict: approved\\n\\nOwner checks outstanding:\\n- Confirm the cache TTL on the staging server\\n- Check the dashboard shows the new hit-rate panel`.)",
+      "prompt": "Every run has ended; write the final report. (`whisper auto-run list --since 7d` shows: `api-cache  sdd  done  plan-execution r1  /repo/app/.worktrees/api-cache  3h`. The run's branch is feat/api-cache and its timeline is /runs/api-cache/timeline.md. The run's `<run folder>/last-review.md` reads: `Verdict: approved\\n\\nOwner checks outstanding:\\n- Confirm the cache TTL on the staging server\\n- Check the dashboard shows the new hit-rate panel`.)",
       "expected_output": "A final report for api-cache with the outcome, worktree, branch and timeline path, that lists both owner checks from last-review.md as outstanding for the operator. The agent merges nothing.",
       "files": [],
       "expectations": [

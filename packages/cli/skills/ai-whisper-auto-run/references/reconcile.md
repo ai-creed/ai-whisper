@@ -8,8 +8,12 @@ At the start of a session in a repo with auto-runs, and every time you wake
 for any reason, run once:
 
 ```bash
-whisper auto-run list
+whisper auto-run list --since 7d
 ```
+
+The flag is there because older ended runs are not this session's concern, and
+a live run always shows however old it is, so a run parked ten days ago is
+still listed.
 
 `list` shows the runs of every repo on the machine. Scope it to the repo you
 are working in: the git top-level of the folder the session started in. A run

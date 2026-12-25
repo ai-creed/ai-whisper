@@ -85,8 +85,25 @@ describe("ai-whisper-auto-run skill", () => {
 		);
 	});
 
-	it("version is 0.8.1 and the moved sections are reference files", () => {
-		expect(parseSkillVersion(text)).toBe("0.8.1");
+	it("every mention of the list command in SKILL.md and the references carries --since 7d", () => {
+		for (const file of [skillPath, ...referenceFiles.map((f) => join(skillDir, "references", f))]) {
+			const bare = readFileSync(file, "utf8").match(/whisper auto-run list(?! --since 7d)/g) ?? [];
+			expect(bare, file).toEqual([]);
+		}
+		expect(all.match(/whisper auto-run list --since 7d/g)!.length).toBeGreaterThanOrEqual(5);
+	});
+
+	it("the skill says why in one sentence", () => {
+		expect(all.replace(/\s+/g, " ")).toMatch(/older ended runs are not .*concern.*a live run always shows/i);
+	});
+
+	it("the evals quote the command with --since 7d", () => {
+		const evals = readFileSync(join(skillDir, "evals", "evals.json"), "utf8");
+		expect(evals.match(/whisper auto-run list(?! --since 7d)/g) ?? []).toEqual([]);
+	});
+
+	it("version is 0.9.0 and the moved sections are reference files", () => {
+		expect(parseSkillVersion(text)).toBe("0.9.0");
 		for (const f of referenceFiles) {
 			expect(existsSync(join(skillDir, "references", f)), f).toBe(true);
 			expect(text).toContain(`references/${f}`);
@@ -130,7 +147,7 @@ describe("ai-whisper-auto-run skill", () => {
 
 	it("SKILL.md has name, version and description frontmatter", () => {
 		expect(text).toMatch(/^name:\s*ai-whisper-auto-run\s*$/m);
-		expect(parseSkillVersion(text)).toBe("0.8.1");
+		expect(parseSkillVersion(text)).toBe("0.9.0");
 		expect(text).toMatch(/^description:\s*\S.+$/m);
 	});
 
@@ -159,8 +176,8 @@ describe("ai-whisper-auto-run skill", () => {
 		expect(all).toMatch(/Do not poll `list` in a loop/);
 	});
 
-	it("the skill tells the supervisor to restart a lost or stalled run at most twice and its version is 0.8.1", () => {
-		expect(parseSkillVersion(text)).toBe("0.8.1");
+	it("the skill tells the supervisor to restart a lost or stalled run at most twice and its version is 0.9.0", () => {
+		expect(parseSkillVersion(text)).toBe("0.9.0");
 		for (const outcome of ["pair_lost", "stalled"]) {
 			expect(text).toMatch(
 				new RegExp(`\\|\\s*\`${outcome}\`\\s*\\|\\s*Restart it \\(below\\), at most twice per run; after that, park it\\.`),
@@ -202,7 +219,7 @@ describe("ai-whisper-auto-run skill", () => {
 
 	it("it leaves a reported halt that now lists as limit_wait to the host, and notes the limit-wait exceptions", () => {
 		expect(all).toMatch(
-			/If a run that `wait` reported as halted now lists as `limit_wait` in\s+`whisper auto-run list`, do nothing to it and start a new backgrounded\s+`whisper auto-run wait <run>`\./,
+			/If a run that `wait` reported as halted now lists as `limit_wait` in\s+`whisper auto-run list --since 7d`, do nothing to it and start a new backgrounded\s+`whisper auto-run wait <run>`\./,
 		);
 		expect(all).toMatch(
 			/already halted when the 24 hours ran out, the earlier halt reason stays/,
