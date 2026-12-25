@@ -3,8 +3,10 @@ import { workflowTypeLabel } from "../../auto-run/run-store.js";
 import type { RunViewDeps } from "../../auto-run/run-view.js";
 import {
 	buildShow,
+	buildTurnPage,
 	type HistoryItem,
 	type ShowData,
+	type TurnPage,
 } from "../../auto-run/show.js";
 
 function oneLine(text: string): string {
@@ -49,6 +51,14 @@ function renderShow({ run, agents, phases, history }: ShowData): string {
 	return lines.join("\n");
 }
 
+function renderTurnPage({ entries, nextCursor }: TurnPage): string {
+	const lines = entries.map(
+		({ at, actor, kind, text }) => `${at}  ${actor}  ${kind}  ${text}`,
+	);
+	if (nextCursor !== null) lines.push(`older entries: --before ${nextCursor}`);
+	return lines.join("\n");
+}
+
 export function runAutoRunShow(input: {
 	run: string;
 	json?: boolean;
@@ -64,7 +74,24 @@ export function runAutoRunShow(input: {
 	) {
 		throw new Error("--limit and --before only work with --turn.");
 	}
-	if (input.turn !== undefined) throw new Error("not implemented");
+	if (input.turn !== undefined) {
+		const { turn: turnId, before, limit } = input;
+		const page = buildTurnPage(
+			input.run,
+			{
+				turnId,
+				...(before === undefined ? {} : { before }),
+				// `Number` alone would accept "1e2", "0x10" and "".
+				...(limit === undefined
+					? {}
+					: { limit: /^\d+$/.test(limit) ? Number(limit) : Number.NaN }),
+			},
+			input.deps,
+		);
+		return input.json
+			? renderAutoRunJson(page, input.pretty)
+			: renderTurnPage(page);
+	}
 	const shown = buildShow(input.run, input.deps);
 	return input.json
 		? renderAutoRunJson(shown, input.pretty)

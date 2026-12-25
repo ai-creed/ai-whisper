@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { statSync } from "node:fs";
 import path from "node:path";
 import { createActivityLookup, type ActivityLookup } from "./activity.js";
@@ -334,5 +335,71 @@ export function buildShow(run: string, deps: RunViewDeps): ShowData {
 		history: data.busy
 			? []
 			: buildHistory(events, data.history?.lifecycle ?? []),
+	};
+}
+
+const DEFAULT_PAGE_LIMIT = 50;
+const MAX_PAGE_LIMIT = 500;
+
+export interface TurnPage {
+	turnId: string;
+	entries: Array<Pick<TimelineEntry, "at" | "actor" | "kind" | "text">>;
+	nextCursor: string | null;
+}
+
+function cursorTag(runId: string, itemId: string): string {
+	return createHash("sha256")
+		.update(`${runId}\n${itemId}`)
+		.digest("hex")
+		.slice(0, 12);
+}
+
+/**
+ * A cursor counts from the item's oldest entry, so it stays on the same entry as newer ones are
+ * appended, and its tag keeps it from being read against another run or item.
+ */
+function cursorIndex(cursor: string, tag: string, count: number): number {
+	const match = /^c([1-9]\d*)\.([0-9a-f]{12})$/.exec(cursor);
+	const index = Number(match?.[1]);
+	if (match?.[2] !== tag || index < 2 || index > count) {
+		throw new Error(`Not a cursor of this run and turn: ${cursor}`);
+	}
+	return index;
+}
+
+/** One item's entries, newest first. */
+export function buildTurnPage(
+	run: string,
+	opts: { turnId: string; before?: string; limit?: number },
+	deps: RunViewDeps,
+): TurnPage {
+	const { turnId, before, limit = DEFAULT_PAGE_LIMIT } = opts;
+	if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE_LIMIT) {
+		throw new Error(
+			`--limit must be a whole number from 1 to ${MAX_PAGE_LIMIT}.`,
+		);
+	}
+	const data = loadRunTimeline(run, deps);
+	// A busy database leaves no items, which would read as an unknown turn.
+	if (data.busy) throw new Error("The database is busy; try again.");
+	const item = data.phases
+		.flatMap((phase) => phase.items)
+		.find((candidate) => candidate.id === turnId);
+	const { record } = data.detail.observation;
+	if (!item) throw new Error(`Unknown turn ${turnId} in run ${record.name}.`);
+
+	const tag = cursorTag(record.runId, turnId);
+	const end =
+		before === undefined
+			? item.entries.length
+			: cursorIndex(before, tag, item.entries.length) - 1;
+	const start = Math.max(0, end - limit);
+	return {
+		turnId,
+		entries: item.entries
+			.slice(start, end)
+			.reverse()
+			.map(({ at, actor, kind, text }) => ({ at, actor, kind, text })),
+		nextCursor: start > 0 ? `c${start + 1}.${tag}` : null,
 	};
 }

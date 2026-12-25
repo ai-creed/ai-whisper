@@ -30,7 +30,10 @@ import type {
 	StateReader,
 	WorkflowHistory,
 } from "../packages/cli/src/auto-run/state-reader.ts";
-import { loadRunTimeline } from "../packages/cli/src/auto-run/show.ts";
+import {
+	buildTurnPage,
+	loadRunTimeline,
+} from "../packages/cli/src/auto-run/show.ts";
 import type { RunViewDeps } from "../packages/cli/src/auto-run/run-view.ts";
 import type { WorkflowSnapshot } from "../packages/cli/src/auto-run/run-state.ts";
 import { runAutoRunListJson } from "../packages/cli/src/commands/auto-run/list.ts";
@@ -125,6 +128,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	vi.unstubAllEnvs();
 	if (originalEnv === undefined) delete process.env.AI_WHISPER_STATE_ROOT;
 	else process.env.AI_WHISPER_STATE_ROOT = originalEnv;
 	for (const dir of [stateRoot, home, worktree])
@@ -709,5 +713,280 @@ describe("show failures and side effects", () => {
 		]) {
 			expect(text).toContain(part);
 		}
+	});
+});
+
+interface Page {
+	schemaVersion: number;
+	turnId: string;
+	entries: Array<{ at: string; actor: string; kind: string; text: string }>;
+	nextCursor: string | null;
+}
+
+function page(
+	turn: string,
+	opts: { before?: string; limit?: number; run?: string } = {},
+	over: Partial<RunViewDeps> = {},
+): Page {
+	return JSON.parse(
+		runAutoRunShow({
+			run: opts.run ?? "topic",
+			json: true,
+			turn,
+			...(opts.before === undefined ? {} : { before: opts.before }),
+			...(opts.limit === undefined ? {} : { limit: String(opts.limit) }),
+			deps: deps(over),
+		}),
+	) as Page;
+}
+
+function allPages(turn: string, limit?: number): Page[] {
+	const pages: Page[] = [];
+	let before: string | undefined;
+	do {
+		const next = page(turn, {
+			...(before === undefined ? {} : { before }),
+			...(limit === undefined ? {} : { limit }),
+		});
+		pages.push(next);
+		before = next.nextCursor ?? undefined;
+	} while (before !== undefined && pages.length < 1000);
+	return pages;
+}
+
+const texts = (pages: Page[]) =>
+	pages.flatMap((p) => p.entries.map((e) => e.text));
+
+const itemIds = () =>
+	show().phases.flatMap((p) => p.turns.map((turn) => turn.id));
+
+/** One turn, `t-h1`, holding its header, request, handback and the given messages. */
+function seedTurn(messages: number): void {
+	event("host_started", 0);
+	history.handoffs = [handoff("h1", 11)];
+	claude(
+		Array.from({ length: messages }, (_, i) =>
+			says(12 + i / 1000, `message ${i}`),
+		),
+	);
+}
+
+describe("show --turn", () => {
+	it("paging a turn with --limit 2 returns each entry once, in reverse timeline order, entryCount in total", () => {
+		seedTurn(2);
+		const turn = show()
+			.phases.flatMap((p) => p.turns)
+			.find((t) => t.id === "t-h1")!;
+		const pages = allPages("t-h1", 2);
+		expect(pages.map((p) => p.entries.length)).toEqual([2, 2, 1]);
+		expect(pages.map((p) => p.nextCursor === null)).toEqual([
+			false,
+			false,
+			true,
+		]);
+		const own = loadRunTimeline("topic", deps()).entries.slice(
+			-turn.entryCount,
+		);
+		expect(texts(pages)).toEqual(own.map((e) => e.text).reverse());
+		expect(pages.flatMap((p) => p.entries)).toHaveLength(turn.entryCount);
+		expect(Object.keys(pages[0]!)).toEqual([
+			"schemaVersion",
+			"turnId",
+			"entries",
+			"nextCursor",
+		]);
+		expect(pages[0]!.turnId).toBe("t-h1");
+		for (const entry of pages.flatMap((p) => p.entries))
+			expect(Object.keys(entry)).toEqual(["at", "actor", "kind", "text"]);
+	});
+
+	it("the default limit is 50 and 500 is accepted", () => {
+		seedTurn(510);
+		expect(
+			buildTurnPage("topic", { turnId: "t-h1" }, deps()).entries,
+		).toHaveLength(50);
+		expect(page("t-h1", { limit: 500 }).entries).toHaveLength(500);
+		for (const limit of [0, 501, 1.5, Number.NaN])
+			expect(() =>
+				buildTurnPage("topic", { turnId: "t-h1", limit }, deps()),
+			).toThrow("--limit");
+	});
+
+	it("paging every item in show order gives the log's entries exactly reversed, ties included", () => {
+		event("host_started", 0);
+		history.phaseRuns = [phaseRun("p1", "plan-execution", 10, null)];
+		history.handoffs = [
+			handoff("h1", 10, { phaseRunId: "p1" }),
+			handoff("h2", 20, { phaseRunId: "p1", target: "codex" }),
+		];
+		event("operator_resume", 10, { message: "tied event" });
+		claude([says(10, "tied message"), says(14, "tied with handback")]);
+		event("operator_resume", 30, { message: "after the turns" });
+		const { entries } = loadRunTimeline("topic", deps());
+		expect(entries.filter((e) => e.at === at(10)).length).toBeGreaterThan(3);
+
+		const ids = itemIds();
+		expect(ids.length).toBeGreaterThan(2);
+		const paged = ids.flatMap((id) => texts(allPages(id, 2)));
+		expect(paged.reverse()).toEqual(entries.map((e) => e.text));
+	});
+
+	it("a cursor still works after entries are appended, and ids are unchanged", () => {
+		event("host_started", 0);
+		history.handoffs = [
+			handoff("h1", 11, {
+				status: "accepted",
+				handbackText: null,
+				handedBackAt: null,
+				resolvedAt: null,
+			}),
+		];
+		claude([says(12, "first"), says(13, "second")]);
+		const ids = itemIds();
+		expect(ids).toEqual(["t-h1", "g-start"]);
+		const first = page("t-h1", { limit: 1 });
+
+		claude([says(12, "first"), says(13, "second"), says(14, "third")]);
+		expect(itemIds()).toEqual(ids);
+		expect(
+			texts([page("t-h1", { before: first.nextCursor!, limit: 1 })]),
+		).toEqual(["first"]);
+	});
+
+	it("a cursor on the opening item still works after it grows and the first phase starts", () => {
+		event("host_started", 0);
+		event("operator_resume", 2, { message: "one" });
+		const first = page("g-start", { limit: 1 });
+
+		event("operator_resume", 3, { message: "two" });
+		history.phaseRuns = [phaseRun("p1", "plan-execution", 10, null)];
+		expect(itemIds()).toContain("g-start");
+		const older = page("g-start", { before: first.nextCursor! });
+		expect(older.entries).toHaveLength(1);
+		expect(older.entries[0]!.at).toBe(at(0));
+		expect(older.nextCursor).toBeNull();
+	});
+
+	it("a cursor from another run or another item is refused even when it is in range", () => {
+		const other: RunRecord = {
+			...record,
+			runId: "ar_20261129100000_d4e5f6",
+			name: "other",
+		};
+		writeRunRecord(other);
+		for (const runId of [RUN_ID, other.runId])
+			for (const minutes of [12, 13])
+				appendRunEvent(runId, {
+					at: at(minutes),
+					type: "operator_resume",
+					message: `at ${minutes}`,
+				});
+		for (let minutes = 1; minutes <= 5; minutes++)
+			event("operator_resume", 30 + minutes, { message: "later" });
+		history.handoffs = [handoff("h1", 11)];
+
+		const cursor = page("t-h1", { limit: 1 }).nextCursor!;
+		expect(cursor).toMatch(/^c5\.[0-9a-f]{12}$/);
+		expect(page("t-h1", { run: "other" }).entries).toHaveLength(5);
+		expect(() => page("t-h1", { run: "other", before: cursor })).toThrow(
+			"cursor",
+		);
+		const gap = itemIds().find((id) => id.startsWith("g-h1"))!;
+		expect(page(gap).entries).toHaveLength(5);
+		expect(() => page(gap, { before: cursor })).toThrow("cursor");
+		expect(page("t-h1", { before: cursor, limit: 1 }).entries).toHaveLength(1);
+	});
+
+	it.each([
+		["--limit", "0", "--limit"],
+		["--limit", "501", "--limit"],
+		["--limit", "1.5", "--limit"],
+		["--limit", "1e2", "--limit"],
+		["--before", "zzz", "cursor"],
+		["--before", "c3", "cursor"],
+		["--before", "c999.<own>", "cursor"],
+		["--before", "c1.<own>", "cursor"],
+	])("show --turn x %s %s", async (flag, value, message) => {
+		vi.stubEnv("HOME", home);
+		seedTimeline();
+		const valid = await runCli(
+			"show",
+			"topic",
+			"--turn",
+			"g-start",
+			"--limit",
+			"1",
+			"--json",
+		);
+		expect(valid).toMatchObject({ err: "", exitCode: 0 });
+		const own = (JSON.parse(valid.out) as Page).nextCursor!.split(".")[1]!;
+
+		const result = await runCli(
+			"show",
+			"topic",
+			"--turn",
+			"g-start",
+			flag,
+			value.replace("<own>", own),
+			"--json",
+		);
+		expect(result).toMatchObject({ out: "", exitCode: 1 });
+		expect(result.err).toContain(message);
+	});
+
+	it.each([
+		[["topic", "--limit", "5"], "--turn"],
+		[["topic", "--before", "c2.abc"], "--turn"],
+		[["topic", "--turn", "nope"], "nope"],
+		[["nope", "--turn", "x"], "No auto-run"],
+	])("show argument errors: %j", async (args, message) => {
+		vi.stubEnv("HOME", home);
+		seedTimeline();
+		const result = await runCli("show", ...args, "--json");
+		expect(result).toMatchObject({ out: "", exitCode: 1 });
+		expect(result.err).toContain(message);
+	});
+
+	it("show --turn on a busy database exits 1 and says busy", () => {
+		seedTurn(2);
+		const busy = () => {
+			throw Object.assign(new Error("database is locked"), {
+				code: "SQLITE_BUSY",
+			});
+		};
+		const facts = {
+			readWorkflowStrict: () => workflow,
+			readWorkflowFacts: () => ({ openTurn: null, lastHandbackAt: {} }),
+			readWorkflowHistoryStrict: () => history,
+		};
+		for (const name of [
+			"readWorkflowStrict",
+			"readWorkflowHistoryStrict",
+		] as const)
+			expect(() =>
+				page("t-h1", {}, { facts: { ...facts, [name]: busy } }),
+			).toThrow("The database is busy; try again.");
+	});
+
+	it("show --turn leaves the state root byte-identical", () => {
+		seedTimeline();
+		const before = [stateRoot, worktree, home].map(snapshot);
+		page("t-h1");
+		expect([stateRoot, worktree, home].map(snapshot)).toEqual(before);
+		expect(existsSync(path.join(runDir(RUN_ID), "transcripts"))).toBe(false);
+	});
+
+	it("show --turn without --json prints the entries as text", () => {
+		seedTurn(2);
+		const text = runAutoRunShow({
+			run: "topic",
+			turn: "t-h1",
+			limit: "4",
+			deps: deps(),
+		});
+		expect(text.indexOf("message 1")).toBeGreaterThan(-1);
+		expect(text.indexOf("message 1")).toBeLessThan(text.indexOf("message 0"));
+		expect(text).toContain(`${at(12)}  claude  message  message 0`);
+		expect(text).toContain(`--before ${page("t-h1", { limit: 4 }).nextCursor}`);
 	});
 });
