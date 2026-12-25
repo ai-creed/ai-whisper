@@ -56,6 +56,8 @@ import { readOrigin } from "./auto-run/origin.js";
 import { AUTO_RUN_AGENTS, type AutoRunAgent } from "./auto-run/run-store.js";
 import { createStateReader } from "./auto-run/state-reader.js";
 import { isConfirmedHost, isHostAlive } from "./auto-run/wait.js";
+import { defaultWaiterAlive } from "./auto-run/waiters.js";
+import { readProcessStartTime } from "./runtime/process-start-time.js";
 import { runAutoRunHostCommand } from "./commands/auto-run/host.js";
 import { checkJsonFlags, type JsonFlags } from "./auto-run/json-output.js";
 import type { RunViewDeps } from "./auto-run/run-view.js";
@@ -955,6 +957,19 @@ export function createCli(): Command {
 					now: () => Date.now(),
 					sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 					isHostAlive: (host) => isHostAlive(host),
+					origin: readOrigin(),
+					pid: process.pid,
+					startTime: readProcessStartTime(process.pid) ?? "",
+					isWaiterAlive: defaultWaiterAlive,
+					onSignal: (handler) => {
+						for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+							// Re-sent once our listener is gone, so the process still dies by the signal.
+							process.once(signal, () => {
+								handler();
+								process.kill(process.pid, signal);
+							});
+						}
+					},
 				});
 				console.log(result.text);
 				process.exitCode = result.exitCode;

@@ -171,6 +171,10 @@ describe("auto-run views", () => {
 					throw new Error("wait must not sleep");
 				},
 				isHostAlive: (host) => deps.isHostAlive(host),
+				origin: null,
+				pid: process.pid,
+				startTime: "",
+				isWaiterAlive: () => true,
 			});
 			expect(text.split("\n").filter((line) => line.startsWith("reason: ")), name).toEqual([
 				`reason: ${view.reason}`,

@@ -508,6 +508,10 @@ describe("auto-run commands", () => {
 				now: clock.now,
 				sleep: clock.sleep,
 				isHostAlive: alive,
+				origin: null,
+				pid: process.pid,
+				startTime: "",
+				isWaiterAlive: () => true,
 			});
 			expect(reads).toBeGreaterThan(3);
 			expect(result.exitCode).toBe(0);
@@ -525,6 +529,10 @@ describe("auto-run commands", () => {
 				now: clock.now,
 				sleep: clock.sleep,
 				isHostAlive: () => true,
+				origin: null,
+				pid: process.pid,
+				startTime: "",
+				isWaiterAlive: () => true,
 			});
 			expect(result.exitCode).toBe(10);
 			expect(result.text).toBe("auto-run nightly (ar_20261129120000_0a1): halted\nreason: escalated");
