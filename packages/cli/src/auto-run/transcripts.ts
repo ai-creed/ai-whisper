@@ -468,7 +468,8 @@ export function readCopiedTranscripts(
 			.map((name) => ({ name, path: path.join(dir, name) }));
 		const found = readTranscriptEntries(files, agent, intervals);
 		if (found.length === 0) unavailable.push(agent);
-		entries.push(...found);
+		// Spreading a long run's entries into one call overflows the argument limit.
+		for (const entry of found) entries.push(entry);
 	}
 	return { entries, unavailable };
 }

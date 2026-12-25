@@ -36,8 +36,10 @@ import {
 } from "../packages/cli/src/auto-run/show.ts";
 import type { RunViewDeps } from "../packages/cli/src/auto-run/run-view.ts";
 import type { WorkflowSnapshot } from "../packages/cli/src/auto-run/run-state.ts";
+import type { TimelineEntry } from "../packages/cli/src/auto-run/transcripts.ts";
 import { writeWaiter } from "../packages/cli/src/auto-run/waiters.ts";
 import { runAutoRunListJson } from "../packages/cli/src/commands/auto-run/list.ts";
+import { runAutoRunLog } from "../packages/cli/src/commands/auto-run/log.ts";
 import { runAutoRunShow } from "../packages/cli/src/commands/auto-run/show.ts";
 import { createCli } from "../packages/cli/src/create-cli.ts";
 import { viewDeps } from "./helpers/auto-run-view-deps.ts";
@@ -853,6 +855,25 @@ describe("show --turn", () => {
 			).toThrow("--limit");
 	});
 
+	/** Entry lines without what only the log prints: its notes, day lines and `→ <target>`. */
+	const entryLines = (timeline: string) =>
+		timeline
+			.split("\n")
+			.filter((line) => line !== "" && !/^(note: |── )/.test(line))
+			.map((line) => line.replace(/^(\S+ \[\S+) → \w+\]/, "$1]"));
+	const logLines = () =>
+		entryLines(
+			runAutoRunLog({
+				run: "topic",
+				reader: { readWorkflowHistory: () => history },
+				home,
+			}),
+		);
+	const pagedLines = (newestFirst: Page["entries"]) =>
+		entryLines(
+			renderTimeline([...newestFirst].reverse() as TimelineEntry[], []),
+		);
+
 	it("paging every item in show order gives the log's entries exactly reversed, ties included", () => {
 		event("host_started", 0);
 		history.phaseRuns = [phaseRun("p1", "plan-execution", 10, null)];
@@ -863,13 +884,44 @@ describe("show --turn", () => {
 		event("operator_resume", 10, { message: "tied event" });
 		claude([says(10, "tied message"), says(14, "tied with handback")]);
 		event("operator_resume", 30, { message: "after the turns" });
+		event("host_exited", 59);
 		const { entries } = loadRunTimeline("topic", deps());
 		expect(entries.filter((e) => e.at === at(10)).length).toBeGreaterThan(3);
 
 		const ids = itemIds();
 		expect(ids.length).toBeGreaterThan(2);
-		const paged = ids.flatMap((id) => texts(allPages(id, 2)));
-		expect(paged.reverse()).toEqual(entries.map((e) => e.text));
+		const paged = ids.flatMap((id) =>
+			allPages(id, 2).flatMap((p) => p.entries),
+		);
+		expect(paged).toHaveLength(entries.length);
+		expect(pagedLines(paged)).toEqual(logLines());
+	});
+
+	it("an agent with more entries than a call takes arguments is in the log as it is in the pages", () => {
+		event("host_started", 0);
+		event("host_exited", 59);
+		for (const [index, name] of ["s1", "s2"].entries())
+			write(path.join(projectDir(), `${name}.jsonl`), [
+				says(1 + index, name),
+				...Array.from({ length: 65 }, (_, line) => ({
+					...says(3 + line / 10, ""),
+					message: {
+						content: Array.from({ length: 1000 }, (_, i) => ({
+							type: "text",
+							text: `${name} ${line} ${i}`,
+						})),
+					},
+				})),
+			]);
+
+		const logged = logLines();
+		expect(logged.length).toBe(2 * 65_001 + 2);
+		const { entries } = loadRunTimeline("topic", deps());
+		const shown = pagedLines([...entries].reverse());
+		// Compared as one string: a diff of this many lines would take minutes to print.
+		expect(shown.join("\n") === logged.join("\n")).toBe(true);
+		const newest = page("g-start", { limit: 500 }).entries;
+		expect(pagedLines(newest)).toEqual(logged.slice(-500));
 	});
 
 	it("a cursor still works after entries are appended, and ids are unchanged", () => {
