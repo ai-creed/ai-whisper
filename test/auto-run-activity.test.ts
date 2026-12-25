@@ -141,6 +141,15 @@ describe("newest activity", () => {
 		expect(newest("codex")).toEqual(found(2));
 	});
 
+	it("a codex child working in another directory is counted, and one of another session there is not", () => {
+		codex("main", 2);
+		codex("sub", 8, { ...child("sub", "main"), cwd: "/work/topic/packages/cli" });
+		codex("grandchild", 9, { ...child("grandchild", "sub"), cwd: "/elsewhere" });
+		codex("stranger", 12, { ...child("stranger", "other"), cwd: "/work/topic/packages/cli" });
+		expect(newest("codex")).toEqual(found(9));
+		expect(lookup().newestSubagent(RUN_ID, record, "codex")).toBe(at(9));
+	});
+
 	it("a codex child whose parent is given only in source.subagent.thread_spawn is counted", () => {
 		codex("main", 2);
 		codex("sub", 8, { id: "sub", source: { subagent: { thread_spawn: { parent_thread_id: "main", depth: 1 } } } });

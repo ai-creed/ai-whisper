@@ -263,7 +263,11 @@ export function findTranscriptFiles(input: {
 	agent: AutoRunAgent;
 	cwd: string;
 	intervals: HostInterval[];
-	/** `child` selects the Codex rollouts of spawned subagents; Claude keeps its own beside the session. */
+	/**
+	 * `child` selects the Codex rollouts of spawned subagents; Claude keeps its own beside the session.
+	 * A subagent can work in any directory, so `cwd` does not narrow children: the caller must check
+	 * that their parent is one of the run's sessions.
+	 */
 	kind?: "session" | "child";
 	/** Directory listings by walked root, so several searches can share one walk. */
 	walkCache?: Map<string, string[]>;
@@ -296,7 +300,7 @@ export function findTranscriptFiles(input: {
 			const { mtimeMs, birthtimeMs } = statSync(file);
 			if (!writtenWithin(mtimeMs, input.intervals)) continue;
 			const head = headOf(headLines(file));
-			if (head.cwd !== input.cwd || head.child !== wantChild) continue;
+			if (head.child !== wantChild || (!wantChild && head.cwd !== input.cwd)) continue;
 			// Without a stated creation time the file's birth decides; where the file system has none, its mtime.
 			const createdMs = head.createdMs ?? (birthtimeMs > 0 ? birthtimeMs : mtimeMs);
 			if (within(createdMs, input.intervals, 0)) matches.push(file);
