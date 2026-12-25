@@ -378,10 +378,15 @@ reversed, entries with equal times included.
 
 ### History
 
-`history` is newest first: one item for each halt, resume, restart, park and
-usage-limit change. It agrees with `whisper auto-run log`. A halt that a
-restart makes on its own way to resuming the workflow is not listed; the
-`restart` item stands for it. Each item has `kind` and `at`, and by kind:
+`history` is newest first: one item for each halt, restart, park and
+usage-limit change, and for each resume made with `whisper auto-run resume`
+(`judgement_resume` and `operator_resume`). A workflow resumed with
+`whisper workflow resume` or from the dashboard has no `history` item, although
+`whisper auto-run log` prints `workflow resumed` for it; the resume is seen in
+`run.state` and `run.stateSince`. So a `halt` with no later resume item does not
+mean the run is still halted. A halt that a restart makes on its own way to
+resuming the workflow is not listed; the `restart` item stands for it. Each item
+has `kind` and `at`, and by kind:
 
 | `kind` | Extra fields |
 |--------|--------------|

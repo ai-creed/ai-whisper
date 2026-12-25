@@ -392,10 +392,11 @@ describe("auto-run views", () => {
 		}
 	});
 
-	it("CHANGELOG has an Unreleased entry for show and the list flags", () => {
+	it("CHANGELOG has an entry since 0.24.0 for show and the list flags", () => {
 		const changelog = readFileSync(path.join(process.cwd(), "CHANGELOG.md"), "utf8");
-		const unreleased = changelog.split("\n## [Unreleased]")[1]?.split("\n## [")[0] ?? "";
-		for (const word of ["auto-run show", "--live", "--since"]) expect(unreleased).toContain(word);
+		// Up to a fixed release, not to the next heading: releasing puts one right below Unreleased.
+		const since = changelog.slice(changelog.indexOf("## [Unreleased]"), changelog.indexOf("## [0.24.0]"));
+		for (const word of ["auto-run show", "--live", "--since"]) expect(since).toContain(word);
 	});
 
 	it("a run whose workflow cannot be read: no phase, and a provisional state", () => {
