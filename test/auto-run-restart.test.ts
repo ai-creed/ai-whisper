@@ -386,7 +386,7 @@ describe("restart_failed in the timeline", () => {
 		const at = new Date(T0).toISOString();
 		expect(
 			runEventEntries([{ at, type: "restart_failed", detail: "codex mount did not bind within 120000 ms" }]),
-		).toEqual([
+		).toMatchObject([
 			{ at, actor: "ai-whisper", kind: "event", text: "restart failed: codex mount did not bind within 120000 ms" },
 		]);
 	});

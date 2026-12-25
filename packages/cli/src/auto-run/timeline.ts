@@ -14,7 +14,12 @@ import {
 } from "./run-store.js";
 import { permissionEventDetail } from "./permission-controller.js";
 import type { WorkflowHistory, WorkflowHistoryReader } from "./state-reader.js";
-import { copyTranscripts, readCopiedTranscripts, type TimelineEntry } from "./transcripts.js";
+import {
+	copyTranscripts,
+	readCopiedTranscripts,
+	SOURCE_KIND,
+	type TimelineEntry,
+} from "./transcripts.js";
 
 export const HANDOFF_CUT = 4000;
 
@@ -64,7 +69,8 @@ function cutBlock(text: string, handoffId: string): string {
 export function workflowEntries(record: RunRecord, history: WorkflowHistory): TimelineEntry[] {
 	const ranked: Array<{ entry: TimelineEntry; rank: number }> = [];
 	const add = (rank: number, at: string, text: string, extra: Partial<TimelineEntry> = {}): void => {
-		ranked.push({ rank, entry: { at, actor: "ai-whisper", kind: "event", text, ...extra } });
+		const source = `${SOURCE_KIND.workflow}${rank}`;
+		ranked.push({ rank, entry: { at, actor: "ai-whisper", kind: "event", text, source, ...extra } });
 	};
 
 	const type = runWorkflowType(record);
@@ -209,7 +215,7 @@ export function runEventEntries(events: RunEvent[]): TimelineEntry[] {
 	const entries: TimelineEntry[] = [];
 	for (const event of events) {
 		const entry = runEventEntry(event);
-		if (entry) entries.push(entry);
+		if (entry) entries.push({ ...entry, source: SOURCE_KIND.runEvents });
 	}
 	return entries;
 }

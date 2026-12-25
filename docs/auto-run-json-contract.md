@@ -459,9 +459,11 @@ whisper auto-run show <run> --turn <id> [--before <cursor>] [--limit <n>] --json
 - A cursor is opaque. It belongs to the run and item that produced it, and stays
   valid while the run exists. It names the oldest entry of its page, not a count,
   so it keeps its place while entries are written: an entry that reaches the
-  timeline late, with a time older than that entry, is on a later page, and none
-  is skipped or repeated. An entry newer than the page is seen by reading the
-  item again without `--before`.
+  timeline late, in a place before that entry, is on a later page, and none is
+  skipped or repeated, also among entries with the same time and text. It keeps
+  its place too when whisper reads a session from its copy because the original
+  is gone, and when that entry itself is gone. An entry newer than the page is
+  seen by reading the item again without `--before`.
 
 ### Errors and a busy database
 

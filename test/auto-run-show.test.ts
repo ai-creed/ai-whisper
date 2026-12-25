@@ -1202,11 +1202,11 @@ describe("show --turn", () => {
 		).toEqual(["first"]);
 	});
 
-	/** The rest of `t-h1` after the page that gave `cursor`, one entry at a time, newest first. */
-	const rest = (cursor: string | null) => {
+	/** The rest of an item after the page that gave `cursor`, one entry at a time, newest first. */
+	const rest = (cursor: string | null, turn = "t-h1") => {
 		const found: string[] = [];
 		while (cursor !== null && found.length < 100) {
-			const next = page("t-h1", { before: cursor, limit: 1 });
+			const next = page(turn, { before: cursor, limit: 1 });
 			found.push(...texts([next]));
 			cursor = next.nextCursor;
 		}
@@ -1244,13 +1244,112 @@ describe("show --turn", () => {
 		write(path.join(projectDir(), "s0.jsonl"), [
 			says(14, "other session"),
 			says(14, "last"),
+			says(14, "same"),
 		]);
 		expect(rest(first.nextCursor)).toEqual([
+			"same",
 			"same",
 			"last",
 			"other session",
 			...REQUEST,
 		]);
+	});
+
+	it("a late entry equal to the cursor's own does not take its place", () => {
+		event("host_started", 0);
+		claude([says(14, "same"), says(14, "same"), says(14, "last")]);
+		const first = page("g-start", { limit: 2 });
+		expect(texts([first])).toEqual(["last", "same"]);
+
+		write(path.join(projectDir(), "s0.jsonl"), [
+			says(14, "other"),
+			says(14, "same"),
+		]);
+		expect(rest(first.nextCursor, "g-start")).toEqual([
+			"same",
+			"same",
+			"other",
+			"host started",
+		]);
+	});
+
+	const copyOf = (session: string) =>
+		path.join(runDir(RUN_ID), "transcripts", `claude-${session}.jsonl`);
+
+	it("a cursor names the same entry in a session's original and in its copy", () => {
+		event("host_started", 0);
+		const lines = ["a", "same", "same", "same", "z"].map((t) => says(14, t));
+		const original = claude(lines);
+		const first = page("g-start", { limit: 2 });
+		expect(texts([first])).toEqual(["z", "same"]);
+		const older = ["same", "same", "a", "host started"];
+		expect(rest(first.nextCursor, "g-start")).toEqual(older);
+
+		write(path.join(projectDir(), "s0.jsonl"), [says(14, "same")]);
+		write(copyOf("s1"), lines);
+		rmSync(original);
+		const withLate = ["same", "same", "a", "same", "host started"];
+		expect(rest(first.nextCursor, "g-start")).toEqual(withLate);
+		const fromCopy = page("g-start", { limit: 2 });
+		expect(fromCopy).toEqual(first);
+
+		claude(lines);
+		expect(rest(fromCopy.nextCursor, "g-start")).toEqual(withLate);
+	});
+
+	it("a cursor whose session is gone, or shorter in its copy, skips and repeats nothing that is left", () => {
+		event("host_started", 0);
+		claude([says(12, "before"), says(14, "x1"), says(14, "x2")]);
+		const second = write(path.join(projectDir(), "s2.jsonl"), [
+			says(14, "y1"),
+			says(14, "y2"),
+			says(14, "y3"),
+		]);
+		const first = page("g-start", { limit: 2 });
+		expect(texts([first])).toEqual(["y3", "y2"]);
+		const others = ["x2", "x1", "before", "host started"];
+
+		rmSync(second);
+		expect(rest(first.nextCursor, "g-start")).toEqual(others);
+		write(copyOf("s2"), [says(14, "y1")]);
+		expect(rest(first.nextCursor, "g-start")).toEqual(["y1", ...others]);
+	});
+
+	it("every cursor among tied entries of all sources keeps its place when an equal entry comes first", () => {
+		event("host_started", 0);
+		history.handoffs = [handoff("h1", 11, { handedBackAt: at(20) })];
+		for (let i = 0; i < 2; i++)
+			event("operator_resume", 11, { message: "same" });
+		claude([says(11, "same"), says(11, "same")]);
+		write(path.join(projectDir(), "s2.jsonl"), [says(11, "same")]);
+		codex(11);
+		const cursors = allPages("t-h1", 1).map((p) => p.nextCursor);
+		expect(cursors).toHaveLength(9);
+
+		write(path.join(projectDir(), "s0.jsonl"), [says(11, "same")]);
+		const now = texts(allPages("t-h1"));
+		// Newest first: the handback, codex, s2, twice s1, and then the late entry.
+		const late = 5;
+		cursors.slice(0, -1).forEach((cursor, index) => {
+			const own = index < late ? index : index + 1;
+			expect(rest(cursor), `cursor ${index}`).toEqual(now.slice(own + 1));
+		});
+	});
+
+	it("a cursor altered in any of its parts is refused", () => {
+		seedTurn(3);
+		const cursor = page("t-h1", { limit: 2 }).nextCursor!;
+		expect(page("t-h1", { before: cursor }).entries).toHaveLength(4);
+		const parts = cursor.split(".");
+		expect(parts).toHaveLength(4);
+		parts.forEach((part, index) => {
+			const last = part.at(-1) === "1" ? "2" : "1";
+			const altered = [...parts];
+			altered[index] = `${part.slice(0, -1)}${last}`;
+			expect(() => page("t-h1", { before: altered.join(".") })).toThrow(
+				"cursor",
+			);
+		});
 	});
 
 	it("a cursor keeps its place when its own entry changes or is gone", () => {

@@ -420,66 +420,52 @@ function shortHash(text: string): string {
 	return createHash("sha256").update(text).digest("hex").slice(0, 12);
 }
 
-/** What makes an entry itself among those of its time. A pending handoff's text can still change. */
-function entryHash({ actor, kind, text, ref }: TimelineEntry): string {
-	return shortHash(JSON.stringify(ref ?? [actor, kind, text]));
-}
-
-/** The entries from `start` on that share the time `ms`, with their positions. */
-function* tiedFrom(
-	entries: TimelineEntry[],
-	start: number,
-	ms: number,
-): Generator<[number, TimelineEntry]> {
-	for (let i = start; i < entries.length; i++) {
-		if (Date.parse(entries[i]!.at) !== ms) return;
-		yield [i, entries[i]!];
-	}
-}
-
-function firstAt(entries: TimelineEntry[], ms: number): number {
-	const index = entries.findIndex((entry) => Date.parse(entry.at) >= ms);
-	return index < 0 ? entries.length : index;
-}
+const sourceOf = (entry: TimelineEntry): string => entry.source ?? "";
 
 /**
- * Names the oldest entry served: its time, which of the equal entries of that time it is, and its
- * hash. A position would not do, because an agent's entry can reach the timeline after newer ones
- * were read. The last part ties the cursor to its run and item.
+ * Names the oldest entry served: its time, its source, and which of the source's entries of that
+ * time it is. A position in the item would not do, because entries of an older time or of another
+ * source can reach the timeline after the page was read; within one source, new entries come last.
+ * The last part ties the cursor to its run and item.
  */
 function cursorOf(
 	scope: string,
 	entries: TimelineEntry[],
 	index: number,
 ): string {
-	const entry = entries[index]!;
-	const ms = Date.parse(entry.at);
-	const hash = entryHash(entry);
-	let nth = 0;
-	for (const [i, tied] of tiedFrom(entries, firstAt(entries, ms), ms)) {
-		if (i <= index && entryHash(tied) === hash) nth++;
-	}
-	const place = `${ms}.${nth}.${hash}`;
+	const ms = Date.parse(entries[index]!.at);
+	const source = sourceOf(entries[index]!);
+	const nth = entries
+		.slice(0, index + 1)
+		.filter((e) => sourceOf(e) === source && Date.parse(e.at) === ms).length;
+	const place = `${ms}.${nth}.${Buffer.from(source).toString("base64url")}`;
 	return `c${place}.${shortHash(`${scope}\n${place}`)}`;
 }
 
-/** The position of the entry a cursor names, or where its time begins when it is no longer there. */
+/**
+ * How many entries are older than the one a cursor names. Its place follows from the order of the
+ * timeline, so it is known also when the entry is gone, for example with its session's transcript.
+ */
 function cursorIndex(
 	scope: string,
 	entries: TimelineEntry[],
 	cursor: string,
 ): number {
-	const [, place, ms, nth, hash, tag] =
-		/^c((-?\d+)\.(\d+)\.([0-9a-f]{12}))\.([0-9a-f]{12})$/.exec(cursor) ?? [];
+	const [, place, time, nth, encoded, tag] =
+		/^c((-?\d+)\.(\d+)\.([\w-]*))\.([0-9a-f]{12})$/.exec(cursor) ?? [];
 	if (place === undefined || tag !== shortHash(`${scope}\n${place}`)) {
 		throw new Error(`Not a cursor of this run and turn: ${cursor}`);
 	}
-	const start = firstAt(entries, Number(ms));
+	const ms = Number(time);
+	const source = Buffer.from(encoded!, "base64url").toString();
 	let left = Number(nth);
-	for (const [i, tied] of tiedFrom(entries, start, Number(ms))) {
-		if (entryHash(tied) === hash && --left === 0) return i;
+	for (const [index, entry] of entries.entries()) {
+		const entryMs = Date.parse(entry.at);
+		if (entryMs < ms) continue;
+		if (entryMs > ms || sourceOf(entry) > source) return index;
+		if (sourceOf(entry) === source && --left === 0) return index;
 	}
-	return start;
+	return entries.length;
 }
 
 /** One item's entries, newest first. */

@@ -29,7 +29,15 @@ export interface TimelineEntry {
 	text: string;
 	/** The handoff or phase run a workflow entry stands for; never printed. */
 	ref?: { handoffId: string; part: "header" | "request" | "handback" } | { phaseRunId: string };
+	/**
+	 * Where the entry was read from; never printed. Of two entries with the same time, the one whose
+	 * source is the smaller string comes first in the timeline.
+	 */
+	source?: string;
 }
+
+/** What the `source` of an entry starts with, by the kind of its source. */
+export const SOURCE_KIND = { workflow: "0", runEvents: "1", transcript: "2" } as const;
 
 const MAX_ARGS_LENGTH = 120;
 const TRANSCRIPTS_DIR = "transcripts";
@@ -500,7 +508,10 @@ export function readCopiedTranscripts(
 	return { entries, unavailable };
 }
 
-/** The entries of one agent's session files, in the files' order; a file that cannot be read adds none. */
+/**
+ * The entries of one agent's session files, in the files' order; a file that cannot be read adds
+ * none. `name` is the name the file has as a copy, and the files are in the order of their names.
+ */
 export function readTranscriptEntries(
 	files: Array<{ name: string; path: string }>,
 	agent: AutoRunAgent,
@@ -516,7 +527,9 @@ export function readTranscriptEntries(
 			const head = headOf(lines);
 			// A copy's own file times are the copy's; only a stated creation time can be checked.
 			if (head.child || (head.createdMs !== null && !within(head.createdMs, intervals, 0))) continue;
-			for (const entry of parse(lines, agent)) entries.push(entry);
+			// The name is the copy's also for an original, so a session is one source wherever it is read.
+			const source = `${SOURCE_KIND.transcript}${file.name}`;
+			for (const entry of parse(lines, agent)) entries.push({ ...entry, source });
 		} catch (error) {
 			reportUnlessMissing(error, onUnreadable);
 		}
