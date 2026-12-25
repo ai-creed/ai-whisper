@@ -60,12 +60,12 @@ Each run gains these fields. For a run that is not live, every one of them is `n
 |-------|------|---------|
 | `lastEntryAt` | string or null | Time of the newest activity of either agent (see Terms: entries of any kind the agent wrote, handbacks included, and subagent records), as ISO 8601. `null` when there is none yet. |
 | `turn` | object or null | The open turn: `{ "agent": "claude", "role": "implementer", "round": 1, "since": "<ISO time>" }`. `null` when no handoff is open. |
-| `quiet` | boolean or null | `true` when `state` is `running`, the workflow's own status is `running` (not `paused`), a turn is open, and the turn holder has had no activity for longer than the notice idle cap (the value `parseNoticeCapMs` returns, 15 minutes by default). Measured from the later of the holder's newest activity and `turn.since`. `false` otherwise for a live run whose workflow could be read. |
+| `quiet` | boolean or null | `true` when `state` is `running`, the workflow's own status is `running` (not `paused`), a turn is open, and more than the notice idle cap (the value `parseNoticeCapMs` returns, 15 minutes by default) has passed since the turn's **quiet start**. The quiet start is the later of the turn holder's newest activity and `turn.since`; for a holder with no activity at all it is `turn.since`. Only the holder's activity counts, not the other agent's. So a holder that was silent for 30 minutes and received its handoff one minute ago is not quiet. Exactly the cap is not yet quiet. `false` otherwise for a live run whose workflow could be read. |
 | `progress` | object or null | Task progress: `{ "done": 60, "total": 66, "current": "61" }`. Present whenever the run is live and its `phase` is `plan-execution`, including while it is halted, parked or has lost its pair there. `null` in every other phase and whenever it cannot be read. See section 4. |
 | `supervisor` | object or null | The session waiting on the run: `{ "origin": "<string or null>", "since": "<ISO time>" }`. `null` when no live `wait` exists for the run. See section 5. |
 | `startedBy` | object or null | `{ "origin": "<string or null>" }` recorded by `auto-run start`. `null` for a run started before this change. |
 | `worktreePresent` | boolean | Whether the run's worktree directory exists now. |
-| `stateSince` | string or null | The time the run entered the state that `state` reports, as ISO 8601. For an ended run it is the end time that `--since` tests. For `halted`, `parked`, `pair_lost`, `limit_wait` and `setup_failed` it is the time of the event or workflow change that put the run there. For `running` it is the time of the start, resume or restart that last made it run. For `stalled`, which whisper works out when it reads the run, it is the time the stall rule was first met. `null` when whisper cannot tell, and whenever `state` is provisional because the database is busy. It does not change between two readings that report the same unbroken state **(my call on every rule in this row)**. |
+| `stateSince` | string or null | The time the run entered the state that `state` reports, as ISO 8601. For an ended run (`done`, `canceled` or `setup_failed`) it is the run's end time as section 1a defines it, the same value `--since` tests. For `halted`, `parked`, `pair_lost` and `limit_wait` it is the time of the event or workflow change that put the run there. For `running` it is the time of the start, resume or restart that last made it run. For `stalled`, which whisper works out when it reads the run, it is the time the stall rule was first met. `null` when whisper cannot tell, and whenever `state` is provisional because the database is busy. It does not change between two readings that report the same unbroken state **(my call on every rule in this row)**. |
 
 Rules:
 
@@ -84,12 +84,17 @@ The text output of `list` shows, for live runs, the task count when present, the
 whisper auto-run list [--live] [--since <window>] [--json] [--pretty]
 ```
 
-- A run's **end time** is the time of its workflow's last update when its state is `done` or `canceled`, and the time of its last event otherwise. Only an ended run (state `done`, `canceled` or `setup_failed`) has one.
+- Only an ended run (state `done`, `canceled` or `setup_failed`) has an **end time**. It is set by the run's state **(my call on each rule)**:
+  - `done`: the time of the workflow's last update.
+  - `canceled`, when the run has a `stopped` event: the time of its first `stopped` event. `auto-run stop` records that event before it tries to cancel the workflow and carries on when the cancellation fails, and a run stopped after a setup failure has no workflow at all. So the workflow's update time may be missing or may have nothing to do with the cancellation, and it is not used for a stopped run.
+  - `canceled`, with no `stopped` event (the workflow was canceled some other way): the time of the workflow's last update.
+  - `setup_failed`: the time of the run's latest `setup_failed` event.
+- The end time does not move when later events are appended to the run. `stateSince` of an ended run is this same value.
 - `--since <window>` keeps a live run always, and an ended run only when its end time is inside the window. `<window>` is a whole number followed by `d` or `h` (`7d`, `36h`), or the word `all`. Anything else is an error: exit 1, a message on standard error, empty standard output.
 - `--live` keeps a live run always, and an ended run only while its worktree still exists (`worktreePresent` is `true`), however old it is. This is the set a board shows: runs in flight, and finished runs nobody has cleared.
 - With both flags an ended run must pass both tests.
-- **Defaults.** Text output defaults to `--since 7d` (operator's choice: nothing runs for 25 days, so older rows are noise). When that default hides runs, the text ends with one line saying how many and naming `--since all`. JSON output defaults to `all`, so it still prints every run when no flag is given (operator's choice, on the author's recommendation): desmondos calls `list --json` with no flags and looks up runs that may have ended more than a week before it cleans them up, and the contract says the command "prints every run".
-- The JSON top-level object gains `"filter": { "live": <boolean>, "since": "<window as given, or all>" }` after `schemaVersion`, so a consumer can see what was applied **(my call)**.
+- **Defaults.** Text output with neither flag behaves as `--since 7d` (operator's choice: nothing runs for 25 days, so older rows are noise). When that default hides runs, the text ends with one line saying how many and naming `--since all`. The default applies only when neither `--live` nor `--since` is given: `--live` alone has no window in either output form, so text `list --live` still prints an ended run that kept its worktree for eight days, and only an explicit `--live --since 7d` drops it **(my call; the rule above says `--live` keeps such a run "however old it is")**. JSON output defaults to `all`, so it still prints every run when no flag is given (operator's choice, on the author's recommendation): desmondos calls `list --json` with no flags and looks up runs that may have ended more than a week before it cleans them up, and the contract says the command "prints every run".
+- The JSON top-level object gains `"filter": { "live": <boolean>, "since": "<window as given, or all>" }` after `schemaVersion`, so a consumer can see what was applied **(my call)**. `list --live --json` prints `"since": "all"`.
 - Order stays newest first.
 
 ### 1b. The supervisor skill asks for the last 7 days
@@ -171,12 +176,16 @@ The supervisor skill `ai-whisper-auto-run` (in `packages/cli/skills/`) tells a s
 | `turns[].entryCount` | Number of entries inside the turn. |
 | `turns[].summary` | The last entry of kind `message` the turn's agent wrote inside the turn, cut to 300 characters **(my call)**. Handback blocks do not count. `null` when it wrote none. |
 
-Entries that fall outside every turn belong to turn-like items whose `agent` is `"ai-whisper"` and whose `role`, `round` and `summary` are `null` **(my call)**:
+Which item an entry belongs to is decided by the entry's **position** in the run's ordered timeline, never by comparing times **(my call)**. The ordered timeline is the list `mergeTimeline` returns and `whisper auto-run log` prints: entries in time order, and entries that share a time in the order that function already fixes (workflow entries by cause and effect, then run events, then transcript entries). Times alone cannot decide it: a phase start, a handoff's two entries and an agent's message can all carry one timestamp.
 
-- A turn owns its own handoff entry and its own handback entry; every other entry at exactly those times belongs to the neighbouring `ai-whisper` item.
-- There is one `ai-whisper` item per non-empty gap between turns, placed in time order. Its `startedAt` and `endedAt` are the times of its first and last entry. An empty gap produces no item.
-- Entries before the first phase go to the first phase. Entries after a phase ends and before the next begins go to the phase that ended.
+- A handoff appears in the timeline as two entries, its header line and its request block, and a handback as one. These are the turn's **own entries**.
+- A turn owns one unbroken range of positions. It starts at the first of the turn's own entries. For a turn with a handback it ends at the last of its own entries, which is the handback. For an open turn it ends at the last entry of the timeline. For a turn that ended without a handback it ends at the last entry whose time is earlier than the turn's end time, and never before the turn's request block.
+- So an entry that shares a time with a handoff belongs to that turn when it is positioned after the handoff's header, and to whatever precedes the turn when it is positioned before. An entry positioned after a handback is outside that turn even when it shares the handback's time.
+- Turns of one workflow do not overlap. Should two ranges overlap, an entry in both belongs to the turn that starts later.
+- Entries outside every turn's range belong to turn-like items whose `agent` is `"ai-whisper"` and whose `role`, `round` and `summary` are `null`. Each is one unbroken range of positions between two turns, before the first turn or after the last. Its `startedAt` and `endedAt` are the times of its first and last entry. An empty range produces no item.
+- A phase begins at the position of its `phase <name> started` entry and runs to the position before the next such entry. Entries before the first phase's start go to the first phase. A range of `ai-whisper` entries that crosses a phase's start is split there into one item in each phase, so the entries that close a phase stay in the phase that ended.
 - A run with no phase at all has one phase item with `name`, `startedAt`, `endedAt` and `outcome` all `null`, holding one `ai-whisper` item, so every entry stays reachable.
+- Because every item is an unbroken range and the ranges cover the timeline, reading the phases, their items and each item's entries in the order `show` gives them (all newest first) yields the ordered timeline exactly reversed, entries with equal times included.
 
 For a run whose agents' original transcripts are gone, `show` reads the copies kept in the run folder, file by file. `show` writes nothing in either form.
 
@@ -206,7 +215,7 @@ whisper auto-run show <run> --turn <turnId> [--before <cursor>] [--limit <n>] --
 
 Prints `{ "schemaVersion": 1, "turnId": "...", "entries": [...], "nextCursor": "<string or null>" }`.
 
-- `entries` are newest first. Each is `{ "at": "<ISO time>", "actor": "claude", "kind": "message", "text": "..." }`, with `actor` and `kind` as in `TimelineEntry`. Text is cut by the same rules the timeline file uses today.
+- `entries` are in the reverse of their order in the timeline: newest first, and entries that share a time in the reverse of the order `whisper auto-run log` prints them. Each is `{ "at": "<ISO time>", "actor": "claude", "kind": "message", "text": "..." }`, with `actor` and `kind` as in `TimelineEntry`. Text is cut by the same rules the timeline file uses today.
 - `--limit` defaults to 50 and is at most 500. A value outside 1 to 500 is an error.
 - `nextCursor` is `null` when no older entry remains; otherwise passing it as `--before` returns the next older page. A cursor stays valid while the run exists.
 - An unknown turn id, or a `--before` value that is not a cursor this run produced, exits 1 with a message on standard error.
@@ -271,6 +280,9 @@ Where the waiter records are kept inside the run folder is the builder's choice.
 | 16 | How supervisor sessions avoid the full list | rely on the text default; the skill names `--since 7d` explicitly | The skill names the flag (operator's choice) | A supervisor should never read the whole history, whichever output form it uses. |
 | 17 | Age of the current state | the consumer reads `show`'s history for every run; `list` carries `stateSince` | `list` carries it (operator left the call to the author) | The board shows "halted 9m ago" and "finished 3h ago" for every row and reads `show` only for the run that is open. |
 | 18 | Terminal size for a consumer that draws `sessionLog` | the consumer assumes 120 by 40; `show` reports it | `show` reports it (operator left the call to the author) | The bytes are garbled at any other size, and an assumed size breaks silently when whisper changes its own. |
+| 19 | How entries are assigned to turns | by comparing times, with a special rule for ties; by position in the ordered timeline | By position **(my call)** | Several entries often share a timestamp. A rule on times splits a turn's entries around its own handoff and makes the paged entries disagree with `whisper auto-run log`. Position has one answer for every entry. |
+| 20 | End time of a canceled run | the workflow's last update; the `stopped` event when there is one | The `stopped` event when there is one **(my call)** | `stop` records the event first and tolerates a failed cancellation, and a run stopped after a setup failure has no workflow. The event is the one time that always exists and always means the cancellation. |
+| 21 | Whether the 7-day text default combines with `--live` | always apply it to text; apply it only when neither flag is given | Only when neither flag is given **(my call)** | `--live` promises ended runs with a worktree at any age. A hidden window would break that for a person typing `list --live`. |
 | 12 | Fixing the stall rule here | fix it now; leave it and add `quiet` | Leave it **(my call)** | It changes what `wait` returns to every supervisor. It deserves its own decision. |
 
 ## Acceptance criteria
@@ -279,7 +291,7 @@ Where the waiter records are kept inside the run folder is the builder's choice.
 2. For a run that is `done`, `canceled` or `setup_failed`, the new fields are `null` except `worktreePresent`, `startedBy` and `stateSince`.
 3. For a running run with an open handoff to the implementer, `turn.agent` is the implementer's agent, `turn.role` is `implementer`, and `turn.round` and `turn.since` match that handoff.
 4. With no open handoff, `turn` is `null` and `quiet` is `false`. A handoff that failed without a handback, and one left unresolved by an ended phase run, do not count as open. A paused workflow has `quiet: false`.
-5. A running run whose turn holder's newest activity is older than the notice idle cap has `quiet: true`; with newer activity it has `quiet: false`. A record newly written to a subagent's transcript of the holder's session counts as activity. Setting `AI_WHISPER_NOTICE_IDLE_CAP_MS` moves the boundary.
+5. `quiet` of a running run with an open turn is decided by the time since the later of the turn holder's newest activity and `turn.since`: more than the notice idle cap gives `true`, exactly the cap or less gives `false`. With the default 15-minute cap: a holder whose newest activity is 30 minutes old and whose turn started 1 minute ago has `quiet: false`; the same holder with a turn that started 16 minutes ago has `quiet: true`; a holder with no activity at all has `quiet: true` when its turn started 16 minutes ago and `quiet: false` when it started 1 minute ago; a holder whose newest activity is 1 minute old has `quiet: false` however old the turn is. Activity of the other agent does not change the result. A record newly written to a subagent's transcript of the holder's session counts as activity. Setting `AI_WHISPER_NOTICE_IDLE_CAP_MS` moves the boundary.
 6. A fresh modification time on a session log, with no new activity, does not change `quiet` or `lastEntryAt`.
 7. During plan execution with a ledger holding 60 `complete` lines and a `Task 61: base` line, and a plan of 66 tasks, `progress` is `{ "done": 60, "total": 66, "current": "61" }`. It stays present when that run halts or is parked in plan execution.
 8. `progress` is `null` outside plan execution, with a missing or malformed ledger, and with a missing plan file. None of these makes `list` fail.
@@ -294,7 +306,7 @@ Where the waiter records are kept inside the run folder is the builder's choice.
 17. `whisper auto-run show <run> --json` prints `run`, `agents`, `phases` and `history` as documented, with phases, turns and history newest first.
 18. `agents[].alive` is `false` for an agent named by an `agent_exited` event after the latest `pair_bound`, for both agents when the host is dead, and for both before any `pair_bound`.
 19. `agents[].sessionLog` is an absolute path to an existing file, or `null`.
-20. Every entry of the run's timeline is counted in exactly one item's `entryCount`, the `ai-whisper` items included, also for a run with no phase and for a run whose original transcripts are gone.
+20. Every entry of the run's timeline is counted in exactly one item's `entryCount`, the `ai-whisper` items included, also for a run with no phase and for a run whose original transcripts are gone. Each item's entries are one unbroken range of the ordered timeline. For a timeline that has, at one timestamp and in this order, a `phase started` entry, a handoff's header and request, and a message of the receiving agent, followed later by another message and the handback: the `phase started` entry is in the `ai-whisper` item before the turn, and the other five entries are in the turn.
 21. `history` lists every halt that `whisper auto-run log` shows, except a restart's own recovery halt, each with its reason, and every resume with its message.
 22. `show <run> --turn <id> --json` returns that turn's entries newest first; following `nextCursor` until it is `null` returns each entry exactly once, and the total equals `entryCount`.
 23. `--limit 0`, `--limit 501`, `--limit` or `--before` without `--turn`, an unknown turn id, a cursor the run did not produce and an unknown run each exit 1 with a message on standard error and empty standard output.
@@ -304,14 +316,14 @@ Where the waiter records are kept inside the run folder is the builder's choice.
 27. The `ai-whisper-plan-execution` skill's ledger reference defines the `Task <N>: base <sha>` line and names `whisper auto-run list` as a reader, nothing else in the skill differs, and its `version` is bumped.
 28. Tests leave no files behind outside the test run's temporary root.
 29. An agent process started by the run's host does not have `AI_WHISPER_ORIGIN` in its environment.
-30. `list --live` prints every live run, and an ended run only while its worktree directory exists, whatever its age.
-31. `list --since 7d` prints every live run, including one created more than 7 days ago, and an ended run only when its end time is within the last 7 days. `--since all` prints every run. `--since 36h` works; `--since 7`, `--since week` and `--since 0d` exit 1 with a message on standard error and empty standard output.
-32. Text `list` with no flags behaves as `--since 7d` and, when it hides runs, ends with a line giving their number and naming `--since all`. `list --json` with no flags prints every run, as before this change.
+30. `list --live` prints every live run, and an ended run only while its worktree directory exists, whatever its age. This holds for the text output too: text `list --live` prints a run that ended 8 days ago and still has its worktree, and text `list --live --since 7d` does not.
+31. `list --since 7d` prints every live run, including one created more than 7 days ago, and an ended run only when its end time is within the last 7 days. A run stopped after a setup failure, which has no workflow, is kept or dropped by the time of its `stopped` event. So is a stopped run whose workflow could not be canceled, whatever that workflow's last update time is. `--since all` prints every run. `--since 36h` works; `--since 7`, `--since week` and `--since 0d` exit 1 with a message on standard error and empty standard output.
+32. Text `list` with neither `--live` nor `--since` behaves as `--since 7d` and, when it hides runs, ends with a line giving their number and naming `--since all`. `list --json` with no flags prints every run, as before this change.
 33. With both flags, an ended run is printed only when it passes both tests.
 34. `list --json` prints `filter` after `schemaVersion`, holding the values applied.
 35. Every instruction to list runs in the `ai-whisper-auto-run` skill reads `whisper auto-run list --since 7d`; no bare `whisper auto-run list` instruction remains in its `SKILL.md` or references; its `version` is bumped; `shakespii lint` and `shakespii test` pass on the skill directory.
 36. A run parked more than 7 days ago appears in `list --since 7d`.
-37. `stateSince` of a halted run is the time of its halt, of a parked run the time of its park, and of a `done` or `canceled` run the end time `--since` tests. After a halted run is resumed, `stateSince` is the time of that resume.
+37. `stateSince` of a halted run is the time of its halt and of a parked run the time of its park. For an ended run it is the end time `--since` tests: the workflow's last update for a `done` run; the first `stopped` event for a stopped run, including one stopped after a setup failure and one whose workflow was left uncanceled; the workflow's last update for a run canceled with no `stopped` event; the latest `setup_failed` event for a `setup_failed` run. A later event appended to an ended run does not change it. After a halted run is resumed, `stateSince` is the time of that resume.
 38. Two `list --json` calls a minute apart on a run whose state did not change print the same `stateSince`. With a busy database it is `null`.
 39. `show --json` prints `agents[].screen` with the columns and rows the host starts the agent's terminal with, read from the same definition; a test fails if the two can differ.
 
@@ -319,7 +331,7 @@ Where the waiter records are kept inside the run folder is the builder's choice.
 
 - Run the checks that `.github/workflows/ci.yml` runs, exactly as it runs them, and they pass.
 - On a machine with a live auto-run in plan execution: `whisper auto-run list --json --pretty` shows its `progress`, `turn` and `lastEntryAt`; `whisper auto-run show <run> --json --pretty` shows both agents and the phases; starting `AI_WHISPER_ORIGIN=test-origin whisper auto-run wait <run>` in another terminal makes `supervisor.origin` read `test-origin`, and stopping it makes `supervisor` `null`.
-- Compare `whisper auto-run log <run>` with the entries returned by paging through every turn of the same run: the same entries, in opposite order.
+- Compare `whisper auto-run log <run>` with the entries returned by paging through every item of the same run, `ai-whisper` items included, in the order `show` lists them: the same entries in exactly the reverse order, entries with equal timestamps included.
 
 ## Left to the builder
 
