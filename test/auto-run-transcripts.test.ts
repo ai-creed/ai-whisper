@@ -10,6 +10,7 @@ import {
 	parseCodexRollout,
 	hostIntervals,
 	readCopiedTranscripts,
+	readTranscriptEntries,
 } from "../packages/cli/src/auto-run/transcripts.ts";
 import {
 	appendRunEvent,
@@ -528,6 +529,23 @@ describe("transcript files", () => {
 		expect(unavailable).toEqual(["codex"]);
 		expect(entries.length).toBe(5);
 		expect(entries.every((e) => e.actor === "claude")).toBe(true);
+	});
+
+	it("readTranscriptEntries reports a file it cannot read, and not one that is gone", () => {
+		const readable = put(".claude/projects/-work-topic/a.jsonl", claudeFile, Date.now());
+		const inTheWay = path.join(home, "directory.jsonl");
+		mkdirSync(inTheWay);
+		const files = [path.join(home, "gone.jsonl"), inTheWay, readable].map((file) => ({
+			name: path.basename(file),
+			path: file,
+		}));
+		const read = (from: typeof files) => {
+			let unreadable = 0;
+			const entries = readTranscriptEntries(from, "claude", [{ startMs: 0 }], () => unreadable++);
+			return [entries.length, unreadable];
+		};
+		expect(read(files)).toEqual([5, 1]);
+		expect(read([files[0]!, files[2]!])).toEqual([5, 0]);
 	});
 
 	it("readCopiedTranscripts reports every agent unavailable when nothing was copied", () => {

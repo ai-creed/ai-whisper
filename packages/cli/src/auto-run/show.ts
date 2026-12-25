@@ -63,6 +63,8 @@ export interface RunTimelineData {
 	detail: RunViewDetail;
 	busy: boolean;
 	entries: TimelineEntry[];
+	/** Agents with a transcript that could not be read, so `entries` may lack their newest ones. */
+	partlyRead: ReadonlySet<AutoRunAgent>;
 	phases: PhaseItem[];
 	history: WorkflowHistory | null;
 }
@@ -214,11 +216,13 @@ function load(
 		(host) => deps.isHostAlive(host),
 		deps.nowMs,
 	);
+	const partlyRead = new Set<AutoRunAgent>();
 	const transcripts = AUTO_RUN_AGENTS.flatMap((agent) =>
 		readTranscriptEntries(
 			lookup.files(record.runId, record, agent),
 			agent,
 			intervals,
+			() => partlyRead.add(agent),
 		),
 	);
 	const entries = readRunTimeline(record.runId, record, {
@@ -228,7 +232,7 @@ function load(
 	});
 	// Without the history the entries cannot be split, and one null phase would pass for the answer.
 	const phases = busy ? [] : groupTimeline({ entries, history, record });
-	return { detail, busy, entries, phases, history };
+	return { detail, busy, entries, partlyRead, phases, history };
 }
 
 function lookupFor(deps: RunViewDeps): ActivityLookup {
@@ -284,17 +288,16 @@ function showAgent(
 	const own = data.entries.filter((entry) => entry.actor === agent);
 	const log = path.resolve(runDir(record.runId), `mount-${agent}.log`);
 	const logStat = fileStat(log);
+	const subagents = lookup.newestSubagent(record.runId, record, agent);
+	const known = !data.busy && subagents.known && !data.partlyRead.has(agent);
 	return {
 		agent,
 		role: agent === record.implementer ? "implementer" : "reviewer",
 		alive: hostAlive && boundAt >= 0 && exit === undefined,
 		exitedAt: exit?.at ?? null,
-		lastEntryAt: data.busy
-			? null
-			: latestTime([
-					...own.map((entry) => entry.at),
-					lookup.newestSubagent(record.runId, record, agent),
-				]),
+		lastEntryAt: known
+			? latestTime([...own.map((entry) => entry.at), subagents.at])
+			: null,
 		lastOutputAt: logStat ? new Date(logStat.mtimeMs).toISOString() : null,
 		lastMessages: own
 			.filter((entry) => entry.kind === "message")

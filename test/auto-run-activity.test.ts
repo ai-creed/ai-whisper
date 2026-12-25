@@ -1,17 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+	chmodSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readdirSync,
 	rmSync,
+	statSync,
 	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createActivityLookup } from "../packages/cli/src/auto-run/activity.ts";
-import { findTranscriptFiles } from "../packages/cli/src/auto-run/transcripts.ts";
+import {
+	findTranscriptFiles,
+	type TranscriptWalk,
+} from "../packages/cli/src/auto-run/transcripts.ts";
 import { appendRunEvent, runDir, type RunRecord } from "../packages/cli/src/auto-run/run-store.ts";
 
 const MIB = 1024 * 1024;
@@ -147,7 +152,7 @@ describe("newest activity", () => {
 		codex("grandchild", 9, { ...child("grandchild", "sub"), cwd: "/elsewhere" });
 		codex("stranger", 12, { ...child("stranger", "other"), cwd: "/work/topic/packages/cli" });
 		expect(newest("codex")).toEqual(found(9));
-		expect(lookup().newestSubagent(RUN_ID, record, "codex")).toBe(at(9));
+		expect(lookup().newestSubagent(RUN_ID, record, "codex")).toEqual(found(9));
 	});
 
 	it("a codex child whose parent is given only in source.subagent.thread_spawn is counted", () => {
@@ -271,6 +276,60 @@ describe("copies", () => {
 	});
 });
 
+describe("what exists but cannot be read", () => {
+	const copyDir = () => path.join(runDir(RUN_ID), "transcripts");
+	const subagentDir = () => path.join(claudePath("a").slice(0, -".jsonl".length), "subagents");
+	const withMode = (file: string, mode: number, check: () => void) => {
+		const { mode: before } = statSync(file);
+		chmodSync(file, mode);
+		try {
+			check();
+		} finally {
+			chmodSync(file, before);
+		}
+	};
+	const newestSubagent = (agent: "claude" | "codex") => lookup().newestSubagent(RUN_ID, record, agent);
+
+	beforeEach(() => {
+		claude("a", [claudeUser(1), claudeSays(2)]);
+		claudeSubagent("a", [claudeUser(7)]);
+		write(path.join(subagentDir(), "nested", "agent-2.jsonl"), [claudeUser(6)], 30);
+		write(path.join(copyDir(), "claude-b.jsonl"), [claudeUser(1), claudeSays(3)], 30);
+		codex("main", 2);
+		codex("sub", 8, child("sub", "main"));
+	});
+
+	it("is known while everything can be read", () => {
+		expect([newest("claude"), newestSubagent("claude")]).toEqual([found(7), found(7)]);
+		expect([newest("codex"), newestSubagent("codex")]).toEqual([found(8), found(8)]);
+	});
+
+	it.each<[string, "claude" | "codex", () => string, number]>([
+		["a session", "claude", () => claudePath("a"), 0],
+		["the project folder", "claude", () => path.dirname(claudePath("a")), 0],
+		["a project folder that can be listed only", "claude", () => path.dirname(claudePath("a")), 0o444],
+		["the subagents folder", "claude", subagentDir, 0],
+		["a folder inside it", "claude", () => path.join(subagentDir(), "nested"), 0],
+		["a subagent's transcript", "claude", () => path.join(subagentDir(), "agent-1.jsonl"), 0],
+		["the copies' folder", "claude", copyDir, 0],
+		["a copy", "claude", () => path.join(copyDir(), "claude-b.jsonl"), 0],
+		["a session", "codex", () => codexPath("main"), 0],
+		["a folder of sessions", "codex", () => path.dirname(codexPath("main")), 0],
+		["a subagent's rollout", "codex", () => codexPath("sub"), 0],
+	])("%s of %s makes its activity unknown, never older", (_what, agent, target, mode) => {
+		withMode(target(), mode, () => {
+			expect([newest(agent), newestSubagent(agent)]).toEqual([UNKNOWN, UNKNOWN]);
+		});
+	});
+
+	it("a rollout nobody can attribute counts only when it was written while the run was live", () => {
+		const foreign = codex("foreign", 9, { cwd: "/work/other" });
+		withMode(foreign, 0, () => expect(newest("codex")).toEqual(UNKNOWN));
+		utimesSync(foreign, new Date(START - 60_000), new Date(START - 60_000));
+		withMode(foreign, 0, () => expect(newest("codex")).toEqual(found(8)));
+	});
+});
+
 describe("shared directory walk", () => {
 	const search = (agent: "claude" | "codex") => ({
 		home,
@@ -293,7 +352,7 @@ describe("shared directory walk", () => {
 	it("keeps one walk per root, shared by sessions and children", () => {
 		codex("main", 2);
 		codex("sub", 3, child("sub", "main"));
-		const walkCache = new Map<string, string[]>();
+		const walkCache = new Map<string, TranscriptWalk>();
 		const input = { ...search("codex"), walkCache };
 		expect(findTranscriptFiles(input)).toEqual([codexPath("main")]);
 		expect(findTranscriptFiles({ ...input, kind: "child" })).toEqual([codexPath("sub")]);

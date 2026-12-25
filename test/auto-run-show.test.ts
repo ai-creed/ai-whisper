@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+	chmodSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -38,7 +39,10 @@ import type { RunViewDeps } from "../packages/cli/src/auto-run/run-view.ts";
 import type { WorkflowSnapshot } from "../packages/cli/src/auto-run/run-state.ts";
 import type { TimelineEntry } from "../packages/cli/src/auto-run/transcripts.ts";
 import { writeWaiter } from "../packages/cli/src/auto-run/waiters.ts";
-import { runAutoRunListJson } from "../packages/cli/src/commands/auto-run/list.ts";
+import {
+	runAutoRunList,
+	runAutoRunListJson,
+} from "../packages/cli/src/commands/auto-run/list.ts";
 import { runAutoRunLog } from "../packages/cli/src/commands/auto-run/log.ts";
 import { runAutoRunShow } from "../packages/cli/src/commands/auto-run/show.ts";
 import { createCli } from "../packages/cli/src/create-cli.ts";
@@ -476,6 +480,52 @@ describe("show agents", () => {
 		expect(shown.agents[0]!.lastEntryAt).toBe(at(20));
 		expect([shown.run.lastEntryAt, shown.run.quiet]).toEqual([at(20), false]);
 	});
+
+	it.each<[string, () => string]>([
+		["subagents folder", () => path.join(projectDir(), "s1", "subagents")],
+		["session", () => path.join(projectDir(), "s1.jsonl")],
+	])(
+		"an unreadable %s withholds that agent's lastEntryAt, the run's and quiet, in list and show",
+		(_what, target) => {
+			event("host_started", 0);
+			event("workflow_started", 1);
+			claude([says(3, "delegating")]);
+			write(path.join(projectDir(), "s1", "subagents", "agent-1.jsonl"), [
+				{ type: "user", timestamp: at(28), cwd: worktree },
+			]);
+			codex(4);
+			const over = (turnSince: number): Partial<RunViewDeps> => ({
+				nowMs: START + 30 * 60_000,
+				facts: {
+					readWorkflowStrict: () => workflow,
+					readWorkflowFacts: () => ({
+						openTurn: { agent: "claude", round: 1, since: at(turnSince) },
+						lastHandbackAt: { claude: at(2) },
+					}),
+					readWorkflowHistoryStrict: () => history,
+				},
+			});
+			const facts = (turnSince = 2) => {
+				const { run, agents } = show(over(turnSince));
+				const listed = JSON.parse(runAutoRunListJson(deps(over(turnSince)))) as {
+					runs: unknown[];
+				};
+				expect(listed.runs[0]).toEqual(run);
+				return [run.lastEntryAt, run.quiet, ...agents.map((a) => a.lastEntryAt)];
+			};
+			expect(facts()).toEqual([at(28), false, at(28), at(4)]);
+
+			chmodSync(target(), 0);
+			try {
+				expect(facts()).toEqual([null, null, null, at(4)]);
+				// A turn younger than the cap is not quiet, whatever its holder did.
+				expect(facts(20)).toEqual([null, false, null, at(4)]);
+				expect(runAutoRunList(deps(over(2)))).not.toMatch(/quiet|last entry/);
+			} finally {
+				chmodSync(target(), 0o755);
+			}
+		},
+	);
 
 	it("a handback counts as the agent's activity", () => {
 		event("host_started", 0);

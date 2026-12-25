@@ -100,9 +100,9 @@ Each run has these fields:
 | `judgementResumes` | number | How many times the run was resumed by a supervisor's judgement. |
 | `operatorResumes` | number | How many times the operator resumed the run. |
 | `maxJudgementResumes` | number | The run's cap on judgement resumes. |
-| `lastEntryAt` | string or null | Time of the newest activity of either agent (entries of any kind the agent wrote, handbacks included, and subagent records), as ISO 8601. `null` when there is none yet, or when an agent's newest activity cannot be told: `list` reads only the end of each transcript. |
+| `lastEntryAt` | string or null | Time of the newest activity of either agent (entries of any kind the agent wrote, handbacks included, and subagent records), as ISO 8601. `null` when there is none yet, or when an agent's newest activity cannot be told: `list` reads only the end of each transcript, and see "Unreadable transcripts". |
 | `turn` | object or null | The open turn: `{ "agent": "claude", "role": "implementer", "round": 1, "since": "<ISO time>" }`. `null` when no handoff is open. |
-| `quiet` | boolean or null | `true` when `state` is `running`, the workflow's own status is `running` (not `paused`), a turn is open, and more than the notice idle cap (`AI_WHISPER_NOTICE_IDLE_CAP_MS`, 15 minutes by default) has passed since the turn's **quiet start**. The quiet start is the later of the turn holder's newest activity and `turn.since`; for a holder with no activity at all it is `turn.since`. Only the holder's activity counts, not the other agent's. So a holder that was silent for 30 minutes and received its handoff one minute ago is not quiet. Exactly the cap is not yet quiet. `false` otherwise for a live run whose workflow could be read. `null` when whisper cannot tell. |
+| `quiet` | boolean or null | `true` when `state` is `running`, the workflow's own status is `running` (not `paused`), a turn is open, and more than the notice idle cap (`AI_WHISPER_NOTICE_IDLE_CAP_MS`, 15 minutes by default) has passed since the turn's **quiet start**. The quiet start is the later of the turn holder's newest activity and `turn.since`; for a holder with no activity at all it is `turn.since`. Only the holder's activity counts, not the other agent's. So a holder that was silent for 30 minutes and received its handoff one minute ago is not quiet. Exactly the cap is not yet quiet. `false` otherwise for a live run whose workflow could be read. `null` when whisper cannot tell, which is neither quiet nor working. |
 | `progress` | object or null | Task progress: `{ "done": 60, "total": 66, "current": "61" }`. Present whenever the run is live and its `phase` is `plan-execution`, including while it is halted, parked or has lost its pair there. `null` in every other phase and whenever it cannot be read. `done` and `total` count tasks; `current` is the id of the task in hand, a string, or `null`. |
 | `supervisor` | object or null | The session waiting on the run: `{ "origin": "<string or null>", "since": "<ISO time>" }`. `null` when no live `wait` exists for the run. |
 | `startedBy` | object or null | `{ "origin": "<string or null>" }` recorded by `auto-run start`. `null` for a run started by an earlier whisper version. |
@@ -155,6 +155,19 @@ A run with `phase: null` and `state` `pair_lost` or `running` is therefore
 provisional: confirm it on a later call before you act on it. `pair_lost` with
 a null `phase` can also be genuine, for example when the host died before the
 workflow started, so a result that repeats is to be believed.
+
+### Unreadable transcripts
+
+When an agent's transcript, or a folder that may hold one, exists but cannot be
+read, a newer entry may be in it. That agent's newest activity is then unknown
+and whisper never reports an older time in its place: `lastEntryAt` is `null`,
+and so is `quiet` while that agent holds the turn, unless the turn itself is
+younger than the idle cap (then `quiet` is `false`). In `show`, only that agent's
+`lastEntryAt` is `null`. A transcript that does not exist is not unreadable.
+
+Codex keeps the sessions of all projects in one place. An unreadable Codex
+session that was written while a run was live makes that run's Codex activity
+unknown even when it belongs to another project, because its owner cannot be told.
 
 ## 2. `whisper auto-run start --json`
 
@@ -322,7 +335,7 @@ fields are filled for an ended run too.
 | `role` | string | `implementer` or `reviewer`. |
 | `alive` | boolean | `true` when the run's host is alive, the pair has been bound, and this agent has not exited since it was last bound. `false` otherwise, including before the first binding. |
 | `exitedAt` | string or null | When the agent exited since the pair was last bound, or `null`. |
-| `lastEntryAt` | string or null | Time of this agent's newest activity, subagent records included. The transcripts are read in full, so it can be filled where `run.lastEntryAt` is `null`. `null` when there is none, or when the database is busy. |
+| `lastEntryAt` | string or null | Time of this agent's newest activity, subagent records included. The transcripts are read in full, so it can be filled where `run.lastEntryAt` is `null`. `null` when there is none, when the database is busy, or when one of the agent's transcripts cannot be read (see section 1). |
 | `lastOutputAt` | string or null | Modification time of the agent's session log, or `null` when the file is missing. It shows that the terminal drew something. It is not evidence of work: an idle agent's screen also repaints. |
 | `lastMessages` | array | The agent's newest messages, at most 3, newest first, each `{ "at", "text" }` with the text cut to 600 characters. Messages only: no tool calls and no handbacks. |
 | `sessionLog` | string or null | Absolute path of the file holding the agent's raw terminal output, or `null` when it does not exist. The file is append-only raw terminal bytes. A consumer may read it, including only its tail. |

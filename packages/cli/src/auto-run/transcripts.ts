@@ -133,11 +133,31 @@ export interface HostInterval {
 	lastWriteMs?: number;
 }
 
-function walk(dir: string, accept: (name: string) => boolean, out: string[]): void {
+/**
+ * Called when something that may hold a transcript exists but cannot be read, so what was found may
+ * lack the newest one. A missing file or folder is not reported: it holds nothing.
+ */
+export type OnUnreadable = () => void;
+
+export function reportUnlessMissing(error: unknown, onUnreadable: OnUnreadable | undefined): void {
+	const code = (error as NodeJS.ErrnoException).code;
+	if (code !== "ENOENT" && code !== "ENOTDIR") onUnreadable?.();
+}
+
+/** The transcripts below one root; `complete` is false when a folder there could not be read. */
+export interface TranscriptWalk {
+	files: string[];
+	complete: boolean;
+}
+
+function walk(dir: string, accept: (name: string) => boolean, out: TranscriptWalk): void {
 	let dirents;
 	try {
 		dirents = readdirSync(dir, { withFileTypes: true });
-	} catch {
+	} catch (error) {
+		reportUnlessMissing(error, () => {
+			out.complete = false;
+		});
 		return;
 	}
 	for (const dirent of dirents) {
@@ -145,7 +165,7 @@ function walk(dir: string, accept: (name: string) => boolean, out: string[]): vo
 		if (dirent.isDirectory()) {
 			// A subagent's transcript is part of its parent session, not a session of its own.
 			if (dirent.name !== SUBAGENTS_DIR) walk(full, accept, out);
-		} else if (dirent.isFile() && accept(dirent.name)) out.push(full);
+		} else if (dirent.isFile() && accept(dirent.name)) out.files.push(full);
 	}
 }
 
@@ -269,8 +289,9 @@ export function findTranscriptFiles(input: {
 	 * that their parent is one of the run's sessions.
 	 */
 	kind?: "session" | "child";
-	/** Directory listings by walked root, so several searches can share one walk. */
-	walkCache?: Map<string, string[]>;
+	/** Walks by their root, so several searches can share one. */
+	walkCache?: Map<string, TranscriptWalk>;
+	onUnreadable?: OnUnreadable;
 }): string[] {
 	const wantChild = input.kind === "child";
 	if (wantChild && input.agent === "claude") return [];
@@ -286,16 +307,17 @@ export function findTranscriptFiles(input: {
 		root = path.join(home, ".codex", "sessions");
 		accept = (name) => name.startsWith("rollout-") && name.endsWith(".jsonl");
 	}
-	let files = input.walkCache?.get(root);
-	if (!files) {
-		files = [];
-		walk(root, accept, files);
-		files.sort();
-		input.walkCache?.set(root, files);
+	let walked = input.walkCache?.get(root);
+	if (!walked) {
+		walked = { files: [], complete: true };
+		walk(root, accept, walked);
+		walked.files.sort();
+		input.walkCache?.set(root, walked);
 	}
+	if (!walked.complete) input.onUnreadable?.();
 	const headOf = input.agent === "claude" ? claudeHead : codexHead;
 	const matches: string[] = [];
-	for (const file of files) {
+	for (const file of walked.files) {
 		try {
 			const { mtimeMs, birthtimeMs } = statSync(file);
 			if (!writtenWithin(mtimeMs, input.intervals)) continue;
@@ -304,8 +326,8 @@ export function findTranscriptFiles(input: {
 			// Without a stated creation time the file's birth decides; where the file system has none, its mtime.
 			const createdMs = head.createdMs ?? (birthtimeMs > 0 ? birthtimeMs : mtimeMs);
 			if (within(createdMs, input.intervals, 0)) matches.push(file);
-		} catch {
-			continue;
+		} catch (error) {
+			reportUnlessMissing(error, input.onUnreadable);
 		}
 	}
 	return matches;
@@ -483,6 +505,7 @@ export function readTranscriptEntries(
 	files: Array<{ name: string; path: string }>,
 	agent: AutoRunAgent,
 	intervals: HostInterval[],
+	onUnreadable?: OnUnreadable,
 ): TimelineEntry[] {
 	const parse = agent === "claude" ? parseClaudeTranscript : parseCodexRollout;
 	const headOf = agent === "claude" ? claudeHead : codexHead;
@@ -494,8 +517,8 @@ export function readTranscriptEntries(
 			// A copy's own file times are the copy's; only a stated creation time can be checked.
 			if (head.child || (head.createdMs !== null && !within(head.createdMs, intervals, 0))) continue;
 			for (const entry of parse(lines, agent)) entries.push(entry);
-		} catch {
-			continue;
+		} catch (error) {
+			reportUnlessMissing(error, onUnreadable);
 		}
 	}
 	return entries;
