@@ -95,7 +95,9 @@ export function workflowEntries(record: RunRecord, history: WorkflowHistory): Ti
 		}
 	}
 	for (const run of history.phaseRuns) {
-		add(TIE_RANK.phaseStarted, run.startedAt, `phase ${run.phaseName} started`);
+		add(TIE_RANK.phaseStarted, run.startedAt, `phase ${run.phaseName} started`, {
+			ref: { phaseRunId: run.phaseRunId },
+		});
 		if (run.endedAt !== null) {
 			add(TIE_RANK.phaseEnded, run.endedAt, `phase ${run.phaseName} ended: ${run.outcome ?? "unknown"}`);
 		}
@@ -105,15 +107,18 @@ export function workflowEntries(record: RunRecord, history: WorkflowHistory): Ti
 			TIE_RANK.handoff,
 			handoff.createdAt,
 			`handoff ${handoff.sender} → ${handoff.target} · ${handoff.phaseName}, round ${handoff.round}`,
+			{ ref: { handoffId: handoff.handoffId, part: "header" } },
 		);
 		add(TIE_RANK.handoff, handoff.createdAt, cutBlock(handoff.requestText, handoff.handoffId), {
 			kind: "block",
 			to: handoff.target,
+			ref: { handoffId: handoff.handoffId, part: "request" },
 		});
 		if (handoff.handbackText !== null && handoff.handedBackAt !== null) {
 			add(TIE_RANK.handback, handoff.handedBackAt, cutBlock(handoff.handbackText, handoff.handoffId), {
 				kind: "block",
 				actor: handoff.target,
+				ref: { handoffId: handoff.handoffId, part: "handback" },
 			});
 		}
 		if (handoff.verdict !== null && handoff.verdictAt !== null) {
@@ -212,6 +217,19 @@ export function mergeTimeline(sources: TimelineEntry[][]): TimelineEntry[] {
 		.map((entry, index) => ({ entry, index, ms: Date.parse(entry.at) }))
 		.sort((a, b) => a.ms - b.ms || a.index - b.index)
 		.map((item) => item.entry);
+}
+
+/** A run's ordered timeline, as `log` prints it. */
+export function readRunTimeline(
+	runId: string,
+	record: RunRecord,
+	deps: { history: WorkflowHistory | null; events: RunEvent[]; transcripts: TimelineEntry[] },
+): TimelineEntry[] {
+	return mergeTimeline([
+		deps.history ? workflowEntries(record, deps.history) : [],
+		runEventEntries(deps.events),
+		deps.transcripts,
+	]);
 }
 
 function renderEntry(entry: TimelineEntry, date: Date): string {
@@ -351,11 +369,7 @@ export function rebuildTimeline(
 	}
 	notes.unshift(...transcripts.unavailable.map(unavailableNote));
 
-	const entries = mergeTimeline([
-		history ? workflowEntries(record, history) : [],
-		runEventEntries(events),
-		transcripts.entries,
-	]);
+	const entries = readRunTimeline(runId, record, { history, events, transcripts: transcripts.entries });
 	const target = path.join(runDir(runId), TIMELINE_FILE);
 	const tmp = `${target}.${process.pid}.tmp`;
 	writeFileSync(tmp, renderTimeline(entries, notes));

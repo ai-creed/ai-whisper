@@ -236,6 +236,44 @@ describe("timeline rendering", () => {
 		);
 	});
 
+	it("workflowEntries marks handoff, request, handback and phase-start entries", () => {
+		const history = emptyHistory({
+			lifecycle: [{ at: at("10:00:00"), name: "created", reason: null, key: null }],
+			phaseRuns: [
+				{ phaseRunId: "wfp_1", phaseIndex: 0, phaseName: "plan-writing", startedAt: at("10:00:01"), endedAt: at("10:09:00"), outcome: "done" },
+			],
+			handoffs: [
+				{
+					handoffId: "ho_1",
+					phaseName: "plan-writing",
+					round: 1,
+					step: "implement",
+					sender: "codex",
+					target: "claude",
+					requestText: "Write the plan.",
+					createdAt: at("10:00:02"),
+					handbackText: "Done.",
+					handedBackAt: at("10:05:00"),
+					verdict: "approve",
+					verdictAt: at("10:06:00"),
+					phaseRunId: "wfp_1",
+					status: "handed_back",
+					resolvedAt: at("10:05:00"),
+					lastActivityAt: at("10:05:00"),
+				},
+			],
+		});
+		expect(workflowEntries(makeRecord(), history).map((entry) => entry.ref)).toEqual([
+			undefined,
+			{ phaseRunId: "wfp_1" },
+			{ handoffId: "ho_1", part: "header" },
+			{ handoffId: "ho_1", part: "request" },
+			{ handoffId: "ho_1", part: "handback" },
+			undefined,
+			undefined,
+		]);
+	});
+
 	it("keeps source order for equal timestamps", () => {
 		const entry = (text: string, time: string): TimelineEntry => ({
 			at: at(time),

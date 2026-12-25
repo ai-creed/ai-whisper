@@ -27,6 +27,8 @@ export interface TimelineEntry {
 	to?: AutoRunAgent;
 	kind: "event" | "message" | "tool" | "block";
 	text: string;
+	/** The handoff or phase run a workflow entry stands for; never printed. */
+	ref?: { handoffId: string; part: "header" | "request" | "handback" } | { phaseRunId: string };
 }
 
 const MAX_ARGS_LENGTH = 120;
@@ -461,23 +463,35 @@ export function readCopiedTranscripts(
 	const entries: TimelineEntry[] = [];
 	const unavailable: AutoRunAgent[] = [];
 	for (const agent of AUTO_RUN_AGENTS) {
-		const parse = agent === "claude" ? parseClaudeTranscript : parseCodexRollout;
-		const headOf = agent === "claude" ? claudeHead : codexHead;
-		let produced = 0;
-		for (const name of names.filter((n) => n.startsWith(`${agent}-`))) {
-			try {
-				const lines = readFileSync(path.join(dir, name), "utf8").split("\n");
-				const head = headOf(lines);
-				// A copy's own file times are the copy's; only a stated creation time can be checked.
-				if (head.child || (head.createdMs !== null && !within(head.createdMs, intervals, 0))) continue;
-				const found = parse(lines, agent);
-				produced += found.length;
-				entries.push(...found);
-			} catch {
-				continue;
-			}
-		}
-		if (produced === 0) unavailable.push(agent);
+		const files = names
+			.filter((name) => name.startsWith(`${agent}-`))
+			.map((name) => ({ name, path: path.join(dir, name) }));
+		const found = readTranscriptEntries(files, agent, intervals);
+		if (found.length === 0) unavailable.push(agent);
+		entries.push(...found);
 	}
 	return { entries, unavailable };
+}
+
+/** The entries of one agent's session files, in the files' order; a file that cannot be read adds none. */
+export function readTranscriptEntries(
+	files: Array<{ name: string; path: string }>,
+	agent: AutoRunAgent,
+	intervals: HostInterval[],
+): TimelineEntry[] {
+	const parse = agent === "claude" ? parseClaudeTranscript : parseCodexRollout;
+	const headOf = agent === "claude" ? claudeHead : codexHead;
+	const entries: TimelineEntry[] = [];
+	for (const file of files) {
+		try {
+			const lines = readFileSync(file.path, "utf8").split("\n");
+			const head = headOf(lines);
+			// A copy's own file times are the copy's; only a stated creation time can be checked.
+			if (head.child || (head.createdMs !== null && !within(head.createdMs, intervals, 0))) continue;
+			for (const entry of parse(lines, agent)) entries.push(entry);
+		} catch {
+			continue;
+		}
+	}
+	return entries;
 }
