@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import Database from "better-sqlite3";
 import { getSharedSqlitePath } from "../runtime/state-root.js";
 import type { WorkflowSnapshot } from "./run-state.js";
@@ -226,10 +226,55 @@ export function isBusy(error: unknown): boolean {
 	);
 }
 
+/** Bytes 18 and 19 of the file header: 2 in a WAL database, 1 in one with a rollback journal. */
+const JOURNAL_VERSION_AT = [18, 19] as const;
+
+/**
+ * Serves a WAL database that no process has open from memory. SQLite creates `-wal` and `-shm`
+ * beside such a file even for a read-only connection, which cannot delete them again. Without a
+ * `-wal` the file itself holds every committed change, so a copy of it misses nothing.
+ */
+function createClosedDatabaseCopy(sqlitePath: string): () => Database.Database | null {
+	const wal = `${sqlitePath}-wal`;
+	let copy: { identity: string; db: Database.Database } | null = null;
+
+	const identity = (): string => {
+		const { ino, size, mtimeNs } = statSync(sqlitePath, { bigint: true });
+		return `${ino}:${size}:${mtimeNs}`;
+	};
+	const load = (): typeof copy => {
+		const before = identity();
+		if (copy?.identity === before) return copy;
+		const bytes = readFileSync(sqlitePath);
+		// A process that opened the database meanwhile may have changed the file under the read.
+		if (existsSync(wal) || identity() !== before) return null;
+		if (JOURNAL_VERSION_AT.some((offset) => bytes[offset] !== 2)) return null;
+		// A database in memory has no WAL, and SQLite refuses to open one that says it does.
+		for (const offset of JOURNAL_VERSION_AT) bytes[offset] = 1;
+		return { identity: before, db: new Database(bytes, { readonly: true }) };
+	};
+
+	return () => {
+		let next: typeof copy = null;
+		try {
+			if (!existsSync(wal)) next = load();
+		} catch {
+			// Opening the file itself reports what is wrong with it.
+		}
+		if (copy !== next) copy?.db.close();
+		copy = next;
+		return copy?.db ?? null;
+	};
+}
+
 export function createStateReader(
 	sqlitePath: string = getSharedSqlitePath(),
 ): StateReader & WorkflowHistoryReader & HandbackReader & TurnChangeReader & RunFactsReader {
+	const closedDatabase = createClosedDatabaseCopy(sqlitePath);
+
 	function attempt<T>(fn: (db: Database.Database) => T): T {
+		const inMemory = closedDatabase();
+		if (inMemory) return fn(inMemory);
 		const db = new Database(sqlitePath, { readonly: true, fileMustExist: true });
 		try {
 			db.pragma("busy_timeout = 2000");
