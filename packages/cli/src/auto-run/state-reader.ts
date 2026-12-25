@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import Database from "better-sqlite3";
 import { getSharedSqlitePath } from "../runtime/state-root.js";
 import type { WorkflowSnapshot } from "./run-state.js";
@@ -287,29 +287,32 @@ const JOURNAL_VERSION_AT = [18, 19] as const;
  * `-wal` the file itself holds every committed change, so a copy of it misses nothing.
  */
 function createClosedDatabaseCopy(sqlitePath: string): () => Database.Database | null {
-	const wal = `${sqlitePath}-wal`;
 	let copy: { identity: string; db: Database.Database } | null = null;
 
-	const identity = (): string => {
-		const { ino, size, mtimeNs } = statSync(sqlitePath, { bigint: true });
-		return `${ino}:${size}:${mtimeNs}`;
+	const identityOf = (file: string): string => {
+		const { dev, ino, size, mtimeNs } = statSync(file, { bigint: true });
+		return `${dev}:${ino}:${size}:${mtimeNs}`;
 	};
 	const load = (): typeof copy => {
-		const before = identity();
-		if (copy?.identity === before) return copy;
-		const bytes = readFileSync(sqlitePath);
+		// SQLite keeps the `-wal` beside the file itself, not beside a symbolic link to it.
+		const file = realpathSync(sqlitePath);
+		const wal = `${file}-wal`;
+		if (existsSync(wal)) return null;
+		const identity = identityOf(file);
+		if (copy?.identity === identity) return copy;
+		const bytes = readFileSync(file);
 		// A process that opened the database meanwhile may have changed the file under the read.
-		if (existsSync(wal) || identity() !== before) return null;
+		if (existsSync(wal) || identityOf(file) !== identity) return null;
 		if (JOURNAL_VERSION_AT.some((offset) => bytes[offset] !== 2)) return null;
 		// A database in memory has no WAL, and SQLite refuses to open one that says it does.
 		for (const offset of JOURNAL_VERSION_AT) bytes[offset] = 1;
-		return { identity: before, db: new Database(bytes, { readonly: true }) };
+		return { identity, db: new Database(bytes, { readonly: true }) };
 	};
 
 	return () => {
 		let next: typeof copy = null;
 		try {
-			if (!existsSync(wal)) next = load();
+			next = load();
 		} catch {
 			// Opening the file itself reports what is wrong with it.
 		}

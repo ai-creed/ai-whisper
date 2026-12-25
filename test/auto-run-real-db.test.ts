@@ -3,8 +3,10 @@ import {
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
+	renameSync,
 	rmSync,
 	statSync,
+	symlinkSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -365,6 +367,39 @@ describe("reading a cleanly closed database", () => {
 		expect(
 			readdirSync(stateRoot).filter((name) => name.startsWith("state")),
 		).toEqual(["state.db"]);
+	});
+
+	it("a database behind a symbolic link is read with its WAL, and closed without a trace", async () => {
+		await closeBroker();
+		const target = path.join(worktree, "real.db");
+		renameSync(databasePath(), target);
+		symlinkSync(target, databasePath());
+		const databaseFiles = () =>
+			[stateRoot, worktree]
+				.flatMap((dir) => readdirSync(dir))
+				.filter((name) => name.includes(".db"));
+		const reader = createStateReader(databasePath());
+		const status = () => reader.readWorkflow(workflowId)?.status;
+		expect(status()).toBe("running");
+		expect(databaseFiles()).toEqual(["state.db", "real.db"]);
+
+		openBroker().control.haltWorkflow({
+			workflowId,
+			reason: "escalated",
+			now: at(5),
+		});
+		expect(statSync(`${target}-wal`).size).toBeGreaterThan(0);
+		expect(status()).toBe("halted");
+		expect((await listed())[0]!.state).toBe("halted");
+
+		await closeBroker();
+		expect(status()).toBe("halted");
+		expect(databaseFiles()).toEqual(["state.db", "real.db"]);
+
+		rmSync(target);
+		expect([status(), databaseFiles()]).toEqual([undefined, ["state.db"]]);
+		rmSync(databasePath());
+		expect([status(), databaseFiles()]).toEqual([undefined, []]);
 	});
 
 	it("reads a large database once for the whole command, not once per run", async () => {
