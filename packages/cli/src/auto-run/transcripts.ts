@@ -148,7 +148,7 @@ function walk(dir: string, accept: (name: string) => boolean, out: string[]): vo
 }
 
 /** The complete lines within the first HEAD_BYTES of a file; a line cut off at the limit is dropped. */
-function headLines(file: string): string[] {
+export function headLines(file: string): string[] {
 	const buffer = Buffer.alloc(HEAD_BYTES);
 	const fd = openSync(file, "r");
 	let length: number;
@@ -176,7 +176,21 @@ function parseTime(value: unknown): number | null {
 	return Number.isNaN(ms) ? null : ms;
 }
 
-function claudeHead(lines: string[]): SessionHead {
+interface CodexHead extends SessionHead {
+	id: string | null;
+	/** The session that spawned a child rollout. */
+	parentId: string | null;
+}
+
+function stringAt(value: unknown, ...keys: string[]): string | null {
+	for (const key of keys) {
+		if (value === null || typeof value !== "object") return null;
+		value = (value as Record<string, unknown>)[key];
+	}
+	return typeof value === "string" && value !== "" ? value : null;
+}
+
+export function claudeHead(lines: string[]): SessionHead {
 	let cwd: string | null = null;
 	let createdMs: number | null = null;
 	for (const line of lines) {
@@ -189,7 +203,7 @@ function claudeHead(lines: string[]): SessionHead {
 	return { cwd, createdMs, child: false };
 }
 
-function codexHead(lines: string[]): SessionHead {
+export function codexHead(lines: string[]): CodexHead {
 	for (const line of lines) {
 		const record = parseJson(line);
 		if (record?.type !== "session_meta") continue;
@@ -203,9 +217,13 @@ function codexHead(lines: string[]): SessionHead {
 			cwd: typeof payload.cwd === "string" ? payload.cwd : null,
 			createdMs: parseTime(payload.timestamp) ?? parseTime(record.timestamp),
 			child,
+			id: stringAt(payload, "id"),
+			parentId:
+				stringAt(payload, "parent_thread_id") ??
+				stringAt(source, "subagent", "thread_spawn", "parent_thread_id"),
 		};
 	}
-	return { cwd: null, createdMs: null, child: false };
+	return { cwd: null, createdMs: null, child: false, id: null, parentId: null };
 }
 
 /** Claude Code's project folder name for a working directory: every character other than a letter, digit or dash becomes a dash. */
@@ -221,7 +239,7 @@ function isDirectory(dir: string): boolean {
 	}
 }
 
-function within(ms: number, intervals: HostInterval[], graceMs: number): boolean {
+export function within(ms: number,intervals: HostInterval[], graceMs: number): boolean {
 	return intervals.some((i) => ms >= i.startMs && (i.endMs === undefined || ms <= i.endMs + graceMs));
 }
 
@@ -243,28 +261,40 @@ export function findTranscriptFiles(input: {
 	agent: AutoRunAgent;
 	cwd: string;
 	intervals: HostInterval[];
+	/** `child` selects the Codex rollouts of spawned subagents; Claude keeps its own beside the session. */
+	kind?: "session" | "child";
+	/** Directory listings by walked root, so several searches can share one walk. */
+	walkCache?: Map<string, string[]>;
 }): string[] {
+	const wantChild = input.kind === "child";
+	if (wantChild && input.agent === "claude") return [];
 	const home = input.home ?? os.homedir();
-	const files: string[] = [];
+	let root: string;
+	let accept: (name: string) => boolean;
 	if (input.agent === "claude") {
 		const projects = path.join(home, ".claude", "projects");
 		const own = path.join(projects, claudeProjectFolder(input.cwd));
-		walk(isDirectory(own) ? own : projects, (name) => name.endsWith(".jsonl"), files);
+		root = isDirectory(own) ? own : projects;
+		accept = (name) => name.endsWith(".jsonl");
 	} else {
-		walk(
-			path.join(home, ".codex", "sessions"),
-			(name) => name.startsWith("rollout-") && name.endsWith(".jsonl"),
-			files,
-		);
+		root = path.join(home, ".codex", "sessions");
+		accept = (name) => name.startsWith("rollout-") && name.endsWith(".jsonl");
+	}
+	let files = input.walkCache?.get(root);
+	if (!files) {
+		files = [];
+		walk(root, accept, files);
+		files.sort();
+		input.walkCache?.set(root, files);
 	}
 	const headOf = input.agent === "claude" ? claudeHead : codexHead;
 	const matches: string[] = [];
-	for (const file of files.sort()) {
+	for (const file of files) {
 		try {
 			const { mtimeMs, birthtimeMs } = statSync(file);
 			if (!writtenWithin(mtimeMs, input.intervals)) continue;
 			const head = headOf(headLines(file));
-			if (head.cwd !== input.cwd || head.child) continue;
+			if (head.cwd !== input.cwd || head.child !== wantChild) continue;
 			// Without a stated creation time the file's birth decides; where the file system has none, its mtime.
 			const createdMs = head.createdMs ?? (birthtimeMs > 0 ? birthtimeMs : mtimeMs);
 			if (within(createdMs, input.intervals, 0)) matches.push(file);
@@ -360,7 +390,7 @@ function lastMountWriteMs(runId: string): number | null {
  * the grace only while no host has started since the launch; once one has, it recorded itself first,
  * so a null host beside its `host_started` is no evidence either way and is left open.
  */
-function runIntervals(
+export function runIntervals(
 	runId: string,
 	record: RunRecord,
 	alive: HostAliveCheck = (host) => isHostAlive(host),
