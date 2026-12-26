@@ -6,6 +6,7 @@ import * as pty from "node-pty";
 import { ensureNodePtySpawnHelperExecutable } from "@ai-whisper/shared";
 import { isolatedTicks, runAutoRunHost, type HostPty } from "../../auto-run/host.js";
 import { createLimitController } from "../../auto-run/limit-controller.js";
+import { MOUNT_SCREEN } from "../../auto-run/mount-screen.js";
 import { createPermissionController } from "../../auto-run/permission-controller.js";
 import {
 	isRunId,
@@ -51,7 +52,7 @@ export function spawnMount(
 	const term = collaborators.spawn(
 		process.execPath,
 		[process.argv[1]!, "collab", "mount", agent, "--workspace", cwd],
-		{ name: "xterm-color", cols: 120, rows: 40, cwd, env: env as Record<string, string> },
+		{ name: "xterm-color", ...MOUNT_SCREEN, cwd, env: env as Record<string, string> },
 	);
 	return {
 		write: (data) => term.write(data),

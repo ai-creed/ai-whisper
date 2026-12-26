@@ -24,6 +24,7 @@ The first line is `# Plan-execution ledger — plan: <plan file path>`, then
 | --- | --- |
 | `Build base: <sha>` | the controller, at setup |
 | `Baseline: <command> — green` or `— red: <failure>; <failure>` | the controller, after the baseline run |
+| `Task <N>: base <sha>` | the controller, before dispatching a task's implementer |
 | `Task <N>: complete (commits <base7>..<head7>, review clean)` | the controller, when a task's review is clean |
 | `Task <N>: minor (deferred): <one-liner>` (also `Final: minor (deferred): …` and `Fix round <K>: minor (deferred): …`) | the controller, for a minor review finding it does not fix: a task's review, the fix wave's re-review, a fix round's fix-diff review |
 | `Task <N>: gate red — failures present before task 1 only — <command> — <failures>` (also `Final:` and `Fix:`) | the controller, for a gate excused under the baseline rule |
@@ -39,6 +40,8 @@ The first line is `# Plan-execution ledger — plan: <plan file path>`, then
 | `Fix round <K>: finding F<i>: <one-liner> — confirmed — <file:line>` or `… — disputed — <reason>` | the controller, from the fixer's verdicts |
 | `Fix round <K>: ruling F<i>: upheld — <reason>` or `… rejected — <reason>` | the controller, ruling on a disputed finding |
 | `Fix round <K>: commits <a7>..<b7>` | the controller, after the fixer commits |
+
+`whisper auto-run list` also reads the `Task <N>: complete (` and `Task <N>: base ` lines by their literal prefix to report task progress, so a change to either format has a second reader.
 
 The `Departures from the plan` list holds one item per departure, in the four
 fields of the implementer's report.

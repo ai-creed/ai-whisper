@@ -14,7 +14,12 @@ import {
 } from "./run-store.js";
 import { permissionEventDetail } from "./permission-controller.js";
 import type { WorkflowHistory, WorkflowHistoryReader } from "./state-reader.js";
-import { copyTranscripts, readCopiedTranscripts, type TimelineEntry } from "./transcripts.js";
+import {
+	copyTranscripts,
+	readCopiedTranscripts,
+	SOURCE_KIND,
+	type TimelineEntry,
+} from "./transcripts.js";
 
 export const HANDOFF_CUT = 4000;
 
@@ -64,7 +69,8 @@ function cutBlock(text: string, handoffId: string): string {
 export function workflowEntries(record: RunRecord, history: WorkflowHistory): TimelineEntry[] {
 	const ranked: Array<{ entry: TimelineEntry; rank: number }> = [];
 	const add = (rank: number, at: string, text: string, extra: Partial<TimelineEntry> = {}): void => {
-		ranked.push({ rank, entry: { at, actor: "ai-whisper", kind: "event", text, ...extra } });
+		const source = `${SOURCE_KIND.workflow}${rank}`;
+		ranked.push({ rank, entry: { at, actor: "ai-whisper", kind: "event", text, source, ...extra } });
 	};
 
 	const type = runWorkflowType(record);
@@ -95,7 +101,9 @@ export function workflowEntries(record: RunRecord, history: WorkflowHistory): Ti
 		}
 	}
 	for (const run of history.phaseRuns) {
-		add(TIE_RANK.phaseStarted, run.startedAt, `phase ${run.phaseName} started`);
+		add(TIE_RANK.phaseStarted, run.startedAt, `phase ${run.phaseName} started`, {
+			ref: { phaseRunId: run.phaseRunId },
+		});
 		if (run.endedAt !== null) {
 			add(TIE_RANK.phaseEnded, run.endedAt, `phase ${run.phaseName} ended: ${run.outcome ?? "unknown"}`);
 		}
@@ -105,15 +113,18 @@ export function workflowEntries(record: RunRecord, history: WorkflowHistory): Ti
 			TIE_RANK.handoff,
 			handoff.createdAt,
 			`handoff ${handoff.sender} → ${handoff.target} · ${handoff.phaseName}, round ${handoff.round}`,
+			{ ref: { handoffId: handoff.handoffId, part: "header" } },
 		);
 		add(TIE_RANK.handoff, handoff.createdAt, cutBlock(handoff.requestText, handoff.handoffId), {
 			kind: "block",
 			to: handoff.target,
+			ref: { handoffId: handoff.handoffId, part: "request" },
 		});
 		if (handoff.handbackText !== null && handoff.handedBackAt !== null) {
 			add(TIE_RANK.handback, handoff.handedBackAt, cutBlock(handoff.handbackText, handoff.handoffId), {
 				kind: "block",
 				actor: handoff.target,
+				ref: { handoffId: handoff.handoffId, part: "handback" },
 			});
 		}
 		if (handoff.verdict !== null && handoff.verdictAt !== null) {
@@ -159,7 +170,11 @@ function runEventEntry(event: RunEvent): TimelineEntry | null {
 			);
 		}
 		case "limit_resumed":
-			return plain("resumed after limit reset");
+			return plain(
+				event.by === "external"
+					? "limit wait ended: the workflow was already running"
+					: "resumed after limit reset",
+			);
 		case "limit_wait_expired":
 			return plain("limit wait expired after 24 hours");
 		case "limit_wait_abandoned":
@@ -200,7 +215,7 @@ export function runEventEntries(events: RunEvent[]): TimelineEntry[] {
 	const entries: TimelineEntry[] = [];
 	for (const event of events) {
 		const entry = runEventEntry(event);
-		if (entry) entries.push(entry);
+		if (entry) entries.push({ ...entry, source: SOURCE_KIND.runEvents });
 	}
 	return entries;
 }
@@ -212,6 +227,19 @@ export function mergeTimeline(sources: TimelineEntry[][]): TimelineEntry[] {
 		.map((entry, index) => ({ entry, index, ms: Date.parse(entry.at) }))
 		.sort((a, b) => a.ms - b.ms || a.index - b.index)
 		.map((item) => item.entry);
+}
+
+/** A run's ordered timeline, as `log` prints it. */
+export function readRunTimeline(
+	runId: string,
+	record: RunRecord,
+	deps: { history: WorkflowHistory | null; events: RunEvent[]; transcripts: TimelineEntry[] },
+): TimelineEntry[] {
+	return mergeTimeline([
+		deps.history ? workflowEntries(record, deps.history) : [],
+		runEventEntries(deps.events),
+		deps.transcripts,
+	]);
 }
 
 function renderEntry(entry: TimelineEntry, date: Date): string {
@@ -351,11 +379,7 @@ export function rebuildTimeline(
 	}
 	notes.unshift(...transcripts.unavailable.map(unavailableNote));
 
-	const entries = mergeTimeline([
-		history ? workflowEntries(record, history) : [],
-		runEventEntries(events),
-		transcripts.entries,
-	]);
+	const entries = readRunTimeline(runId, record, { history, events, transcripts: transcripts.entries });
 	const target = path.join(runDir(runId), TIMELINE_FILE);
 	const tmp = `${target}.${process.pid}.tmp`;
 	writeFileSync(tmp, renderTimeline(entries, notes));

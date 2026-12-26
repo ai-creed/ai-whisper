@@ -19,6 +19,7 @@ import {
 	readRunRecord,
 	writeRunRecord,
 } from "../packages/cli/src/auto-run/run-store.ts";
+import { buildHistory } from "../packages/cli/src/auto-run/show.ts";
 import { createStateReader } from "../packages/cli/src/auto-run/state-reader.ts";
 import { waitForRun } from "../packages/cli/src/auto-run/wait.ts";
 import { runAutoRunResume } from "../packages/cli/src/commands/auto-run/resume.ts";
@@ -168,6 +169,7 @@ describe("auto-run limit expiry against the real broker", () => {
 				message,
 				reason,
 				by: "supervisor",
+				origin: null,
 				reader,
 				isHostAlive: () => true,
 				resumeWorkflow: async (record, text) =>
@@ -402,6 +404,45 @@ describe("auto-run limit expiry against the real broker", () => {
 		await controller.tick(h.ctx());
 		expect(readRunEvents(RUN_ID).map((e) => e.type)).not.toContain("limit_wait_expired");
 	}, 60_000);
+
+	it("history keeps a direct resume the host never saw, and lists the host's own resume once", async () => {
+		const { workflowId } = seedRun();
+		const h = harness();
+		const controller = h.newController();
+		const history = () => {
+			const events = readRunEvents(RUN_ID);
+			const { lifecycle } = h.reader.readWorkflowHistoryStrict(workflowId, events)!;
+			return buildHistory(events, lifecycle).map((item) =>
+				item.kind === "operator_resume" ? [item.kind, item.message, item.origin] : [item.kind],
+			);
+		};
+		const direct = ["operator_resume", "Use the API key instead.", null];
+
+		await limitAndTick(h, controller);
+		clock.t += 1000;
+		broker.control.resumeWorkflow({ workflowId, now: iso(), message: "Use the API key instead." });
+		clock.t += 1000;
+		await controller.tick(h.ctx());
+		expect(history()).toEqual([direct, ["limit_wait"]]);
+
+		clock.t += LIMIT_RETRY_MS;
+		await controller.tick(h.ctx());
+		expect(history()).toEqual([["limit_resumed"], direct, ["limit_wait"]]);
+
+		clock.t += 60_000;
+		await limitAndTick(h, controller);
+		expect(h.reader.readWorkflow(workflowId)?.status).toBe("paused");
+		clock.t += LIMIT_RETRY_MS;
+		await controller.tick(h.ctx());
+		expect(h.reader.readWorkflow(workflowId)?.status).toBe("running");
+		expect(history()).toEqual([
+			["limit_resumed"],
+			["limit_wait"],
+			["limit_resumed"],
+			direct,
+			["limit_wait"],
+		]);
+	});
 
 	it("an ordinary halt is reported and resumed", async () => {
 		const { workflowId, handoffId } = seedRun(1);

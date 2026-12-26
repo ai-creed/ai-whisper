@@ -53,9 +53,14 @@ export interface HandoffRow {
 	handedBackAt: string | null;
 	verdict: string | null;
 	verdictAt: string | null;
+	phaseRunId: string | null;
+	status: string;
+	resolvedAt: string | null;
+	lastActivityAt: string;
 }
 
 export interface PhaseRunRow {
+	phaseRunId: string;
 	phaseIndex: number;
 	phaseName: string;
 	startedAt: string;
@@ -71,6 +76,8 @@ export interface LifecycleRow {
 	reason: string | null;
 	/** The identity of a halt (`run:<phaseRunId>` or `at:<time>`); null for every other row. */
 	key: string | null;
+	/** Only on a `resumed` row, and only when the resume was given one. */
+	message?: string;
 }
 
 export interface WorkflowHistory {
@@ -100,10 +107,30 @@ export interface WorkflowHistoryReader {
 	readWorkflowHistory(workflowId: string, runEvents: RunEvent[]): WorkflowHistory | null;
 }
 
+export interface RecordedResume {
+	at: string;
+	/** When the pause it ended began; null when it ended a halt, as far as the database shows. */
+	pausedAt: string | null;
+}
+
+export interface WorkflowFacts {
+	openTurn: { agent: AutoRunAgent; round: number; since: string } | null;
+	lastHandbackAt: Partial<Record<AutoRunAgent, string>>;
+	/** Every resume the broker recorded, oldest first. */
+	resumes: RecordedResume[];
+}
+
+/** Every method throws when the database stays busy after one retry, and returns null for a missing row or file. */
+export interface RunFactsReader {
+	readWorkflowStrict(workflowId: string): WorkflowSnapshot | null;
+	readWorkflowFacts(workflowId: string): WorkflowFacts | null;
+	readWorkflowHistoryStrict(workflowId: string, runEvents: RunEvent[]): WorkflowHistory | null;
+}
+
 export interface LifecycleSources {
 	workflow: WorkflowHistory["workflow"];
 	/** Source 1: the workflow's outbox rows, oldest first. */
-	outbox: Array<{ eventName: string; at: string }>;
+	outbox: Array<{ eventName: string; at: string; message?: string; previousStatus?: string }>;
 	/** Source 2: the run's events; only `workflow_status` events are used. */
 	runEvents: RunEvent[];
 	/** Source 3: phase runs that ended escalated, with their chain's terminal reason. */
@@ -130,7 +157,9 @@ export function buildLifecycle(sources: LifecycleSources): LifecycleRow[] {
 	const fromOutbox: LifecycleRow[] = [];
 	for (const row of sources.outbox) {
 		const name = OUTBOX_NAMES[row.eventName];
-		if (name) fromOutbox.push({ at: row.at, name, reason: null, key: null });
+		if (!name) continue;
+		const message = name === "resumed" && row.message ? { message: row.message } : {};
+		fromOutbox.push({ at: row.at, name, reason: null, key: null, ...message });
 	}
 
 	const halts = new Map<string, LifecycleRow>();
@@ -195,9 +224,62 @@ export function buildLifecycle(sources: LifecycleSources): LifecycleRow[] {
 		.map(({ row }) => row);
 }
 
+/** The workflow's outbox rows, oldest first. */
+function readOutbox(
+	db: Database.Database,
+	collabId: string,
+	workflowId: string,
+): LifecycleSources["outbox"] {
+	const rows = db
+		.prepare(
+			"SELECT event_name, payload_json, created_at FROM workflow_event_outbox WHERE collab_id = ? ORDER BY id",
+		)
+		.all(collabId) as Array<{ event_name: string; payload_json: string; created_at: string }>;
+	return rows.flatMap((row) => {
+		let payload: { workflowId?: unknown; message?: unknown; previousStatus?: unknown };
+		try {
+			payload = JSON.parse(row.payload_json) as typeof payload;
+		} catch {
+			return [];
+		}
+		const { message, previousStatus } = payload;
+		if (payload.workflowId !== workflowId) return [];
+		return [
+			{
+				eventName: row.event_name,
+				at: row.created_at,
+				...(typeof message === "string" ? { message } : {}),
+				...(typeof previousStatus === "string" ? { previousStatus } : {}),
+			},
+		];
+	});
+}
+
+/**
+ * The outbox carries no halts. A resume says which status it replaced; one recorded before the
+ * broker did so shows a halt only by an attempt that ended escalated after the pause.
+ */
+function recordedResumes(
+	outbox: LifecycleSources["outbox"],
+	escalatedAt: string[],
+): RecordedResume[] {
+	return outbox.flatMap((row, index) => {
+		if (row.eventName !== "workflow.resumed") return [];
+		const previous = outbox[index - 1];
+		const pausedAt = previous?.eventName === "workflow.paused" ? previous.at : null;
+		if (row.previousStatus !== undefined) {
+			return [{ at: row.at, pausedAt: row.previousStatus === "halted" ? null : (pausedAt ?? row.at) }];
+		}
+		const halted =
+			pausedAt !== null &&
+			escalatedAt.some((at) => timeOf(at) >= timeOf(pausedAt) && timeOf(at) <= timeOf(row.at));
+		return [{ at: row.at, pausedAt: halted ? null : pausedAt }];
+	});
+}
+
 const BUSY_RETRY_MS = 200;
 
-function sleepSync(ms: number): void {
+export function sleepSync(ms: number): void {
 	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
@@ -209,10 +291,13 @@ export function isBusy(error: unknown): boolean {
 	);
 }
 
+/** `image` gives the database every read uses, in place of opening the file for each. */
 export function createStateReader(
 	sqlitePath: string = getSharedSqlitePath(),
-): StateReader & WorkflowHistoryReader & HandbackReader & TurnChangeReader {
+	image?: () => Database.Database,
+): StateReader & WorkflowHistoryReader & HandbackReader & TurnChangeReader & RunFactsReader {
 	function attempt<T>(fn: (db: Database.Database) => T): T {
+		if (image) return fn(image());
 		const db = new Database(sqlitePath, { readonly: true, fileMustExist: true });
 		try {
 			db.pragma("busy_timeout = 2000");
@@ -234,17 +319,21 @@ export function createStateReader(
 		return attempt(fn);
 	}
 
-	/** Like `readStrict`, but a database that stays busy reads as `fallback`. */
-	function read<T>(fallback: T, fn: (db: Database.Database) => T): T {
+	function fallbackWhenBusy<T>(fallback: T, run: () => T): T {
 		try {
-			return readStrict(fallback, fn);
+			return run();
 		} catch (error) {
 			if (isBusy(error)) return fallback;
 			throw error;
 		}
 	}
 
-	return {
+	/** Like `readStrict`, but a database that stays busy reads as `fallback`. */
+	function read<T>(fallback: T, fn: (db: Database.Database) => T): T {
+		return fallbackWhenBusy(fallback, () => readStrict(fallback, fn));
+	}
+
+	const reader: ReturnType<typeof createStateReader> = {
 		readCollabForWorkspace(workspaceRoot) {
 			return read<{ collabId: string; status: string } | null>(null, (db) => {
 				const row = db
@@ -283,8 +372,11 @@ export function createStateReader(
 			});
 		},
 
-		readWorkflow(workflowId) {
-			return read<WorkflowSnapshot | null>(null, (db) => {
+		readWorkflow: (workflowId) =>
+			fallbackWhenBusy(null, () => reader.readWorkflowStrict(workflowId)),
+
+		readWorkflowStrict(workflowId) {
+			return readStrict<WorkflowSnapshot | null>(null, (db) => {
 				const workflow = db
 					.prepare(
 						"SELECT status, halt_reason, updated_at FROM workflows WHERE workflow_id = ?",
@@ -353,8 +445,62 @@ export function createStateReader(
 			});
 		},
 
-		readWorkflowHistory(workflowId, runEvents) {
-			return read<WorkflowHistory | null>(null, (db) => {
+		readWorkflowFacts(workflowId) {
+			return readStrict<WorkflowFacts | null>(null, (db) => {
+				const workflow = db
+					.prepare("SELECT status, collab_id FROM workflows WHERE workflow_id = ?")
+					.get(workflowId) as { status: string; collab_id: string } | undefined;
+				if (!workflow) return null;
+				const open =
+					workflow.status === "done" || workflow.status === "canceled"
+						? undefined
+						: (db
+								.prepare(
+									`SELECT h.target_agent, h.round_number, h.created_at
+									 FROM relay_handoff h
+									 LEFT JOIN workflow_phases p ON p.phase_run_id = h.phase_run_id
+									 WHERE h.workflow_id = ? AND h.status IN ('pending', 'deferred', 'accepted')
+									   AND p.ended_at IS NULL
+									 ORDER BY h.created_at DESC, h.rowid DESC
+									 LIMIT 1`,
+								)
+								.get(workflowId) as
+								| { target_agent: string; round_number: number | null; created_at: string }
+								| undefined);
+				const handbacks = db
+					.prepare(
+						`SELECT target_agent, MAX(COALESCE(resolved_at, last_activity_at)) AS at
+						 FROM relay_handoff WHERE workflow_id = ? AND handback_text IS NOT NULL
+						 GROUP BY target_agent`,
+					)
+					.all(workflowId) as Array<{ target_agent: string; at: string }>;
+				const escalated = db
+					.prepare(
+						"SELECT ended_at FROM workflow_phases WHERE workflow_id = ? AND outcome = 'escalated' AND ended_at IS NOT NULL",
+					)
+					.all(workflowId) as Array<{ ended_at: string }>;
+				return {
+					openTurn: open
+						? {
+								agent: open.target_agent as AutoRunAgent,
+								round: open.round_number ?? 1,
+								since: open.created_at,
+							}
+						: null,
+					lastHandbackAt: Object.fromEntries(handbacks.map((row) => [row.target_agent, row.at])),
+					resumes: recordedResumes(
+						readOutbox(db, workflow.collab_id, workflowId),
+						escalated.map((row) => row.ended_at),
+					),
+				};
+			});
+		},
+
+		readWorkflowHistory: (workflowId, runEvents) =>
+			fallbackWhenBusy(null, () => reader.readWorkflowHistoryStrict(workflowId, runEvents)),
+
+		readWorkflowHistoryStrict(workflowId, runEvents) {
+			return readStrict<WorkflowHistory | null>(null, (db) => {
 				const row = db
 					.prepare(
 						"SELECT collab_id, status, halt_reason, created_at, updated_at FROM workflows WHERE workflow_id = ?",
@@ -396,26 +542,7 @@ export function createStateReader(
 					terminal_reason: string | null;
 				}>;
 
-				const outbox = (
-					db
-						.prepare(
-							"SELECT event_name, payload_json, created_at FROM workflow_event_outbox WHERE collab_id = ? ORDER BY id",
-						)
-						.all(row.collab_id) as Array<{
-						event_name: string;
-						payload_json: string;
-						created_at: string;
-					}>
-				)
-					.filter((entry) => {
-						try {
-							return (JSON.parse(entry.payload_json) as { workflowId?: unknown }).workflowId === workflowId;
-						} catch {
-							return false;
-						}
-					})
-					.map((entry) => ({ eventName: entry.event_name, at: entry.created_at }));
-
+				const outbox = readOutbox(db, row.collab_id, workflowId);
 				// The verdict comes from the handoff's own row, which is permanent. The evaluator
 				// diagnostics are swept after 30 days, so they are only a fallback for a handoff whose
 				// column is empty.
@@ -423,7 +550,7 @@ export function createStateReader(
 					.prepare(
 						`SELECT h.handoff_id, p.phase_name, h.round_number, h.handoff_step, h.sender_agent,
 						        h.target_agent, h.request_text, h.created_at, h.handback_text, h.resolved_at,
-						        h.last_activity_at,
+						        h.last_activity_at, h.phase_run_id, h.status,
 						        COALESCE(h.evaluator_verdict, v.verdict) AS verdict,
 						        CASE WHEN h.evaluator_verdict IS NOT NULL THEN h.evaluator_evaluated_at
 						             ELSE v.created_at END AS verdict_at
@@ -449,6 +576,8 @@ export function createStateReader(
 					handback_text: string | null;
 					resolved_at: string | null;
 					last_activity_at: string;
+					phase_run_id: string | null;
+					status: string;
 					verdict: string | null;
 					verdict_at: string | null;
 				}>;
@@ -456,6 +585,7 @@ export function createStateReader(
 				return {
 					workflow,
 					phaseRuns: phases.map((phase) => ({
+						phaseRunId: phase.phase_run_id,
 						phaseIndex: phase.phase_index,
 						phaseName: phase.phase_name,
 						startedAt: phase.started_at,
@@ -495,9 +625,14 @@ export function createStateReader(
 								: (handoff.resolved_at ?? handoff.last_activity_at),
 						verdict: handoff.verdict,
 						verdictAt: handoff.verdict_at,
+						phaseRunId: handoff.phase_run_id,
+						status: handoff.status,
+						resolvedAt: handoff.resolved_at,
+						lastActivityAt: handoff.last_activity_at,
 					})),
 				};
 			});
 		},
 	};
+	return reader;
 }

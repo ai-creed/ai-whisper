@@ -919,6 +919,7 @@ describe("auto-run host", () => {
 			expect(
 				await runAutoRunRestart({
 					run: RUN_ID,
+					origin: null,
 					reader: h.deps.reader,
 					nowMs: h.clock.t,
 					isHostAlive: () => false,

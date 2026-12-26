@@ -52,15 +52,21 @@ import { buildEnvReport, renderEnvReportText } from "./commands/env/report.js";
 import { connectAgentCommand, connectToWorkspaceBroker } from "./runtime/broker-connect.js";
 import { CollabResolverError } from "./runtime/collab-resolver.js";
 import { resolveCliVersion } from "./runtime/cli-package-info.js";
+import { readOrigin } from "./auto-run/origin.js";
 import { AUTO_RUN_AGENTS, type AutoRunAgent } from "./auto-run/run-store.js";
+import { createSnapshotReader } from "./auto-run/snapshot-reader.js";
 import { createStateReader } from "./auto-run/state-reader.js";
 import { isConfirmedHost, isHostAlive } from "./auto-run/wait.js";
+import { defaultWaiterAlive } from "./auto-run/waiters.js";
+import { readProcessStartTime } from "./runtime/process-start-time.js";
+import { parseNoticeCapMs } from "./runtime/providers.js";
 import { runAutoRunHostCommand } from "./commands/auto-run/host.js";
 import { checkJsonFlags, type JsonFlags } from "./auto-run/json-output.js";
 import type { RunViewDeps } from "./auto-run/run-view.js";
-import { runAutoRunList, runAutoRunListJson } from "./commands/auto-run/list.js";
+import { runAutoRunList, runAutoRunListJson, type ListFlags } from "./commands/auto-run/list.js";
 import { runAutoRunLog } from "./commands/auto-run/log.js";
 import { runAutoRunPark } from "./commands/auto-run/park.js";
+import { runAutoRunShow } from "./commands/auto-run/show.js";
 import {
 	formatAutoRunStart,
 	formatAutoRunStartJson,
@@ -116,6 +122,18 @@ function autoRunAction<Args extends unknown[]>(
 			console.error(error instanceof Error ? error.message : String(error));
 			process.exitCode = 1;
 		}
+	};
+}
+
+function runViewDeps(): RunViewDeps {
+	const reader = createSnapshotReader();
+	return {
+		reader,
+		facts: reader,
+		nowMs: Date.now(),
+		isHostAlive: (host) => isHostAlive(host),
+		isWaiterAlive: defaultWaiterAlive,
+		noticeCapMs: parseNoticeCapMs(),
 	};
 }
 
@@ -928,6 +946,7 @@ export function createCli(): Command {
 						...(opts.maxJudgementResumes !== undefined
 							? { maxJudgementResumes: opts.maxJudgementResumes }
 							: {}),
+						origin: readOrigin(),
 						reader: createStateReader(),
 						isHostAlive: (host) => isHostAlive(host),
 						launchHost: launchAutoRunHost,
@@ -953,6 +972,19 @@ export function createCli(): Command {
 					now: () => Date.now(),
 					sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 					isHostAlive: (host) => isHostAlive(host),
+					origin: readOrigin(),
+					pid: process.pid,
+					startTime: readProcessStartTime(process.pid) ?? "",
+					isWaiterAlive: defaultWaiterAlive,
+					onSignal: (handler) => {
+						for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+							// Re-sent once our listener is gone, so the process still dies by the signal.
+							process.once(signal, () => {
+								handler();
+								process.kill(process.pid, signal);
+							});
+						}
+					},
 				});
 				console.log(result.text);
 				process.exitCode = result.exitCode;
@@ -964,16 +996,37 @@ export function createCli(): Command {
 		.description("List auto-runs, newest first")
 		.option("--json", "Print machine-readable JSON instead of text")
 		.option("--pretty", "With --json, indent the JSON for reading")
+		.option("--live", "Keep every live run, and an ended run only while its worktree exists")
+		.option(
+			"--since <window>",
+			"Keep every live run, and an ended run only if it ended within 7d, 36h, ... or all (text default without --live: 7d)",
+		)
 		.action(
-			autoRunAction((opts: JsonFlags) => {
+			autoRunAction((opts: JsonFlags & ListFlags) => {
 				checkJsonFlags(opts);
-				const deps: RunViewDeps = {
-					reader: createStateReader(),
-					nowMs: Date.now(),
-					isHostAlive: (host) => isHostAlive(host),
-				};
-				console.log(opts.json ? runAutoRunListJson(deps, opts.pretty) : runAutoRunList(deps));
+				const deps = runViewDeps();
+				console.log(
+					opts.json ? runAutoRunListJson(deps, opts, opts.pretty) : runAutoRunList(deps, opts),
+				);
 			}),
+		);
+
+	autoRun
+		.command("show")
+		.description("Show one run's agents, phases and history")
+		.argument("<run>", "Run id or name")
+		.option("--json", "Print machine-readable JSON instead of text")
+		.option("--pretty", "With --json, indent the JSON for reading")
+		.option("--turn <id>", "Print one turn's entries, newest first")
+		.option("--before <cursor>", "With --turn, the entries older than this cursor")
+		.option("--limit <n>", "With --turn, the number of entries (default 50, at most 500)")
+		.action(
+			autoRunAction(
+				(run: string, opts: JsonFlags & { turn?: string; before?: string; limit?: string }) => {
+					checkJsonFlags(opts);
+					console.log(runAutoRunShow({ ...opts, run, deps: runViewDeps() }));
+				},
+			),
 		);
 
 	autoRun
@@ -987,6 +1040,7 @@ export function createCli(): Command {
 					runAutoRunPark({
 						run,
 						reason: opts.reason,
+						origin: readOrigin(),
 						reader: createStateReader(),
 						nowMs: Date.now(),
 						isHostAlive: (host) => isHostAlive(host),
@@ -1103,6 +1157,7 @@ export function createCli(): Command {
 							message: opts.message,
 							...(opts.reason !== undefined ? { reason: opts.reason } : {}),
 							by: opts.by,
+							origin: readOrigin(),
 							reader: createStateReader(),
 							isHostAlive: (host) => isHostAlive(host),
 							now: () => new Date().toISOString(),
@@ -1136,6 +1191,7 @@ export function createCli(): Command {
 				console.log(
 					await runAutoRunRestart({
 						run,
+						origin: readOrigin(),
 						reader: createStateReader(),
 						nowMs: Date.now(),
 						isHostAlive: (host) => isHostAlive(host),

@@ -27,15 +27,15 @@ run that was in a limit wait: the restart resumes it.
 
 **Usage limits are the host's job.** When an agent hits a provider usage
 limit, the run's host pauses the workflow, waits for the reset and resumes it;
-the agent continues by itself. While it waits, `whisper auto-run list` shows
-the run as `limit_wait`, the timeline shows `[ai-whisper] limit wait: …`, and
-`wait` keeps waiting: it does not report the wait as a halt, a stall or a lost
-pair. Do nothing during a limit wait: do not resume, restart or park the run,
+the agent continues by itself. While it waits,
+`whisper auto-run list --since 7d` shows the run as `limit_wait`, the timeline
+shows `[ai-whisper] limit wait: …`, and `wait` keeps waiting: it does not
+report the wait as a halt, a stall or a lost pair. Do nothing during a limit wait: do not resume, restart or park the run,
 and keep its backgrounded `wait`. `resume` refuses a run in a limit wait.
 
 A `wait` can report `halted` for a halt the host is about to take as a limit
 halt. If a run that `wait` reported as halted now lists as `limit_wait` in
-`whisper auto-run list`, do nothing to it and start a new backgrounded
+`whisper auto-run list --since 7d`, do nothing to it and start a new backgrounded
 `whisper auto-run wait <run>`.
 
 The one limit outcome that comes to you is the expiry: when the waits add up

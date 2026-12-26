@@ -342,7 +342,12 @@ export function createLimitController(deps: LimitControllerDeps): LimitControlle
 				return;
 			}
 		}
-		event("limit_resumed", { agent: wait.agent });
+		// Already running: someone can resume it before this host has seen its own pause. The event must
+		// not pass for the host's resume then, or their resume is taken for it.
+		event("limit_resumed", {
+			agent: wait.agent,
+			...(status === "running" ? { by: "external" } : {}),
+		});
 		const m = agentMemory(wait.agent);
 		if (halted) {
 			// A halted resume sends a fresh handoff, which is its own prompt: nothing is typed. The limit is

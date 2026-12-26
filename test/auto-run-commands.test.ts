@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { validateTaskBrief } from "@ai-whisper/broker";
+import { viewDeps } from "./helpers/auto-run-view-deps.ts";
 import { runAutoRunList } from "../packages/cli/src/commands/auto-run/list.ts";
 import { runAutoRunPark } from "../packages/cli/src/commands/auto-run/park.ts";
 import {
@@ -147,6 +148,7 @@ describe("auto-run commands", () => {
 			cwd: repo,
 			spec: "spec.md",
 			name: "nightly",
+			origin: null,
 			reader: stubReader(),
 			isHostAlive: () => true,
 			launchHost,
@@ -402,7 +404,7 @@ describe("auto-run commands", () => {
 		const alive = () => true;
 
 		it('prints "No auto-runs." when empty', () => {
-			expect(runAutoRunList({ reader: stubReader(), nowMs: T0, isHostAlive: alive })).toBe(
+			expect(runAutoRunList(viewDeps({ reader: stubReader(), nowMs: T0, isHostAlive: alive }))).toBe(
 				"No auto-runs.",
 			);
 		});
@@ -411,7 +413,7 @@ describe("auto-run commands", () => {
 			writeRunRecord(record({ runId: "ar_20261127120000_0b2", name: "old", createdAt: new Date(T0 - 2 * 86400_000).toISOString() }));
 			writeRunRecord(record());
 			const reader = stubReader(() => workflow());
-			let out = runAutoRunList({ reader, nowMs: T0, isHostAlive: alive }).split("\n");
+			let out = runAutoRunList(viewDeps({ reader, nowMs: T0, isHostAlive: alive })).split("\n");
 			expect(out[0]).toBe(
 				"nightly  sdd  running  implement r2  /repo/.worktrees/nightly  3h",
 			);
@@ -419,8 +421,8 @@ describe("auto-run commands", () => {
 			expect(out[1]).toMatch(/\s2d$/);
 
 			const halted = stubReader(() => workflow({ status: "halted", haltReason: "escalated" }));
-			runAutoRunPark({ run: "nightly", reason: "needs a human", reader: halted, nowMs: T0, isHostAlive: alive });
-			out = runAutoRunList({ reader: halted, nowMs: T0, isHostAlive: alive }).split("\n");
+			runAutoRunPark({ run: "nightly", reason: "needs a human", origin: null, reader: halted, nowMs: T0, isHostAlive: alive });
+			out = runAutoRunList(viewDeps({ reader: halted, nowMs: T0, isHostAlive: alive })).split("\n");
 			expect(out[0]).toBe(
 				"nightly  sdd  parked  implement r2  /repo/.worktrees/nightly  3h — needs a human",
 			);
@@ -431,11 +433,9 @@ describe("auto-run commands", () => {
 		it("list shows each run's type, including an unknown one", () => {
 			writeRunRecord(record({ runId: "ar_20261127120000_0b2", name: "bug", workflowType: "complex-bug-fixing" }));
 			writeRunRecord(record({ runId: "ar_20261127120000_0b3", name: "future", workflowType: "future-type" }));
-			const out = runAutoRunList({
-				reader: stubReader(() => workflow()),
-				nowMs: T0,
-				isHostAlive: () => true,
-			});
+			const out = runAutoRunList(
+				viewDeps({ reader: stubReader(() => workflow()), nowMs: T0, isHostAlive: () => true }),
+			);
 			expect(out).toContain("  complex-bug-fixing  running");
 			expect(out).toContain("  future-type  running");
 		});
@@ -450,6 +450,7 @@ describe("auto-run commands", () => {
 				runAutoRunPark({
 					run: "nightly",
 					reason: "why",
+					origin: null,
 					reader: stubReader(() => workflow()),
 					nowMs: T0,
 					isHostAlive: alive,
@@ -464,6 +465,7 @@ describe("auto-run commands", () => {
 				runAutoRunPark({
 					run: "nightly",
 					reason: "   ",
+					origin: null,
 					reader: stubReader(() => workflow({ status: "halted", haltReason: "x" })),
 					nowMs: T0,
 					isHostAlive: alive,
@@ -478,6 +480,7 @@ describe("auto-run commands", () => {
 			const message = runAutoRunPark({
 				run: "nightly",
 				reason: "waiting for the operator",
+				origin: null,
 				reader: stubReader(halted),
 				nowMs: T0,
 				isHostAlive: alive,
@@ -504,6 +507,10 @@ describe("auto-run commands", () => {
 				now: clock.now,
 				sleep: clock.sleep,
 				isHostAlive: alive,
+				origin: null,
+				pid: process.pid,
+				startTime: "",
+				isWaiterAlive: () => true,
 			});
 			expect(reads).toBeGreaterThan(3);
 			expect(result.exitCode).toBe(0);
@@ -521,6 +528,10 @@ describe("auto-run commands", () => {
 				now: clock.now,
 				sleep: clock.sleep,
 				isHostAlive: () => true,
+				origin: null,
+				pid: process.pid,
+				startTime: "",
+				isWaiterAlive: () => true,
 			});
 			expect(result.exitCode).toBe(10);
 			expect(result.text).toBe("auto-run nightly (ar_20261129120000_0a1): halted\nreason: escalated");

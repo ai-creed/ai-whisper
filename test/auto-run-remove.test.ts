@@ -186,6 +186,7 @@ describe("runAutoRunRemove", () => {
 					runAutoRunPark({
 						run: s.name,
 						reason: "r",
+						origin: null,
 						reader: input.reader,
 						nowMs: T0,
 						isHostAlive: () => true,

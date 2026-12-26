@@ -586,6 +586,29 @@ describe("limit controller", () => {
 		expect(h.resumeWorkflow).not.toHaveBeenCalled();
 	});
 
+	it("a workflow resumed by someone else before the host saw its pause is not recorded as the host's resume", async () => {
+		const h = makeHarness();
+		await hitLimit(h);
+		expect(h.status.value).toBe("paused");
+		h.status.value = "running";
+		h.advance(TICK_MS);
+		await h.tick();
+		expect(types()).toEqual(["limit_wait"]);
+		h.advance(RESET_AT - h.clock.t);
+		await h.tick();
+		expect(h.resumeWorkflow).not.toHaveBeenCalled();
+		expect(readRunEvents(RUN_ID).at(-1)).toMatchObject({ type: "limit_resumed", agent: "claude", by: "external" });
+
+		// The next wait ends with the host's own resume, which carries no such mark.
+		h.advance(MINUTE);
+		await hitLimit(h, LIMIT_NO_RESET);
+		h.advance(LIMIT_RETRY_MS);
+		await h.tick();
+		expect(h.resumeWorkflow).toHaveBeenCalledTimes(1);
+		expect(readRunEvents(RUN_ID).at(-1)).toMatchObject({ type: "limit_resumed", agent: "claude" });
+		expect(readRunEvents(RUN_ID).at(-1)).not.toHaveProperty("by");
+	});
+
 	it("a halted workflow resumed by someone else during the wait ends the wait", async () => {
 		const h = makeHarness();
 		await hitLimit(h);

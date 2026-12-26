@@ -13,6 +13,7 @@ export async function runAutoRunResume(input: {
 	message: string;
 	reason?: string;
 	by: "supervisor" | "operator";
+	origin: string | null;
 	reader: StateReader;
 	isHostAlive(host: RunRecord["host"]): boolean;
 	resumeWorkflow(record: RunRecord, message: string): Promise<void>;
@@ -79,9 +80,15 @@ export async function runAutoRunResume(input: {
 			haltReason: workflow.haltReason,
 			reason,
 			message,
+			origin: input.origin,
 		});
 		return `Resumed auto-run ${record.name} (judgement resume ${used + 1} of ${record.maxJudgementResumes}).`;
 	}
-	appendRunEvent(record.runId, { at: input.now(), type: "operator_resume", message });
+	appendRunEvent(record.runId, {
+		at: input.now(),
+		type: "operator_resume",
+		message,
+		origin: input.origin,
+	});
 	return `Resumed auto-run ${record.name} with the operator's decision.`;
 }

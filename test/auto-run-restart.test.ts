@@ -90,6 +90,7 @@ function deps(snapshot: WorkflowSnapshot | null, opts: { hostAlive?: boolean; r?
 		log,
 		input: {
 			run: "nightly",
+			origin: null,
 			reader: opts.r ?? reader(snapshot),
 			nowMs: T0,
 			isHostAlive: (host) => host !== null && alive,
@@ -362,6 +363,7 @@ describe("auto-run restart", () => {
 				message: "Use per-process caching.",
 				reason: "Spec section 4.",
 				by: "supervisor",
+				origin: null,
 				reader: reader(halted),
 				isHostAlive: () => true,
 				resumeWorkflow: async (_r, message) => {
@@ -384,7 +386,7 @@ describe("restart_failed in the timeline", () => {
 		const at = new Date(T0).toISOString();
 		expect(
 			runEventEntries([{ at, type: "restart_failed", detail: "codex mount did not bind within 120000 ms" }]),
-		).toEqual([
+		).toMatchObject([
 			{ at, actor: "ai-whisper", kind: "event", text: "restart failed: codex mount did not bind within 120000 ms" },
 		]);
 	});

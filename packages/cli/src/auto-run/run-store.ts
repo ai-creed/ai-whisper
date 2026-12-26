@@ -55,6 +55,8 @@ export interface RunRecord {
 	workflowId: string | null;
 	/** Absent on records written before workflow types; typed string so an unknown stored value is carried through. */
 	workflowType?: string;
+	/** Absent on records written before origins were recorded. */
+	startedBy?: { origin: string | null };
 }
 
 export function runWorkflowType(record: Pick<RunRecord, "workflowType">): string {

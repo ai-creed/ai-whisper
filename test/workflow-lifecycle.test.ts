@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createBrokerRuntime } from "../packages/broker/src/index.ts";
 import { listWorkflowEventsAfter } from "../packages/broker/src/storage/repositories/workflow-event-outbox-repository.ts";
 
@@ -513,7 +513,58 @@ describe("workflow lifecycle (halt/resume/cancel)", () => {
 			now: "2026-04-21T00:06:00Z",
 		});
 		expect(broker.control.getWorkflow(workflowId)?.status).toBe("running");
-		expect(resumed).toEqual([{ workflowId, phaseIndex: 0 }]);
+		expect(resumed).toEqual([{ workflowId, phaseIndex: 0, previousStatus: "halted" }]);
+	});
+
+	it("workflow.resumed names the status the resume replaced, also when a halt lands while it runs", () => {
+		const { broker, workflowId } = setup();
+		const resumed: unknown[] = [];
+		broker.events.on("workflow.resumed", (e) => resumed.push(e));
+		broker.control.pauseWorkflow({ workflowId, now: "2026-04-21T00:05:00Z" });
+		const transaction = broker.db.transaction.bind(broker.db);
+		vi.spyOn(broker.db, "transaction").mockImplementationOnce(((run: () => void) => {
+			broker.control.haltWorkflowForRecovery({
+				workflowId,
+				reason: "pair lost",
+				now: "2026-04-21T00:06:00Z",
+			});
+			return transaction(run);
+		}) as typeof broker.db.transaction);
+		broker.control.resumeWorkflow({ workflowId, now: "2026-04-21T00:07:00Z" });
+		expect(resumed).toEqual([{ workflowId, phaseIndex: 0, previousStatus: "halted" }]);
+	});
+
+	it("workflow.resumed carries the message supplied with the resume, from a halt and from a pause, and no field without one", () => {
+		const { broker, workflowId } = setup();
+		const emitted: unknown[] = [];
+		broker.events.on("workflow.resumed", (e) => emitted.push(e));
+		const stop = {
+			halted: (now: string) =>
+				broker.control.haltWorkflow({ workflowId, reason: "stuck", now }),
+			paused: (now: string) => broker.control.pauseWorkflow({ workflowId, now }),
+		};
+		let minute = 10;
+		const next = () => `2026-04-21T00:${minute++}:00Z`;
+		for (const status of ["halted", "paused"] as const) {
+			for (const message of ["Use the second option.", undefined, "  \n"]) {
+				stop[status](next());
+				broker.control.resumeWorkflow({
+					workflowId,
+					now: next(),
+					...(message === undefined ? {} : { message }),
+				});
+			}
+		}
+		const expected = ["halted", "paused"].flatMap((previousStatus) => {
+			const bare = { workflowId, phaseIndex: 0, previousStatus };
+			return [{ ...bare, message: "Use the second option." }, bare, bare];
+		});
+		expect(emitted).toEqual(expected);
+		expect(
+			listWorkflowEventsAfter(broker.db, { collabId: "collab_c1", afterId: 0 })
+				.filter((row) => row.eventName === "workflow.resumed")
+				.map((row) => row.payload),
+		).toEqual(expected);
 	});
 
 	it("cancelWorkflow sets status=canceled, closes open phase run, abandons chain, and emits workflow.canceled", () => {

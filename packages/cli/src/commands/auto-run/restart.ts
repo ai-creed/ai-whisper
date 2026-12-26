@@ -67,6 +67,7 @@ function unresumedRestart(events: RunEvent[]): RunEvent | null {
 
 export async function runAutoRunRestart(input: {
 	run: string;
+	origin: string | null;
 	reader: StateReader;
 	nowMs: number;
 	isHostAlive(h: RunRecord["host"]): boolean;
@@ -140,6 +141,7 @@ async function restartLocked(
 		resume,
 		workflowWas,
 		reason: raw.outcome === "stalled" ? "stalled" : "pair lost",
+		origin: input.origin,
 	});
 	patchRunRecord(record.runId, { host: null });
 	input.launchHost(record.runId, "restart");
