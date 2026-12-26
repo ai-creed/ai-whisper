@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-27
+
 ### Added
 
 - **`whisper auto-run remove <run> --expect-head <sha>` deletes a finished run.** It removes the run's git worktree, its local branch and its run folder, so a run that `stop` left behind no longer has to be cleaned up by hand. The run must be `done` or `canceled`, the worktree clean and on the run's branch, and the branch at the commit given with `--expect-head`; otherwise the command refuses with exit status 3 and removes nothing. It does not check whether the branch was merged, and files that git ignores in the worktree are deleted with it. Exit status 1 is an error, after which a repeated call finishes the removal once you have done what the message says, if it names something. `--json` prints the result for programs (see `docs/auto-run-json-contract.md`). Removing a run that still has its worktree needs git 2.46 or later.
@@ -22,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`whisper auto-run log` no longer says "resumed after limit reset" when the host resumed nothing because the workflow was already running.** Such a limit wait now ends with "limit wait ended: the workflow was already running".
 - **`ai-whisper-auto-run` is at 0.9.0.** The supervisor lists runs with `whisper auto-run list --since 7d`.
 - **`ai-whisper-plan-execution` is at 1.2.0.** Its ledger reference defines the `Task <N>: base <sha>` line and says that `whisper auto-run list` reads it and the `complete` line.
+- **Builders check review findings before changing code in `ralph-loop`, `complex-bug-fixing` and `quick-task`.** The fix prompts ask the builder to check each finding against the code and the task, explain disputed findings to the reviewer and limit each fix to the issue raised. If a fix needs a design decision the task leaves open, the builder reports `CANNOT PROCEED` with the question.
 
 ## [0.24.0] - 2026-12-21
 
@@ -918,6 +921,7 @@ Requires `@ai-creed/ai-ezio` ≥ 0.2.0-beta.4 (the `@ai-ezio/surface` slash seam
   (Claude + Codex) driven by structured workflows, with npm metadata
   (description, repository, homepage).
 
+[0.25.0]: https://github.com/ai-creed/ai-whisper/releases/tag/v0.25.0
 [0.21.0]: https://github.com/ai-creed/ai-whisper/releases/tag/v0.21.0
 [0.20.0]: https://github.com/ai-creed/ai-whisper/releases/tag/v0.20.0
 [0.19.0]: https://github.com/ai-creed/ai-whisper/releases/tag/v0.19.0
