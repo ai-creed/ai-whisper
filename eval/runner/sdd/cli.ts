@@ -103,6 +103,7 @@ async function dryRun(): Promise<boolean> {
 			expect("one builder and six reviewer sessions", row.sessions === 7);
 			expect(`the first build scores ${first.requirementsPassed}`, row.afterExecution?.requirements?.passed === first.requirementsPassed);
 			expect(`the merged build scores ${merged.requirementsPassed}`, row.final.requirements?.passed === merged.requirementsPassed);
+			expect("no earlier test is broken", [row.afterExecution, row.final].every((g) => !g?.regressions?.broken.length));
 			expect("all gates pass", !Object.values(row.final.gates).includes("fail"));
 		}
 		if (readRows(campaignDir(id)).length !== 2) problems.push("expected two ledger rows");

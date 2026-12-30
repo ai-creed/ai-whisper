@@ -91,7 +91,7 @@ const gradeSchema = z.object({
 	commit: z.string(),
 	gates: z.object({ build: gateSchema, typecheck: gateSchema, lint: gateSchema }),
 	requirements: z.object({ passed: z.number(), total: z.number(), failed: z.array(z.string()), failedDataLoss: z.array(z.string()), undecided: z.array(z.string()) }).nullable(),
-	regressions: z.object({ checked: z.number(), broken: z.array(z.string()) }).nullable(),
+	regressions: z.object({ checked: z.number(), broken: z.array(z.string()), unstable: z.array(z.string()) }).nullable(),
 });
 export const sddRowSchema = z.object({
 	campaign: z.string(), purpose: z.enum(PURPOSES), task: z.string(), arm: z.enum(SDD_ARMS), trial: z.number(), attempt: z.number(),

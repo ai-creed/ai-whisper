@@ -99,7 +99,7 @@ Per run:
 
 1. **Escaped defects (primary):** requirements failed ÷ requirements checked, with failures that lose data or show a wrong fact also listed separately.
 2. **Acceptance criteria:** those of the draft spec that can be checked from outside.
-3. **Regressions:** the tests that already passed at the base commit still pass, except where the spec changes the behavior.
+3. **Regressions:** the tests that already passed at the base commit still pass, except where the spec changes the behavior. A test that fails is retried; one that then passes is listed as unstable, not as a regression, because at least one base test fails about half the time on any code.
 4. **Gates:** build, typecheck and lint.
 5. **Process:** halts, rounds and findings per phase, tokens, cost, wall-clock time.
 

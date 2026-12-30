@@ -39,7 +39,7 @@ function grade(ctx: RunContext, o: { commit: string; source: BuildSource; templa
 }
 
 export const describeGrade = (g: CommitGrade): string =>
-	`${g.commit.slice(0, 7)}: ${g.requirements ? `${g.requirements.passed}/${g.requirements.total} requirements${g.requirements.failed.length ? ` (failed: ${g.requirements.failed.join(", ")})` : ""}` : "no hidden checks"}; build ${g.gates.build}, typecheck ${g.gates.typecheck}, lint ${g.gates.lint}; ${g.regressions ? `${g.regressions.broken.length} of ${g.regressions.checked} earlier tests broken` : "earlier tests not run"}`;
+	`${g.commit.slice(0, 7)}: ${g.requirements ? `${g.requirements.passed}/${g.requirements.total} requirements${g.requirements.failed.length ? ` (failed: ${g.requirements.failed.join(", ")})` : ""}` : "no hidden checks"}; build ${g.gates.build}, typecheck ${g.gates.typecheck}, lint ${g.gates.lint}; ${g.regressions ? `${g.regressions.broken.length} of ${g.regressions.checked} earlier tests broken${g.regressions.unstable.length ? ` (unstable: ${g.regressions.unstable.join(", ")})` : ""}` : "earlier tests not run"}`;
 
 export async function runNext(ctx: RunContext, campaignDir: string, key: string | null): Promise<SddRow | null> {
 	let campaign = loadCampaign(campaignDir);

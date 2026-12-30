@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runSingleSdd } from "../eval/runner/arms/single-sdd.ts";
 import { campaignSchema, createCampaign, pinDrift, type SddPins } from "../eval/runner/sdd/campaign.ts";
-import { scoreRequirements } from "../eval/runner/sdd/grade.ts";
+import { Grader, scoreRequirements } from "../eval/runner/sdd/grade.ts";
 import type { RepoTask } from "../eval/runner/sdd/repo-task.ts";
 import { RunHost, type RunHostInput } from "../eval/runner/sdd/run-host.ts";
 import { noSandbox, startFilterProxy } from "../eval/runner/sdd/sandbox.ts";
@@ -190,4 +190,21 @@ describe("the filter proxy", () => {
 			expect(p.denied).toEqual({ "github.com:443": 1 });
 		} finally { p.close(); }
 	});
+});
+
+describe("earlier tests", () => {
+	it("calls a test broken only if it fails every retry", () => {
+		const template = join(root, "template"), dir = join(root, "grade");
+		mkdirSync(join(template, "test"), { recursive: true });
+		writeFileSync(join(template, "test", "a.test.ts"), `import { expect, it } from "vitest";
+import { existsSync, writeFileSync } from "node:fs";
+it("passes", () => undefined);
+it("is flaky", () => { const seen = existsSync("seen"); writeFileSync("seen", ""); expect(seen).toBe(true); });
+it("is broken", () => expect(1).toBe(2));
+`);
+		const g = new Grader({ task, commit: "HEAD", source: { kind: "workspace", dir: repoRoot }, template, dir, sandbox: noSandbox, path: process.env.PATH ?? "", gitDir: "", baseline: null, log: () => undefined });
+		symlinkSync(join(import.meta.dirname, "../node_modules"), join(dir, "build", "node_modules"));
+		const id = (n: string): string => `test/a.test.ts > ${n}`;
+		expect(g.regressions([id("passes"), id("is flaky"), id("is broken")])).toEqual({ checked: 3, broken: [id("is broken")], unstable: [id("is flaky")] });
+	}, 60_000);
 });

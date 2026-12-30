@@ -7,11 +7,12 @@ import { dependencyFolders, exportCommit } from "./workspace.ts";
 
 export type Gate = "pass" | "fail";
 export interface RequirementScore { passed: number; total: number; failed: string[]; failedDataLoss: string[]; /** ERROR or SKIP: says nothing about the build. */ undecided: string[] }
+export interface Regressions { checked: number; broken: string[]; /** Failed, then passed on a retry. */ unstable: string[] }
 export interface CommitGrade {
 	commit: string;
 	gates: { build: Gate; typecheck: Gate; lint: Gate };
 	requirements: RequirementScore | null;
-	regressions: { checked: number; broken: string[] } | null;
+	regressions: Regressions | null;
 }
 
 export type BuildSource = { kind: "workspace"; dir: string } | { kind: "repository"; dir: string };
@@ -43,6 +44,9 @@ export function scoreRequirements(report: HiddenReport): RequirementScore {
 		failedDataLoss: report.requirements.filter((r) => r.checks.some((c) => report.checks[c]?.status === "FAIL" && report.checks[c].class === "data-loss")).map((r) => r.id),
 	};
 }
+
+/** Retries of an earlier test that failed. One base test fails on about half of all timestamps, so two or three are not enough. */
+const RETRIES = 9;
 
 export class Grader {
 	readonly build: string;
@@ -93,14 +97,29 @@ export class Grader {
 		return scoreRequirements(JSON.parse(readFileSync(json, "utf8")) as HiddenReport);
 	}
 
+	/** Holds the build to `baseline`. A test counts as broken only if it fails every retry. */
+	regressions(baseline: readonly string[]): Regressions {
+		const missing = (passed: string[]): string[] => { const p = new Set(passed); return baseline.filter((t) => !p.has(t)); };
+		const failed = missing(this.baseTests());
+		if (failed.length === 0) return { checked: baseline.length, broken: [], unstable: [] };
+		const again = new Set(missing(this.runTests([`--retry=${RETRIES}`, ...new Set(failed.map((t) => t.slice(0, t.indexOf(" > "))))]) ?? []));
+		return { checked: baseline.length, broken: failed.filter((t) => again.has(t)), unstable: failed.filter((t) => !again.has(t)) };
+	}
+
 	/** Runs the base commit's tests, not the build's own copies, and returns the ids of those that pass. */
 	baseTests(): string[] {
 		const tests = join(this.input.template, "test");
 		this.must("use the base commit's tests", "sh", ["-c", 'rm -rf test && cp -a "$1" test', "copy", tests], this.build, 120, [{ from: tests, to: tests }]);
+		const passed = this.runTests([]);
+		if (passed === null) throw new Error(`grading ${this.input.commit}: the test run wrote no report; see the grading log`);
+		return passed;
+	}
+
+	private runTests(args: string[]): string[] | null {
 		const json = join(this.out, "tests.json");
 		rmSync(json, { force: true });
-		this.exec("base tests", "node", ["node_modules/vitest/vitest.mjs", "run", "--reporter=json", `--outputFile=${json}`], this.build, 3600);
-		if (!existsSync(json)) throw new Error(`grading ${this.input.commit}: the test run wrote no report; see the grading log`);
+		this.exec("base tests", "node", ["node_modules/vitest/vitest.mjs", "run", "--reporter=json", `--outputFile=${json}`, ...args], this.build, 3600);
+		if (!existsSync(json)) return null;
 		const report = JSON.parse(readFileSync(json, "utf8")) as { testResults: Array<{ name: string; assertionResults: Array<{ fullName: string; status: string }> }> };
 		return report.testResults.flatMap((f) => f.assertionResults.filter((t) => t.status === "passed").map((t) => `${relative(this.build, f.name)} > ${t.fullName}`)).sort();
 	}
@@ -116,10 +135,5 @@ export function gradeCommit(input: GradeInput): CommitGrade {
 	const build = g.gate("build");
 	const requirements = input.task.hiddenSha256 === null ? null : g.hidden();
 	const gates = { build, typecheck: g.gate("typecheck"), lint: g.gate("lint") };
-	let regressions: CommitGrade["regressions"] = null;
-	if (input.baseline !== null) {
-		const passed = new Set(g.baseTests());
-		regressions = { checked: input.baseline.length, broken: input.baseline.filter((t) => !passed.has(t)) };
-	}
-	return { commit: input.commit, gates, requirements, regressions };
+	return { commit: input.commit, gates, requirements, regressions: input.baseline === null ? null : g.regressions(input.baseline) };
 }

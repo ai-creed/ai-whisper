@@ -166,7 +166,7 @@ pnpm eval:sdd status --campaign <id>
 
 - **`preflight`** checks from inside the sandbox that the model API answers, that GitHub and npm do not, with or without the proxy, and that this repository and any trace of the finished feature are out of sight. `run` repeats it before every start.
 - **`verify-task`** grades the builds that already exist and compares them with `knownBuilds` in `task.json`. No agent runs.
-- **`baseline`** runs the base commit's own tests twice there and once on the finished build. Pilot and scored runs need it: a build is held to the tests that pass all three times. It is stored per machine under `--run-root`.
+- **`baseline`** runs the base commit's own tests twice there and once on the finished build. Pilot and scored runs need it: a build is held to the tests that pass all three times. It is stored per machine under `--run-root`. When grading, a test that fails is retried up to nine times: it counts as `broken` only if it never passes, and is listed as `unstable` otherwise.
 - **`dry-run`** takes both arms through every phase with fake agents. The fakes install the two finished builds, so the scores must be 32 and 33 of 33. No API use.
 - **`init`** pins the exact model ids, the CLI, Node and git versions, the hidden checks, the skills and the runner. A seat's reasoning effort is optional: `gpt-only.reviewer=<model id>:high`. `run` exits 3 if a pin moved or an input is not committed.
 - **`run`** does the next run in the seeded order, one with `--key <arm>/<trial>`, or all that are left with `--all`. Runs are sequential.
