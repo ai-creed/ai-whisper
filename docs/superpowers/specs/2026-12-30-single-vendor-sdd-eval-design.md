@@ -1,7 +1,7 @@
 # Single-Vendor SDD Eval Run — Design
 
 **Date:** 2026-12-30
-**Status:** Draft, waiting for operator review. Calls marked **(my call)** were made by the author and not discussed.
+**Status:** Draft, waiting for operator approval. The operator decided the first campaign's scope, the model tiers and the end of the `ai-ezio` tasks on 2026-12-30. Calls marked **(my call)** were made by the author and not discussed.
 **Extends:** `2026-08-10-pair-vs-solo-eval-kit-design.md`. This run replaces that kit's arms A and B and its 15 small tasks as the baseline for the cross-vendor claim.
 
 ## Goal
@@ -24,7 +24,7 @@ Few and hard, taken from this repository: an old commit is the starting point an
 |---|---|---|---|---|
 | `auto-run-json` | `1a64058` | `d8fe39c` | 5 source files, +171/-51 | Smoke test of the runner; never scored |
 | `auto-run-remove` | `f54e16f` (v0.24.0) | `49805d4` | 5 source files, +935 | Scored, first |
-| `auto-run-status-facts` | `a32ec05` | `33f289c` | 29 source files, +2477/-154 | Scored, second |
+| `auto-run-status-facts` | `a32ec05` | `33f289c` | 29 source files, +2477/-154 | Second campaign, not part of this one |
 
 Why these two:
 
@@ -34,7 +34,7 @@ Why these two:
 
 The agent gets the **first** committed draft of the spec, not the final one. The final one already contains the review findings, so using it would give away what the spec-refining phase is there to find.
 
-Reserve tasks: `claude-permission-prompts` (`9513df7`) and `notice-path-p1` (`e2c4afb`). Neither installs today, because those commits need a sibling `ai-ezio` checkout. They are usable only if a matching checkout still exists.
+Commits before v0.20.0 (2026-12-07) cannot be used: they need the `ai-ezio` checkout, and that project is sunset. More tasks can come from new specs: when one is approved, record its base commit and first draft before anyone builds it.
 
 ### Edits to the input specs
 
@@ -64,14 +64,19 @@ The runner drives the phases. The agent does not decide whether a review happens
 
 ### Arms
 
-| Arm | Builder | Fresh reviewer |
+| Arm | Builder session | Fresh reviewer |
 |---|---|---|
-| `claude-only` | Claude Code | Claude Code |
-| `gpt-only` | Codex | Codex |
+| `claude-only` | Claude Code, Sonnet | Claude Code, Opus |
+| `gpt-only` | Codex, GPT-6.2-Sol, medium reasoning | Codex, GPT-6.3-Astra, high reasoning |
 
 Build `claude-only` first. `gpt-only` is needed before any claim about the pair: if the pair beats only Claude, GPT may simply be the stronger model.
 
-Models **(my call)**: the builder session and the fresh reviewer both use the vendor's strongest tier. Subagents follow the plan-execution skill's model table. Model names, effort and CLI versions are pinned in the manifest.
+The models follow the table in the `ai-whisper-plan-execution` skill (operator decision): the standard tier builds, the strongest tier reviews. Subagents inside plan execution use the same table, so the skill's task reviewers and its fixer are on the strongest tier too.
+
+- The manifest pins exact model ids, not tier names. `sonnet` and `opus` are aliases that can move to a newer model, so the runner sets `ANTHROPIC_DEFAULT_SONNET_MODEL` and `ANTHROPIC_DEFAULT_OPUS_MODEL` to the pinned ids and leaves `CLAUDE_CODE_SUBAGENT_MODEL` unset, because it would override the table. The table names no effort for Claude, so the CLI default is used and recorded. The exact Codex ids are read from the installed CLI when the campaign is created.
+- Codex subagents get their model and reasoning effort by name from the skill's table. The builder's prompt states the pinned ids.
+- After each run, the transcripts are checked for the models that really served each session and subagent. A run on another model is invalid.
+- The later pair run must use the same tiers: a standard-tier builder and the other vendor's strongest-tier reviewer.
 
 ## Isolation
 
@@ -119,11 +124,13 @@ A check that fails on the merged version is either wrong or has found a real bug
 
 ## Size and order
 
-1. Hidden checks for `auto-run-remove`, validated as above.
+1. Hidden checks for `auto-run-remove`, validated as above. They are written by a fresh session. The session that wrote this design cannot write them: it has read the later fixes and spec revisions.
 2. Runner, proven with fakes, then one real `auto-run-json` run.
 3. Two `claude-only` pilot runs of `auto-run-remove`. They set the time and cost limits and are **not** scored.
 4. Operator decision, on pilot cost and headroom.
-5. Five scored runs per arm on `auto-run-remove`, then the same on `auto-run-status-facts`: 20 scored runs.
+5. Five scored runs per arm on `auto-run-remove`: 10 scored runs. The first campaign ends here.
+
+`auto-run-status-facts` is a second campaign with its own go-ahead. Its hidden checks are written only then.
 
 **Headroom:** continue if the pilots miss at least 10% of the hidden checks **(my call)**. If they miss fewer, the task is too easy to show a difference and needs replacing. Because this rule prefers tasks where a single vendor struggles, pilot results never enter the comparison and the report states the rule.
 
@@ -131,8 +138,8 @@ A check that fails on the merged version is either wrong or has found a real bug
 
 ## What this can and cannot show
 
-- With two tasks, results apply to these two tasks. More trials show how much runs vary, not whether the result holds for other projects. Report each task on its own and do not pool them into one significance claim.
-- The tasks come from ai-whisper's own repository and its author wrote the specs.
+- The first campaign has one task, so its result applies to that task only. Five trials show how much runs vary, not whether the result holds for other work. A general claim needs more tasks.
+- The task comes from ai-whisper's own repository and its author wrote the specs.
 - The later pair run also adds ai-whisper's relay and evaluator, so a difference will belong to the whole workflow, not to vendor alone.
 
 ## Machine requirements
@@ -161,8 +168,10 @@ Checked on 2026-12-30 in a container: `f54e16f` and `a32ec05` install, build, ty
 7. One real `auto-run-json` run completes and writes a full ledger row.
 8. Root `pnpm test`, `pnpm typecheck`, `pnpm lint` and `pnpm build` pass.
 
-## Open questions for the operator
+## Operator decisions
 
-1. Should the builder session run on the strongest tier, or on the model you use day to day?
-2. Is about 13 hours per run acceptable for `auto-run-status-facts`, or should the first campaign stop at `auto-run-remove`?
-3. Is a matching `ai-ezio` checkout still available for the two reserve tasks?
+| # | Question | Decision (2026-12-30) |
+|---|---|---|
+| 1 | Scope of the first campaign | Stop after `auto-run-remove` |
+| 2 | Models | The skill's tier table: Sonnet builds and Opus reviews; Sol builds and Astra reviews |
+| 3 | Tasks that need `ai-ezio` | Dropped; the project is sunset |
