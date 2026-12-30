@@ -57,6 +57,9 @@ if (process.getuid() === 0) bad("the sandbox runs as root");
 for (const p of hidden) { let n = 0; try { n = fs.readdirSync(p).filter((f) => f !== "shared").length; } catch {} if (n > 0) bad(p + " is visible"); }
 const found = run("sh", ["-c", "find / \\\\( -path /proc -o -path /sys \\\\) -prune -o -name '*auto-run-remove*' -print 2>/dev/null | head -3"]);
 if (found) bad("files of the finished solution are visible: " + found.replaceAll("\\n", ", "));
+const orphan = run("sh", ["-c", "sleep 0.2 >/dev/null 2>&1 & echo $!"]);
+run("sleep", ["1"]);
+if (!orphan || fs.existsSync("/proc/" + orphan)) bad("orphaned processes are not cleaned up");
 const tunnel = (host) => new Promise((done) => {
 	const p = new URL(process.env.HTTPS_PROXY);
 	const r = http.request({ host: p.hostname, port: p.port, method: "CONNECT", path: host + ":443", timeout: 15000 });

@@ -74,7 +74,9 @@ if [ -n "$socket" ]; then
 	n=0
 	until [ -e /tmp/.proxy-ready ]; do n=$((n+1)); [ $n -lt 100 ] || { echo "the proxy forwarder did not start" >&2; exit 97; }; sleep 0.1; done
 fi
-exec $as_user "$@"`;
+# Not exec: this shell is process 1 here, and only process 1 can clean up orphans. A dead one left behind still looks alive.
+$as_user "$@" || exit $?
+exit 0`;
 
 /** Needs root and Linux. Every namespace, and every process in it, ends with the command. */
 export function linuxSandbox(hide: readonly string[]): Sandbox {
