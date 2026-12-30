@@ -1,0 +1,12 @@
+--- as-written
++++ adjudicated
+@@ -302,7 +302,8 @@
+   const r = f.add();
+   const p = f.probe('veto',r);
+   await f.ready();
+-  refuse(f,await f.remove(r,{env:p.env}),/fixture-729/);
++  // Adjudicated: the draft makes git's refusal exit 3, the final spec exit 1. Only the outcome counts.
++  refuse(f,await f.remove(r,{env:p.env}),/fixture-729/,[1,3]);
+   check(p.events().some(e => e.boundary) && !p.events().some(e => e.force),'missing non-force removal');
+   await success(f,r);
+ });

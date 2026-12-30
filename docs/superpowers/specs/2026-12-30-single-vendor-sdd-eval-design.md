@@ -97,7 +97,7 @@ Held-out checks run the built CLI (`packages/cli/dist/bin/whisper.js`) against p
 
 Per run:
 
-1. **Escaped defects (primary):** hidden checks failed ÷ hidden checks run, with failures that lose data or show a wrong fact also listed separately.
+1. **Escaped defects (primary):** requirements failed ÷ requirements checked, with failures that lose data or show a wrong fact also listed separately.
 2. **Acceptance criteria:** those of the draft spec that can be checked from outside.
 3. **Regressions:** the tests that already passed at the base commit still pass, except where the spec changes the behavior.
 4. **Gates:** build, typecheck and lint.
@@ -105,9 +105,11 @@ Per run:
 
 ### Writing the hidden checks
 
-- 20 to 30 per task, written before any run by a session that sees only the draft spec and the base commit.
+- Written before any run by two authors, one Claude session and one Codex session. Each sees only the draft spec and the base commit, and writes 20 to 30 checks. With one author, that vendor's blind spots would favor its own arm.
+- The score counts requirements. Checks from either author that test the same rule form one requirement, which passes only if all of them pass.
+- Checks that rest on the draft's general rules rather than its literal steps count in the main score (operator decision, 2026-12-30).
 - **They are not written from this repository's later fix commits or spec revisions.** Those runs used ai-whisper with a Claude and Codex pair, so checks copied from them would favor the pair.
-- Every check cites the sentence of the draft spec, or the plain user expectation, that it rests on. Where the draft and the final spec disagree, the check is dropped. Example: the draft removes a run whose branch is already gone; the final spec refuses.
+- Every check cites the sentence of the draft spec, or the plain user expectation, that it rests on. Where the draft and the final spec disagree, the check is loosened to accept both, or dropped. Example: the draft removes a run whose branch is already gone; the final spec refuses.
 - The operator approves the set once. Its hash is pinned.
 
 ### Checking the checks, with no agent spend
@@ -124,7 +126,7 @@ A check that fails on the merged version is either wrong or has found a real bug
 
 ## Size and order
 
-1. Hidden checks for `auto-run-remove`, validated as above. They are written by a fresh session. The session that wrote this design cannot write them: it has read the later fixes and spec revisions.
+1. Hidden checks for `auto-run-remove`, validated as above. They are written by fresh sessions. The session that wrote this design cannot write them: it has read the later fixes and spec revisions.
 2. Runner, proven with fakes, then one real `auto-run-json` run.
 3. Two `claude-only` pilot runs of `auto-run-remove`. They set the time and cost limits and are **not** scored.
 4. Operator decision, on pilot cost and headroom.
@@ -132,7 +134,7 @@ A check that fails on the merged version is either wrong or has found a real bug
 
 `auto-run-status-facts` is a second campaign with its own go-ahead. Its hidden checks are written only then.
 
-**Headroom:** continue if the pilots miss at least 10% of the hidden checks **(my call)**. If they miss fewer, the task is too easy to show a difference and needs replacing. Because this rule prefers tasks where a single vendor struggles, pilot results never enter the comparison and the report states the rule.
+**Headroom:** continue if the pilots miss at least 10% of the requirements **(my call)**. For `auto-run-remove` that is 4 of 33. If they miss fewer, the task is too easy to show a difference and needs replacing. Because this rule prefers tasks where a single vendor struggles, pilot results never enter the comparison and the report states the rule.
 
 **Time:** commit times put the real builds at about 2.6 hours (`auto-run-remove`) and 13 hours (`auto-run-status-facts`) from approved spec to last fix. Those were pair runs, so they only give the order of magnitude. Single-vendor runs share no relay and can run in parallel, within the account's usage limits.
 

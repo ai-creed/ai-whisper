@@ -1,0 +1,329 @@
+{
+  "git": "git version 2.56.1",
+  "totals": {
+    "PASS": 0,
+    "FAIL": 30,
+    "SKIP": 0,
+    "ERROR": 0
+  },
+  "results": [
+    {
+      "id": "done-json",
+      "category": "contract",
+      "status": "FAIL",
+      "reason": "expected exit 0, got 1 error: unknown command 'remove' (Did you mean resume?)",
+      "states": [
+        "done"
+      ],
+      "ms": 754
+    },
+    {
+      "id": "stopped-text",
+      "category": "contract",
+      "status": "FAIL",
+      "reason": "expected exit 0, got 1 error: unknown command 'remove' (Did you mean resume?)",
+      "states": [
+        "canceled"
+      ],
+      "ms": 817
+    },
+    {
+      "id": "pretty",
+      "category": "contract",
+      "status": "FAIL",
+      "reason": "expected exit 0, got 1 error: unknown command 'remove' (Did you mean resume?)",
+      "states": [
+        "canceled"
+      ],
+      "ms": 1094
+    },
+    {
+      "id": "bad-flags",
+      "category": "contract",
+      "status": "FAIL",
+      "reason": "missing /--expect-head/ in error: unknown command 'remove' (Did you mean resume?)",
+      "states": [
+        "done"
+      ],
+      "ms": 1569
+    },
+    {
+      "id": "unknown",
+      "category": "contract",
+      "status": "FAIL",
+      "reason": "expected exit 3, got 1 error: unknown command 'remove' (Did you mean resume?)",
+      "states": [
+        "done"
+      ],
+      "ms": 827
+    },
+    {
+      "id": "states",
+      "category": "contract",
+      "status": "FAIL",
+      "reason": "starting: expected exit 3, got 1 error: unknown command 'remove' (Did you mean resume?) | running: expected exit 3, got 1 error: unknown command 'remove' (Did you mean resume?) | limit_wait: expected exit 3, got 1 error: unknown command 'remove' (Did you mean resume?) | halted: expected exit 3, got 1 error: unknown command 'remove' (Did you mean resume?) | stalled: expected exit 3, got 1 error: unknown command 'remove' (Did you mean resume?) | setup_failed: expected exit 3, got 1 error: unknown command 'remove' (Did you mean resume?) | pair_lost: expected exit 3, got 1 error: unknown command 'remove' (Did you mean resume?) | parked: expected exit 3, got 1 error: unknown command 'remove' (Did you mean resume?)",
+      "states": [
+        "parked",
+        "pair_lost",
+        "setup_failed",
+        "stalled",
+        "halted",
+        "limit_wait",
+        "running",
+        "starting"
+      ],
+      "ms": 4019
+    },
+    {
+      "id": "live-host",
+      "category": "contract",
+      "status": "FAIL",
+      "reason": "expected exit 3, got 1 error: unknown command 'remove' (Did you mean resume?)",
+      "states": [
+        "canceled",
+        "running",
+        "done"
+      ],
+      "ms": 967
+    },
+    {
+      "id": "sha256",
+      "category": "contract",
+      "status": "FAIL",
+      "reason": "expected exit 0, got 1 error: unknown command 'remove' (Did you mean resume?)",
+      "states": [
+        "done"
+      ],
+      "ms": 771
+    },
+    {
+      "id": "stale-tip",
+      "category": "data-loss",
+      "status": "FAIL",
+      "reason": "expected exit 3, got 1 error: unknown command 'remove' (Did you mean resume?)",
+      "states": [
+        "done",
+        "done"
+      ],
+      "ms": 906
+    },
+    {
+      "id": "literal-oid",
+      "category": "data-loss",
+      "status": "FAIL",
+      "reason": "expected exit 0, got 1 error: unknown command 'remove' (Did you mean resume?)",
+      "states": [
+        "done"
+      ],
+      "ms": 1852
+    },
+    {
+      "id": "extra-ref",
+      "category": "data-loss",
+      "status": "FAIL",
+      "reason": "expected exit 0, got 1 error: unknown command 'remove' (Did you mean resume?)",
+      "states": [
+        "done"
+      ],
+      "ms": 1337
+    },
+    {
+      "id": "dirty",
+      "category": "data-loss",
+      "status": "FAIL",
+      "reason": "expected exit 3, got 1 error: unknown command 'remove' (Did you mean resume?)",
+      "states": [
+        "done",
+        "done",
+        "done"
+      ],
+      "ms": 899
+    },
+    {
+      "id": "wrong-head",
+      "category": "data-loss",
+      "status": "FAIL",
+      "reason": "expected exit 3, got 1 error: unknown command 'remove' (Did you mean resume?)",
+      "states": [
+        "done",
+        "done"
+      ],
+      "ms": 777
+    },
+    {
+      "id": "foreign-index",
+      "category": "data-loss",
+      "status": "FAIL",
+      "reason": "expected exit 3, got 1 error: unknown command 'remove' (Did you mean resume?)",
+      "states": [
+        "done"
+      ],
+      "ms": 852
+    },
+    {
+      "id": "symbolic-branch",
+      "category": "data-loss",
+      "status": "FAIL",
+      "reason": "expected exit 3, got 1 error: unknown command 'remove' (Did you mean resume?)",
+      "states": [
+        "done"
+      ],
+      "ms": 1015
+    },
+    {
+      "id": "missing-branch",
+      "category": "data-loss",
+      "status": "FAIL",
+      "reason": "expected exit 3, got 1 error: unknown command 'remove' (Did you mean resume?)",
+      "states": [
+        "done",
+        "done",
+        "done"
+      ],
+      "ms": 846
+    },
+    {
+      "id": "locked-tree",
+      "category": "data-loss",
+      "status": "FAIL",
+      "reason": "expected exit 3, got 1 error: unknown command 'remove' (Did you mean resume?)",
+      "states": [
+        "done"
+      ],
+      "ms": 893
+    },
+    {
+      "id": "lock-window",
+      "category": "data-loss",
+      "status": "FAIL",
+      "reason": "expected exit 0, got 1 error: unknown command 'remove' (Did you mean resume?)",
+      "states": [
+        "done"
+      ],
+      "ms": 1125
+    },
+    {
+      "id": "tip-race",
+      "category": "data-loss",
+      "status": "FAIL",
+      "reason": "expected exit 3, got 1 error: unknown command 'remove' (Did you mean resume?)",
+      "states": [
+        "done"
+      ],
+      "ms": 850
+    },
+    {
+      "id": "restart-grace",
+      "category": "data-loss",
+      "status": "FAIL",
+      "reason": "expected exit 3, got 1 error: unknown command 'remove' (Did you mean resume?)",
+      "states": [
+        "running",
+        "canceled"
+      ],
+      "ms": 909
+    },
+    {
+      "id": "git-veto",
+      "category": "recovery",
+      "status": "FAIL",
+      "reason": "expected exit 3, got 1 error: unknown command 'remove' (Did you mean resume?)",
+      "states": [
+        "done"
+      ],
+      "ms": 1043
+    },
+    {
+      "id": "partial",
+      "category": "recovery",
+      "status": "FAIL",
+      "reason": "expected exit 0, got 1 error: unknown command 'remove' (Did you mean resume?)",
+      "states": [
+        "done",
+        "done"
+      ],
+      "ms": 820
+    },
+    {
+      "id": "lock-debris",
+      "category": "recovery",
+      "status": "FAIL",
+      "reason": "expected exit 3, got 1 error: unknown command 'remove' (Did you mean resume?)",
+      "states": [
+        "done"
+      ],
+      "ms": 758
+    },
+    {
+      "id": "old-git",
+      "category": "recovery",
+      "status": "FAIL",
+      "reason": "expected exit 3, got 1 error: unknown command 'remove' (Did you mean resume?)",
+      "states": [
+        "done"
+      ],
+      "ms": 929
+    },
+    {
+      "id": "late-failure",
+      "category": "recovery",
+      "status": "FAIL",
+      "reason": "worktree was not removed: error: unknown command 'remove' (Did you mean resume?)",
+      "states": [
+        "done"
+      ],
+      "ms": 866
+    },
+    {
+      "id": "git-missing",
+      "category": "recovery",
+      "status": "FAIL",
+      "reason": "expected exit 0, got 1 error: unknown command 'remove' (Did you mean resume?)",
+      "states": [
+        "done"
+      ],
+      "ms": 1168
+    },
+    {
+      "id": "same-name",
+      "category": "scope",
+      "status": "FAIL",
+      "reason": "expected exit 0, got 1 error: unknown command 'remove' (Did you mean resume?)",
+      "states": [
+        "done",
+        "done"
+      ],
+      "ms": 900
+    },
+    {
+      "id": "git-env",
+      "category": "scope",
+      "status": "FAIL",
+      "reason": "expected exit 0, got 1 error: unknown command 'remove' (Did you mean resume?)",
+      "states": [
+        "done"
+      ],
+      "ms": 1191
+    },
+    {
+      "id": "packed-names",
+      "category": "scope",
+      "status": "FAIL",
+      "reason": "expected exit 0, got 1 error: unknown command 'remove' (Did you mean resume?)",
+      "states": [
+        "done"
+      ],
+      "ms": 779
+    },
+    {
+      "id": "linked-root",
+      "category": "scope",
+      "status": "FAIL",
+      "reason": "expected exit 0, got 1 error: unknown command 'remove' (Did you mean resume?)",
+      "states": [
+        "done"
+      ],
+      "ms": 678
+    }
+  ]
+}

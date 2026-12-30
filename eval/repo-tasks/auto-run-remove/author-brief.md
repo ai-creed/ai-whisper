@@ -1,6 +1,6 @@
-# Brief given to the blind author
+# Brief given to both blind authors
 
-Sent as is, with local paths replaced. Give a second author the same text.
+Sent as is, with local paths replaced. Codex also got one paragraph saying where git 2.56.1 was and that it could run it.
 
 ---
 
