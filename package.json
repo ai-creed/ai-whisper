@@ -8,6 +8,7 @@
 		"test": "vitest run",
 		"eval": "tsx eval/runner/cli.ts",
 		"eval:dry-run": "tsx eval/runner/cli.ts dry-run",
+		"eval:sdd": "tsx eval/runner/sdd/cli.ts",
 		"test:watch": "vitest",
 		"e2e:codex-events": "node scripts/codex-events-e2e.mjs",
 		"smoke:bundle": "node scripts/bundle-selfcontained-smoke.mjs",

@@ -147,6 +147,36 @@ The primary success rate always uses the fixed `scheduled_per_arm` denominator. 
 - Two trials per task per arm is directional evidence, not statistical proof.
 - Agents inherit the operator's claude/codex user configuration (global instructions, plugins, MCP servers, memory); sessions are not clean-room isolated. The runner only scrubs the agent environment it controls: npm/pnpm script variables (`npm_*`), `INIT_CWD`, `PWD`, `OLDPWD` and any `PATH` entries inside this repository are removed before an agent session starts.
 
+## Single-vendor SDD runs
+
+A second runner in the same kit measures the whole spec-driven-development workflow with one vendor in both seats, on old commits of this repository. Design: `docs/superpowers/specs/2026-12-30-single-vendor-sdd-eval-design.md`. Tasks are in `eval/repo-tasks/<slug>/`; it does not use the 15 tasks, the evaluator or the manifest above.
+
+It runs only on Linux, as root, in a container you can throw away: every agent session gets its own mount, process and network namespace and an unprivileged user (`whisper-eval`, created on first use). It needs Node 22, pnpm 10, `python3` or `ip`, and a git 2.46 or later, given with `--git-dir`.
+
+```bash
+pnpm eval:sdd preflight --git-dir <dir> --arm claude-only
+pnpm eval:sdd verify-task --git-dir <dir> --task auto-run-remove
+pnpm eval:sdd baseline --git-dir <dir> --task auto-run-remove
+pnpm eval:sdd dry-run --git-dir <dir>
+pnpm eval:sdd init --git-dir <dir> --campaign <id> --task auto-run-remove --purpose pilot --trials 2 \
+  --seat claude-only.builder=<model id> --seat claude-only.reviewer=<model id>
+pnpm eval:sdd run --git-dir <dir> --campaign <id> --claude-token-file <file>
+pnpm eval:sdd status --campaign <id>
+```
+
+- **`preflight`** checks from inside the sandbox that the model API answers, that GitHub and npm do not, with or without the proxy, and that this repository and any trace of the finished feature are out of sight. `run` repeats it before every start.
+- **`verify-task`** grades the builds that already exist and compares them with `knownBuilds` in `task.json`. No agent runs.
+- **`baseline`** runs the base commit's own tests twice there and once on the finished build. Pilot and scored runs need it: a build is held to the tests that pass all three times. It is stored per machine under `--run-root`.
+- **`dry-run`** takes both arms through every phase with fake agents. The fakes install the two finished builds, so the scores must be 32 and 33 of 33. No API use.
+- **`init`** pins the exact model ids, the CLI, Node and git versions, the hidden checks, the skills and the runner. A seat's reasoning effort is optional: `gpt-only.reviewer=<model id>:high`. `run` exits 3 if a pin moved or an input is not committed.
+- **`run`** does the next run in the seeded order, one with `--key <arm>/<trial>`, or all that are left with `--all`. Runs are sequential.
+- **Logins** are files you name on the command line. Codex's `auth.json` is updated in place when Codex renews it. Session homes, which hold the login, are deleted after each session.
+- **An account limit** pauses the run and tries again every 20 minutes for up to 12 hours; the wait is not counted as run time. A session that fails for another reason is resumed twice, then the run is given up without a ledger row and stays pending.
+- **A run is not valid** if a session used a model that is not pinned, or a transcript shows an attempt to get the finished solution. The row is kept with the reasons and the run is repeated.
+- **`purpose`** is `smoke`, `pilot` or `scored`. Only `scored` rows may be compared.
+
+Results go to `eval/results/<campaign>/`: `campaign.json`, `ledger.jsonl` and the ignored `runs/`, which holds logs and transcripts. Grading runs in the sandbox without any network. Each run leaves its finished project under `--run-root`, about 400 MB; delete it when you no longer want to look at it. If the runner itself is killed, also delete that run's `homes/` folder there, because it can still hold a login.
+
 ## What is committed
 
-`eval/results/<campaign>/manifest.json`, `ledger.jsonl` and `report.md` are committed. `eval/results/*/runs/` (raw run directories) is git-ignored, as is `eval/toolchain/node_modules/`.
+`eval/results/<campaign>/manifest.json` (`campaign.json` for SDD runs), `ledger.jsonl` and `report.md` are committed. `eval/results/*/runs/` (raw run directories) is git-ignored, as is `eval/toolchain/node_modules/`.

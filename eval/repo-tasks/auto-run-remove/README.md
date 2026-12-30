@@ -17,7 +17,7 @@ A run takes about 30 seconds. ERROR and SKIP say nothing about the build; look a
 Two authors, one Claude session and one Codex session, each wrote 30 checks from `spec.md` and the base commit alone, using `author-brief.md`. Neither saw the other's work, the later fixes or the final spec.
 
 - **Claude** (`hidden/claude/`) was told where not to look, and its transcript was audited.
-- **Codex** (`hidden/codex/`) ran as a separate user with this repository hidden and only the OpenAI hosts reachable. Its transcript and connection log were audited too.
+- **Codex** (`hidden/codex/`) ran as a separate user with this repository hidden from it. Its proxy refused every host but OpenAI's, but a program that ignored the proxy settings could have reached the web, so this was not a full block. The audit of its transcript found no network use in any of its 49 tool calls.
 
 Each author's `checks.md` and `notes.md` are its own words, before the rulings below.
 

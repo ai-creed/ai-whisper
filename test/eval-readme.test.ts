@@ -9,4 +9,7 @@ describe("eval/README.md", () => {
 			expect(md, s).toContain(s);
 		}
 	});
+	it("documents every single-vendor SDD command", () => {
+		for (const c of ["preflight", "verify-task", "baseline", "dry-run", "init", "run", "status"]) expect(md, c).toContain(`pnpm eval:sdd ${c}`);
+	});
 });

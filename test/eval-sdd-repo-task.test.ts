@@ -19,6 +19,10 @@ describe("repo tasks", () => {
 		expect(loadRepoTask(REMOVE).scored).toBe(true);
 	});
 
+	it("the smoke task loads, is not scored and has no hidden checks", () => {
+		expect(loadRepoTask(join(REMOVE, "../auto-run-json"))).toMatchObject({ scored: false, hiddenSha256: null });
+	});
+
 	it("a changed, added or renamed hidden file is refused", () => {
 		const dir = copy();
 		const before = hashTree(join(dir, "hidden"));

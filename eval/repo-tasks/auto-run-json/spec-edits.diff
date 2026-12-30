@@ -1,0 +1,19 @@
+--- draft
++++ edited
+@@ -3,7 +3,6 @@
+ **Date:** 2026-12-10
+ **Status:** Approved (2026-12-10).
+ **Extends:** `2026-11-29-auto-run-design.md`, `2026-12-03-auto-run-workflow-types-design.md`.
+-**Canonical copy:** `~/.ai-pref-nsync/local-docs/ai-whisper/specs/2026-12-10-auto-run-json-output-design.md`
+ **Repo mirror:** `docs/superpowers/specs/2026-12-10-auto-run-json-output-design.md`
+ 
+ ---
+@@ -12,7 +11,7 @@
+ 
+ `whisper auto-run list` and `whisper auto-run start` print text for a person or a supervising agent to read. A program that drives auto-runs has to parse that text, which breaks whenever a column or a line changes, or read whisper's private run files, which breaks the same way.
+ 
+-The first such program is desmondos, a coding factory that starts an auto-run per issue and follows it from a timer. Its runner design (`desmondos: docs/specs/2026-12-10-runner-design.md`) is built against the output defined here. This design gives both commands a `--json` flag with a stable, documented shape.
++The first such program is desmondos, a coding factory that starts an auto-run per issue and follows it from a timer. It is built against the output defined here. This design gives both commands a `--json` flag with a stable, documented shape.
+ 
+ ## Goals
+ 

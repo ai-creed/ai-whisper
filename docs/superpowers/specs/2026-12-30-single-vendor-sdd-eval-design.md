@@ -155,9 +155,12 @@ Checked on 2026-12-30 in a container: `f54e16f` and `a32ec05` install, build, ty
 ## Changes to the kit
 
 - `eval/repo-tasks/<slug>/`: base commit, edited spec and its diff, hidden checks, limits.
-- `eval/runner/arms/single-sdd.ts`: the phase driver, with one small adapter each for `claude -p` and `codex exec`, both of which must resume a session by id.
-- A workspace builder that exports a base commit, and a black-box grader.
-- Ledger rows gain the arm names, per-phase rounds and findings, and the two snapshot scores.
+- `eval/runner/arms/single-sdd.ts`: the phase driver. `eval/runner/sdd/`: everything else, including one small adapter each for `claude -p` and `codex exec`, the workspace builder, the sandbox and the black-box grader.
+- A separate command, `pnpm eval:sdd`, with its own campaign file and ledger row (arm names, per-phase rounds and findings, the two snapshot scores). The older kit's manifest assumes its 15 tasks and an evaluator.
+- Product change without a change in behavior: the text of a fix request moved from `workflow-control.ts` to `composeFixRequest` in the workflow registry, so the runner imports it too.
+- **Sandbox:** each session runs in its own mount, process and network namespaces as an unprivileged user. It has loopback only; the model API is reached through a proxy socket that refuses every other host.
+- A session that breaks for a technical reason is resumed twice; after that the run is given up and repeated, with no ledger row **(my call)**.
+- An account limit pauses the run, and the wait does not count toward its time limit **(my call)**.
 
 ## Acceptance criteria
 

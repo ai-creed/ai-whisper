@@ -1,0 +1,10 @@
+{
+	"slug": "auto-run-json",
+	"baseCommit": "1a640588c81d10b4e54611394407516780394d08",
+	"specPath": "docs/superpowers/specs/2026-12-10-auto-run-json-output-design.md",
+	"planDate": "2026-12-10",
+	"scored": false,
+	"limits": { "runSeconds": 21600, "sessionSeconds": 14400 },
+	"hiddenSha256": null,
+	"knownBuilds": []
+}
