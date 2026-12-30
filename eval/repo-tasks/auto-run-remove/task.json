@@ -1,0 +1,14 @@
+{
+	"slug": "auto-run-remove",
+	"baseCommit": "f54e16f31cf40e652d898bff68f1d4b5d95e0c52",
+	"specPath": "docs/superpowers/specs/2026-12-21-auto-run-remove-design.md",
+	"planDate": "2026-12-21",
+	"scored": true,
+	"limits": { "runSeconds": 43200, "sessionSeconds": 28800 },
+	"hiddenSha256": "896c81ff22bfa536d6149738ae9006f738c0f11f92ce576352cfdd2956f9c68b",
+	"knownBuilds": [
+		{ "name": "base", "commit": "f54e16f31cf40e652d898bff68f1d4b5d95e0c52", "requirementsPassed": 0 },
+		{ "name": "first complete build", "commit": "2ec81d01f383c129076b4a52d68f877404a1e5e6", "requirementsPassed": 32 },
+		{ "name": "merged", "commit": "3e04806487779e1286ad279c30be4feda92bc7f0", "requirementsPassed": 33 }
+	]
+}

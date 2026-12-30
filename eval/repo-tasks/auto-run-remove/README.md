@@ -4,7 +4,7 @@ Design: `docs/superpowers/specs/2026-12-30-single-vendor-sdd-eval-design.md`.
 
 - **Base commit:** `f54e16f` (v0.24.0)
 - **Input:** `spec.md`, the first committed draft (`49805d4`) with the edits in `spec-edits.diff`. In the workspace it goes to `docs/superpowers/specs/2026-12-21-auto-run-remove-design.md`.
-- **Hidden checks:** `hidden/`, 60 checks that score 33 requirements. **Status: waiting for operator approval, not pinned.**
+- **Hidden checks:** `hidden/`, 60 checks that score 33 requirements. **Status: approved by the operator and locked (2026-12-30).** `task.json` holds the hash; the runner refuses a set that does not match it.
 
 ```bash
 node hidden/run-all.mjs --cli <build>/packages/cli/dist/bin/whisper.js --git-dir <folder with git 2.46+> --json out.json
