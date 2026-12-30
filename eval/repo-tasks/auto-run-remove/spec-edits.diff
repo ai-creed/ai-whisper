@@ -1,0 +1,28 @@
+--- draft
++++ edited
+@@ -3,7 +3,6 @@
+ **Date:** 2026-12-21
+ **Status:** Approved by the operator for an auto-run (2026-12-21). Calls marked **(my call)** were made by the author and were not discussed.
+ **Extends:** `2026-11-29-auto-run-design.md`, `2026-12-10-auto-run-json-output-design.md`.
+-**Canonical copy:** `~/.ai-pref-nsync/local-docs/ai-whisper/specs/2026-12-21-auto-run-remove-design.md`
+ **Repo mirror:** `docs/superpowers/specs/2026-12-21-auto-run-remove-design.md`
+ 
+ ---
+@@ -12,7 +11,7 @@
+ 
+ A finished auto-run leaves three things behind: its git worktree, its local branch and whisper's record of the run. `whisper auto-run stop` keeps all three on purpose. Nothing removes them, so they pile up, and whoever deletes the worktree with plain git leaves a record in `whisper auto-run list` that points at a folder that is gone.
+ 
+-desmondos, the coding factory that starts one auto-run per issue, calls `whisper auto-run remove <run> --expect-head <sha> --json` after it merges a run's pull request. The command does not exist, so every merged run is reported as "left to clean up" and is removed by hand. The contract desmondos was built and tested against is fixed in `desmondos: docs/specs/2026-12-13-gate-and-merge-design.md` ("Needed from ai-whisper"). This design implements that contract. Where this document and that section differ, that section wins and the difference is a defect of this document.
++desmondos, the coding factory that starts one auto-run per issue, calls `whisper auto-run remove <run> --expect-head <sha> --json` after it merges a run's pull request. The command does not exist, so every merged run is reported as "left to clean up" and is removed by hand. This document states the whole contract desmondos was built and tested against.
+ 
+ The command must never delete work. A caller names the commit it believes the branch is at; the command removes the run only while the worktree is clean, on the run's branch, and the branch is at exactly that commit, and it holds both locked while it checks and removes.
+ 
+@@ -117,7 +116,7 @@
+ 
+ | # | Decision | Options | Choice | Reason |
+ | --- | --- | --- | --- | --- |
+-| 1 | The shape of the command | As desmondos calls it; something else | As desmondos calls it | The caller is built and tested against it; that spec names this repo as the place the shape is decided, and nothing argues for another |
++| 1 | The shape of the command | As desmondos calls it; something else | As desmondos calls it | The caller is built and tested against it, and nothing argues for another |
+ | 2 | Is `--expect-head` required | Required; optional, defaulting to the branch's current head | Required (my call) | An optional one makes the unsafe form the short form. A person can pass the head in one substitution |
+ | 3 | What "the record" is | The whole run folder; only `run.json`; a `removed` mark | The whole folder (my call) | The run must leave `list`; logs of a removed run have no reader, and a mark would need every reader to learn it |
+ | 4 | A run whose host is alive | Refuse; stop it and go on | Refuse (my call) | Removing is not stopping; a live host means the run is not over |

@@ -1,7 +1,7 @@
 # Single-Vendor SDD Eval Run — Design
 
 **Date:** 2026-12-30
-**Status:** Draft, waiting for operator approval. The operator decided the first campaign's scope, the model tiers and the end of the `ai-ezio` tasks on 2026-12-30. Calls marked **(my call)** were made by the author and not discussed.
+**Status:** Approved by the operator (2026-12-30). Calls marked **(my call)** were made by the author and not discussed.
 **Extends:** `2026-08-10-pair-vs-solo-eval-kit-design.md`. This run replaces that kit's arms A and B and its 15 small tasks as the baseline for the cross-vendor claim.
 
 ## Goal
