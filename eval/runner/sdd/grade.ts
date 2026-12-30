@@ -45,7 +45,7 @@ export function scoreRequirements(report: HiddenReport): RequirementScore {
 	};
 }
 
-/** Retries of an earlier test that failed. One base test fails on about half of all timestamps, so two or three are not enough. */
+/** Retries of an earlier test that failed. One base test fails about half its attempts on any code, so the test config's own two retries still leave a failure in about one suite run of eight. */
 const RETRIES = 9;
 
 export class Grader {
