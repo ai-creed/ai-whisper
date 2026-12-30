@@ -850,6 +850,32 @@ export function renderTemplate(
 	);
 }
 
+const GENERIC_FIX_DIRECTIVE =
+	"Apply the following reviewer findings now. This is an autonomous workflow — no human will respond. Make the changes yourself and hand back the corrected deliverable; never ask for confirmation, permission, or clarification. End your handback with a 1-2 sentence summary of what you changed; your reply must be at least two sentences, well over 100 characters — never hand back only a single word.\n\nFindings:\n";
+
+/**
+ * The request that sends reviewer findings back to the implementer.
+ *
+ * A phase that opts in (`repeatUntilComplete` or `renderFixTemplateOnFindings`)
+ * and has a fix template gets that template, rendered, with the findings
+ * appended. Ralph's carries the anti-amnesia instructions, bugfix's points at
+ * the diagnosis or the commit range. Every other phase, SDD's spec-refining and
+ * plan-writing among them, gets the findings wrapped in an imperative directive,
+ * so the implementer applies them instead of replying with a clarification
+ * question (which the orchestrator would correctly, but uselessly, escalate as
+ * non-delivery).
+ */
+export function composeFixRequest(
+	phase: PhaseConfig,
+	findingsText: string,
+	templateValues: () => Record<string, string>,
+): string {
+	if ((phase.repeatUntilComplete || phase.renderFixTemplateOnFindings) && phase.stepTemplates.fix) {
+		return `${renderTemplate(phase.stepTemplates.fix, templateValues())}\n\nReviewer findings:\n${findingsText}`;
+	}
+	return GENERIC_FIX_DIRECTIVE + findingsText;
+}
+
 /**
  * Whether a phase's templates consume a commit range — i.e. a resumed phase
  * with a recorded base must keep {commitRange} live (spec §3). True for

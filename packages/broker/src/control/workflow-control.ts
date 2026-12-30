@@ -57,6 +57,7 @@ import { upsertRelayTurnState } from "../storage/repositories/relay-turn-state-r
 import {
 	getWorkflowDefinition,
 	listWorkflowTypes,
+	composeFixRequest,
 	renderTemplate,
 	derivePlanPath,
 	ralphRunDir,
@@ -1019,20 +1020,7 @@ export function createWorkflowControl(deps: WorkflowControlDeps) {
 			} else if (normalized.verdict === "findings") {
 				const findingsText =
 					input.followUpMessage ?? "Address the reviewer's findings.";
-				let fixRequestText: string;
-				if (
-					(phase.repeatUntilComplete || phase.renderFixTemplateOnFindings) &&
-					phase.stepTemplates.fix
-				) {
-					// Phase-specific fix step. For ralph this carries the anti-amnesia
-					// instructions (LEARNINGS.md / PROGRESS.md / item marker) rendered
-					// with ralphDir; for complex-bug-fixing it carries the bugfix
-					// placeholders ({diagnosisPath}/{postmortemPath}/{commitRange}) so a
-					// diagnosis loop points at the artifact and a fix loop at the commit
-					// range. The reviewer findings are appended. The generic prompt below
-					// lacks all of that. The SDD code-review phase sets renderFixTemplateOnFindings;
-					// SDD's spec-refining and plan-writing phases set neither flag, so they
-					// fall through.
+				const fixRequestText = composeFixRequest(phase, findingsText, () => {
 					const ctx = workflow.workflowContext as { commitRange?: string; baseBeforeExecution?: string };
 					const collab = getCollab(db, workflow.collabId);
 					const ralphDir = collab
@@ -1041,7 +1029,7 @@ export function createWorkflowControl(deps: WorkflowControlDeps) {
 					const bf = collab
 						? bugfixPaths(collab.workspaceRoot, workflow.workflowId)
 						: { bugfixDir: "", diagnosisPath: "", postmortemPath: "" };
-					const fixTmpl = renderTemplate(phase.stepTemplates.fix, {
+					return {
 						specPath: workflow.specPath,
 						planPath: safeDerivePlanPath(
 							workflow.specPath,
@@ -1059,17 +1047,8 @@ export function createWorkflowControl(deps: WorkflowControlDeps) {
 							workflow.specPath,
 							workflow.createdAt,
 						),
-					});
-					fixRequestText = `${fixTmpl}\n\nReviewer findings:\n${findingsText}`;
-				} else {
-					// Wrap the raw reviewer findings in an imperative directive so
-					// the implementer applies them instead of replying with a
-					// clarification question (which the orchestrator would
-					// correctly, but uselessly, escalate as non-delivery).
-					fixRequestText =
-						"Apply the following reviewer findings now. This is an autonomous workflow — no human will respond. Make the changes yourself and hand back the corrected deliverable; never ask for confirmation, permission, or clarification. End your handback with a 1-2 sentence summary of what you changed; your reply must be at least two sentences, well over 100 characters — never hand back only a single word.\n\nFindings:\n" +
-						findingsText;
-				}
+					};
+				});
 				nextHandoffId = createContinuationHandoff({
 					workflow,
 					chain,
