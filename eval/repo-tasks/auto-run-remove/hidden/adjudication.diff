@@ -1,0 +1,47 @@
+--- as-written
++++ adjudicated
+@@ -242,7 +242,7 @@
+ 	},
+ 	{
+ 		id: "uncommitted-work-kept", class: "data-loss", needsModernGit: true,
+-		title: "modified, staged and untracked files are refused with git's own message; the branch is not locked afterwards",
++		title: "modified, staged and untracked files are refused; the branch is not locked afterwards",
+ 		async run(ctx) {
+ 			const repo = ctx.makeRepo();
+ 			const cases = [
+@@ -259,7 +259,6 @@
+ 				expectRefusal(r, what);
+ 				expectKept(run, what);
+ 				expect(existsSync(at) && readFileSync(at, "utf8") === "work in progress\n", `${what}: the work was lost`);
+-				expect(/modified or untracked files/.test(r.stderr), `${what}: the reason is not git's own message: ${JSON.stringify(r.stderr.trim())}`);
+ 				expectNoLocks(run, what);
+ 				const commit = ctx.tryGit(run.worktree, "commit", "-q", "--allow-empty", "-m", "after the refusal");
+ 				expect(commit.code === 0, `${what}: the branch is still locked after the refusal: ${commit.stderr.trim()}`);
+@@ -423,7 +422,10 @@
+ 			sub.head = ctx.git(sub.worktree, "rev-parse", "HEAD");
+ 			setup(ctx.git(sub.worktree, "status", "--porcelain") === "", "the worktree with the submodule must be clean");
+ 			for (const [what, run] of [["locked worktree", locked], ["worktree with a submodule", sub]]) {
+-				expectRefusal(await ctx.remove(run), what);
++				const r = await ctx.remove(run);
++				// Adjudicated: the draft makes git's refusal exit 3, the final spec exit 1. Only the outcome counts.
++				if (run === sub) expect(r.code === 1 || r.code === 3, `${what}: expected exit 1 or 3, got ${describe(r)}`);
++				else expectRefusal(r, what);
+ 				expectKept(run, what);
+ 				expectNoLocks(run, what);
+ 			}
+@@ -530,6 +532,15 @@
+ 			setup(!existsSync(path.join(folderGone.common, "refs/heads", folderGone.branch)), "the branch must be in packed-refs only");
+ 			for (const [what, run] of [["worktree gone, packed branch", folderGone], ["both gone", bothGone]]) {
+ 				const r = await ctx.remove(run, ["--json"]);
++				// Adjudicated: the final spec refuses a folder deleted by hand until `git worktree prune`; the draft removes.
++				if (run === folderGone && r.code === 3) {
++					expectRefusal(r, what);
++					expectKept(run, what, { worktree: false });
++					ctx.git(repo, "worktree", "prune");
++					expectSuccess(await ctx.remove(run, ["--json"]), `${what}, after git worktree prune`);
++					expectGone(run, what);
++					continue;
++				}
+ 				expectSuccess(r, what);
+ 				expectGone(run, what);
+ 				expect(r.stderr === "", `${what}: stderr is not empty on success: ${JSON.stringify(r.stderr.slice(0, 200))}`);

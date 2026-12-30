@@ -28,6 +28,7 @@ export default tseslint.config(
 			// toolchain dir is an npm install; results hold generated artifacts.
 			// The runner itself (eval/runner/**) IS linted.
 			"eval/tasks/**",
+			"eval/repo-tasks/**",
 			"eval/toolchain/**",
 			"eval/results/**",
 		],
