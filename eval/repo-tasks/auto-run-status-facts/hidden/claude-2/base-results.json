@@ -1,0 +1,102 @@
+[
+  {
+    "id": "activity-out-of-order",
+    "status": "FAIL",
+    "reason": "lastEntryAt when an older record of claude was written after the newest one: expected \"2026-12-31T19:27:15.294Z\", got undefined"
+  },
+  {
+    "id": "activity-older-file",
+    "status": "FAIL",
+    "reason": "lastEntryAt when the newest entry is not in the transcript that changed last: expected \"2026-12-31T19:25:15.303Z\", got undefined"
+  },
+  {
+    "id": "subagent-other-folder",
+    "status": "FAIL",
+    "reason": "lastEntryAt while a subagent of a session in another project folder writes: expected \"2026-12-31T19:29:15.319Z\", got undefined"
+  },
+  {
+    "id": "list-subagent-scale",
+    "status": "FAIL",
+    "reason": "lastEntryAt at the end of a 24 MB subagent transcript: expected \"2026-12-31T19:28:16.189Z\", got undefined"
+  },
+  {
+    "id": "turn-while-stuck",
+    "status": "FAIL",
+    "reason": "lost: turn is undefined, but its handoff is still accepted and its workflow neither done nor canceled"
+  },
+  {
+    "id": "progress-crlf-plan",
+    "status": "FAIL",
+    "reason": "progress is undefined"
+  },
+  {
+    "id": "progress-prepared-folder",
+    "status": "FAIL",
+    "reason": "progress is undefined although the worktree has one ledger"
+  },
+  {
+    "id": "show-reopened-session",
+    "status": "FAIL",
+    "reason": "show  exited 1: error: unknown command 'show'"
+  },
+  {
+    "id": "show-workflow-row-gone",
+    "status": "FAIL",
+    "reason": "show  exited 1: error: unknown command 'show'"
+  },
+  {
+    "id": "last-messages-far-back",
+    "status": "FAIL",
+    "reason": "show  exited 1: error: unknown command 'show'"
+  },
+  {
+    "id": "page-large-whole",
+    "status": "FAIL",
+    "reason": "show  exited 1: error: unknown command 'show'"
+  },
+  {
+    "id": "cursor-outlives-originals",
+    "status": "FAIL",
+    "reason": "show  exited 1: error: unknown command 'show'"
+  },
+  {
+    "id": "cursor-late-entries",
+    "status": "FAIL",
+    "reason": "show  exited 1: error: unknown command 'show'"
+  },
+  {
+    "id": "history-restart-twice",
+    "status": "FAIL",
+    "reason": "show  exited 1: error: unknown command 'show'"
+  },
+  {
+    "id": "waiters-start-together",
+    "status": "FAIL",
+    "reason": "supervisor is undefined although 10 of 10 waits that began at the same moment are still alive (term-0, term-1, term-2, term-3, term-4, term-5, term-6, term-7, term-8, term-9)"
+  },
+  {
+    "id": "ended-while-waited",
+    "status": "FAIL",
+    "reason": "supervisor of isdone is undefined although a wait is running"
+  },
+  {
+    "id": "supervisor-parked-and-busy",
+    "status": "FAIL",
+    "reason": "supervisor of held is undefined although a wait is running"
+  },
+  {
+    "id": "wait-hangup",
+    "status": "FAIL",
+    "reason": "supervisor of tab is undefined although a wait is running"
+  },
+  {
+    "id": "wait-disk-full",
+    "status": "FAIL",
+    "reason": "supervisor of full is undefined although a wait is running"
+  },
+  {
+    "id": "remove-under-wait",
+    "status": "FAIL",
+    "reason": "supervisor of leaving is undefined although a wait is running"
+  }
+]
