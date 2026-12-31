@@ -35,8 +35,8 @@
 		{
 			"arm": "gpt-only",
 			"trial": 1,
-			"status": "pending",
-			"attempts": 0
+			"status": "running",
+			"attempts": 1
 		}
 	]
 }
