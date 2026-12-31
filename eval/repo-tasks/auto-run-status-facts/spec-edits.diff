@@ -1,0 +1,71 @@
+--- draft
++++ edited
+@@ -3,9 +3,8 @@
+ **Date:** 2026-12-25
+ **Status:** Approved by the operator (2026-12-25) after a design conversation. Calls marked **(my call)** were made by the author; the operator saw most of them in the closing summary but did not choose them.
+ **Extends:** `2026-11-29-auto-run-design.md`, `2026-12-10-auto-run-json-output-design.md`.
+-**Canonical copy:** `~/.ai-pref-nsync/local-docs/ai-whisper/specs/2026-12-25-auto-run-status-facts-design.md`
+ **Repo mirror:** `docs/superpowers/specs/2026-12-25-auto-run-status-facts-design.md`
+-**Consumer:** a runs board in the Phingoo desktop app. Its spec is separate and comes after this one. Its approved mockup is `docs/design-specs/2026-12-25-auto-runs-board-prototype.html` in the phingoo repo.
++**Consumer:** a runs board in the Phingoo desktop app. Its spec is separate and comes after this one.
+ 
+ ---
+ 
+@@ -31,7 +30,7 @@
+ - A streaming interface for an agent's session. whisper publishes the path of the session log; a consumer reads the file.
+ - A count of runs that ended and were removed. `auto-run remove` deletes a run's record, so whisper cannot count them; the consumer keeps its own archive.
+ - A summary of a run written by a model.
+-- Changes to the supervisor skill `ai-whisper-auto-run` or to any workflow skill, other than the two additions to the plan-execution ledger reference in section 4 and the `--since 7d` instruction in section 1b. How a supervisor judges, resumes or parks a run does not change.
++- Changes to any bundled skill under `packages/cli/skills/`. How a supervisor judges, resumes or parks a run does not change.
+ 
+ ## Anti-goals
+ 
+@@ -91,15 +90,6 @@
+ - The JSON top-level object gains `"filter": { "live": <boolean>, "since": "<window as given, or all>" }` after `schemaVersion`, so a consumer can see what was applied **(my call)**.
+ - Order stays newest first.
+ 
+-### 1b. The supervisor skill asks for the last 7 days
+-
+-The supervisor skill `ai-whisper-auto-run` (in `packages/cli/skills/`) tells a supervising session to run `whisper auto-run list` in three places today: `SKILL.md`, `references/reconcile.md` and `references/restarts-and-limits.md`. A session that reads the full list spends most of what it reads on runs that ended weeks ago.
+-
+-- Every instruction in that skill to list runs becomes `whisper auto-run list --since 7d`, written out with the flag, in whichever output form the instruction uses (operator's choice). The flag is explicit so the instruction holds even where a default differs.
+-- The skill says in one sentence why: older ended runs are not the session's concern, and a live run always shows however old it is, so a run parked ten days ago is still listed.
+-- The skill's `version` is bumped, and its evals are updated where they quote the command or its output. Nothing else in the skill changes.
+-- desmondos is not a supervisor session and keeps calling `list --json` with no flags.
+-
+ ### 2. New command `whisper auto-run show <run> --json`
+ 
+ `<run>` is a run id or name. Prints one object and exits 0. `--pretty` works as on the other commands. Without `--json` it prints the same facts as readable text **(my call)**; that text is not a contract.
+@@ -223,8 +213,6 @@
+ - A missing ledger, a first line that names no plan, a missing plan file, an unreadable file or a `done` greater than `total` gives `progress: null`. Reading never throws.
+ - When several ledgers exist, the one whose folder was modified last is used **(my call)**.
+ 
+-The ledger reference gains two things: a row defining the `Task <N>: base <sha>` line, as `SKILL.md` already describes it, and a sentence saying that `whisper auto-run list` reads these two line types, so a later edit of the format knows it has a second reader. Nothing else in the skill changes. Because a bundled skill's file changes, the skill's `version` is bumped.
+-
+ ### 5. Who started a run and who waits on it
+ 
+ - `auto-run start` stores the origin in the run record as `startedBy`.
+@@ -265,7 +253,6 @@
+ | 13 | What counts as an agent being active | main-session entries only; entries plus subagent transcript records | Entries plus subagent records **(my call)** | Plan execution works through subagents. Counting entries alone would mark a healthy run quiet most of the time, which is the false signal this spec exists to remove. |
+ | 14 | Cutting the list down | one `--live` flag; `--live` and a time window | Both flags (operator's choice) | `--live` is the board's set. The window is for a person reading the list. |
+ | 15 | Default window | none; 7 days for text and JSON; 7 days for text, all for JSON | 7 days for text, all for JSON (operator's choice) | Applying it to JSON too would silently hide runs from desmondos, which reads the full list with no flags. |
+-| 16 | How supervisor sessions avoid the full list | rely on the text default; the skill names `--since 7d` explicitly | The skill names the flag (operator's choice) | A supervisor should never read the whole history, whichever output form it uses. |
+ | 12 | Fixing the stall rule here | fix it now; leave it and add `quiet` | Leave it **(my call)** | It changes what `wait` returns to every supervisor. It deserves its own decision. |
+ 
+ ## Acceptance criteria
+@@ -296,7 +283,6 @@
+ 24. A turn's `id` is the same on two calls made before and after further entries are written to the run.
+ 25. `auto-run remove` on an ended run still deletes the run folder, waiter records included.
+ 26. `docs/auto-run-json-contract.md` documents every field and command above, and `CHANGELOG.md` has an entry.
+-27. The `ai-whisper-plan-execution` skill's ledger reference defines the `Task <N>: base <sha>` line and names `whisper auto-run list` as a reader, nothing else in the skill differs, and its `version` is bumped.
+ 28. Tests leave no files behind outside the test run's temporary root.
+ 29. An agent process started by the run's host does not have `AI_WHISPER_ORIGIN` in its environment.
+ 30. `list --live` prints every live run, and an ended run only while its worktree directory exists, whatever its age.
+@@ -304,7 +290,6 @@
+ 32. Text `list` with no flags behaves as `--since 7d` and, when it hides runs, ends with a line giving their number and naming `--since all`. `list --json` with no flags prints every run, as before this change.
+ 33. With both flags, an ended run is printed only when it passes both tests.
+ 34. `list --json` prints `filter` after `schemaVersion`, holding the values applied.
+-35. Every instruction to list runs in the `ai-whisper-auto-run` skill reads `whisper auto-run list --since 7d`; no bare `whisper auto-run list` instruction remains in its `SKILL.md` or references; its `version` is bumped; `shakespii lint` and `shakespii test` pass on the skill directory.
+ 36. A run parked more than 7 days ago appears in `list --since 7d`.
+ 
+ ## Verification

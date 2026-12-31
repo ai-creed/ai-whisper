@@ -23,8 +23,8 @@ Few and hard, taken from this repository: an old commit is the starting point an
 | Slug | Base commit | Spec version given to the agent | What was really built | Role |
 |---|---|---|---|---|
 | `auto-run-json` | `1a64058` | `d8fe39c` | 5 source files, +171/-51 | Smoke test of the runner; never scored |
-| `auto-run-remove` | `f54e16f` (v0.24.0) | `49805d4` | 5 source files, +935 | Scored, first |
-| `auto-run-status-facts` | `a32ec05` | `33f289c` | 29 source files, +2477/-154 | Second campaign, not part of this one |
+| `auto-run-remove` | `f54e16f` (v0.24.0) | `49805d4` | 5 source files, +935 | Pilots only (see Headroom) |
+| `auto-run-status-facts` | `a32ec05` | `33f289c` | 29 source files, +2477/-154 | Scored, first campaign |
 
 Why these two:
 
@@ -41,7 +41,7 @@ Commits before v0.20.0 (2026-12-07) cannot be used: they need the `ai-ezio` chec
 Only edits that make the spec self-contained, recorded as a diff beside the task:
 
 - Remove the "canonical copy" line and pointers to other repositories. In particular, `auto-run-remove` says a document in the `desmondos` repository wins over this one; an agent that cannot read it may stop.
-- For `auto-run-status-facts`, drop the criteria about the bundled skills (27 and 35 in the first draft). The installed plan-execution skill already contains the result of one of them.
+- For `auto-run-status-facts`, drop everything about the bundled skills: section 1b, the ledger-reference paragraph in section 4, decision 16, and criteria 27 and 35 of the first draft. The installed plan-execution skill already contains the result of one of them. The other numbers are kept.
 
 ## The run
 
@@ -114,7 +114,7 @@ Per run:
 
 ### Writing the hidden checks
 
-- Written before any run by two authors, one Claude session and one Codex session. Each sees only the draft spec and the base commit, and writes 20 to 30 checks. With one author, that vendor's blind spots would favor its own arm.
+- Written before any run by two authors, one Claude session and one Codex session. Each sees only the draft spec and the base commit, and writes 20 to 30 checks (30 to 40 for the wider `auto-run-status-facts`). With one author, that vendor's blind spots would favor its own arm.
 - The score counts requirements. Checks from either author that test the same rule form one requirement, which passes only if all of them pass.
 - Checks that rest on the draft's general rules rather than its literal steps count in the main score (operator decision, 2026-12-30).
 - **They are not written from this repository's later fix commits or spec revisions.** Those runs used ai-whisper with a Claude and Codex pair, so checks copied from them would favor the pair.
@@ -142,9 +142,9 @@ A check that fails on the merged version is either wrong or has found a real bug
 5. Five scored `gpt-only` runs on `auto-run-remove`.
 6. The same for `claude-only` when usage allows: one real `auto-run-json` run, two pilots, the operator decision, five scored runs. The first campaign ends here, with 10 scored runs.
 
-`auto-run-status-facts` is a second campaign with its own go-ahead. Its hidden checks are written only then.
+**Change of task (operator decision, 2026-12-31):** `auto-run-status-facts` replaces `auto-run-remove` as the task of the first campaign. The two `auto-run-remove` pilots that reached code missed 2 and 4 of 33 requirements, 3 on average. The rule below asks for 4 and did not say how to combine pilots; on average it is not met, and 3 missed requirements leave little room to show a difference in five runs. Steps 1 and 3 to 6 are repeated for the new task: hidden checks by two blind authors, the operator's approval of the set, one `gpt-only` pilot, the operator's decision, then scored runs. If the task proves too expensive, the fallback is its `list` half without the `show` command.
 
-**Headroom:** continue if the pilots miss at least 10% of the requirements **(my call)**. For `auto-run-remove` that is 4 of 33. If they miss fewer, the task is too easy to show a difference and needs replacing. A pilot that ended before any code was written does not count here. Each arm's pilots speak only for that arm. Because this rule prefers tasks where a single vendor struggles, pilot results never enter the comparison and the report states the rule.
+**Headroom:** continue if the pilots miss at least 10% of the requirements **(my call)**. For `auto-run-remove` that is 4 of 33. With more than one pilot the average counts **(my call)**. If they miss fewer, the task is too easy to show a difference and needs replacing. A pilot that ended before any code was written does not count here. Each arm's pilots speak only for that arm. Because this rule prefers tasks where a single vendor struggles, pilot results never enter the comparison and the report states the rule.
 
 **Time:** commit times put the real builds at about 2.6 hours (`auto-run-remove`) and 13 hours (`auto-run-status-facts`) from approved spec to last fix. Those were pair runs, so they only give the order of magnitude. Single-vendor runs share no relay and can run in parallel, within the account's usage limits.
 
