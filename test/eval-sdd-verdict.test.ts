@@ -21,6 +21,7 @@ describe("parseReview", () => {
 	});
 	it("counts numbered findings and one written on the heading line", () => {
 		expect(parseReview("Findings:\n1. One\n2) Two\n").findings).toBe(2);
+		expect(parseReview("Findings:\n- **One.** Text.\n- **Two.** Text.\n\n**Changes required.** Both must be fixed.\n")).toEqual({ verdict: "findings", findings: 2 });
 		expect(parseReview("Findings: the spec contradicts itself in step 4.").verdict).toBe("findings");
 	});
 	it("halts only when there is no finding to fix", () => {

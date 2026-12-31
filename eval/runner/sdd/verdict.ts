@@ -22,7 +22,8 @@ export function parseReview(reply: string): { verdict: ReviewVerdict; findings: 
 		for (const line of lines.slice(start + 1)) {
 			if (APPROVED.test(bare(line)) || isHeading(line, "owner checks outstanding")) break;
 			// Only top-level items count; indented ones belong to the finding above them.
-			const item = /^(?:[-*]|\d+[.)]|\*\*\d+[.)]|#{2,6}\s)\s*(.*)$/.exec(line);
+			// A bullet needs its space: a closing line in bold ("**Changes required.**") is not an item.
+			const item = /^(?:[-*]\s|\d+[.)]|\*\*\d+[.)]|#{2,6}\s)\s*(.*)$/.exec(line);
 			if (item && !NONE.test(bare(item[1]!))) findings++;
 		}
 	}
