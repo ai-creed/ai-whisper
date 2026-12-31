@@ -98,7 +98,8 @@ export const sddRowSchema = z.object({
 	/** False: the run does not count and is repeated; `invalid` says why. */
 	valid: z.boolean(), invalid: z.array(z.string()),
 	stop: z.enum(["completed", "escalated", "time_limit"]), stopReason: z.string().nullable(),
-	phases: z.array(z.object({ name: z.string(), reviews: z.number(), findings: z.number(), verdicts: z.array(z.string()) })),
+	/** `limitReached` is missing in rows from before 2026-12-31, when a reached limit always ended the run. */
+	phases: z.array(z.object({ name: z.string(), reviews: z.number(), findings: z.number(), verdicts: z.array(z.string()), limitReached: z.boolean().optional() })),
 	/** Seconds the run took, without waits for an account limit. */
 	seconds: z.number(), limitWaitSeconds: z.number(), sessions: z.number(),
 	usage: z.record(z.object({ inputTokens: z.number(), outputTokens: z.number(), cacheWriteTokens: z.number(), cacheReadTokens: z.number() })),

@@ -59,7 +59,11 @@ The runner drives the phases. The agent does not decide whether a review happens
 - **What a fresh reviewer sees:** the phase prompt, the repository, the spec, the plan, and from round 2 the previous findings and the builder's answer. Never the builder's conversation.
 - **Reviewers work in a copy** of the workspace that includes `.ai-whisper/`, so a review cannot change the build.
 - **Verdict without an evaluator.** The runner reads the review protocol's own format: a `Findings:` block means another round, an `Approved.` line means go on, "cannot proceed" means halt. An unclear reply is returned to the same reviewer once, then halts the run.
-- **Halt or round limit reached:** the run ends as `escalated` and is graded as it stands. No human helps.
+- **Halt:** the run ends as `escalated` and is graded as it stands. No human helps.
+- **Round limit reached:** whisper hands over to the operator here, and this eval has none. A fixed rule stands in for the operator, the same for every arm (operator decision, 2026-12-31, after the second pilot stopped before any code was written):
+  - In spec refining and plan writing, the builder answers the last review once and the run goes on. That answer is not reviewed.
+  - In code review the run ends as `escalated` and is graded as it stands.
+  - The ledger marks the phase with `limitReached`. The report gives how often each arm reached a limit, apart from the score, because a real operator would have been interrupted there.
 - **Snapshots:** the runner tags the commit after phase 3 and after phase 4. Grading both shows what the last fresh review adds.
 
 ### Arms
@@ -101,7 +105,7 @@ Per run:
 2. **Acceptance criteria:** those of the draft spec that can be checked from outside.
 3. **Regressions:** the tests that already passed at the base commit still pass, except where the spec changes the behavior. A test that fails is retried; one that then passes is listed as unstable, not as a regression, because at least one base test fails about one suite run in eight on any code.
 4. **Gates:** build, typecheck and lint.
-5. **Process:** halts, rounds and findings per phase, tokens, cost, wall-clock time.
+5. **Process:** halts, round limits reached, rounds and findings per phase, tokens, cost, wall-clock time.
 
 ### Writing the hidden checks
 
@@ -128,14 +132,14 @@ A check that fails on the merged version is either wrong or has found a real bug
 
 1. Hidden checks for `auto-run-remove`, validated as above. They are written by fresh sessions. The session that wrote this design cannot write them: it has read the later fixes and spec revisions.
 2. Runner, proven with fakes, then one real `auto-run-json` run on `gpt-only`.
-3. Two `gpt-only` pilot runs of `auto-run-remove`. They set the time and cost limits and are **not** scored.
+3. Two `gpt-only` pilot runs of `auto-run-remove`. They set the time and cost limits and are **not** scored. The second stopped at the plan review limit, so a third runs under the rule for reached limits (operator decision, 2026-12-31).
 4. Operator decision, on pilot cost and headroom.
 5. Five scored `gpt-only` runs on `auto-run-remove`.
 6. The same for `claude-only` when usage allows: one real `auto-run-json` run, two pilots, the operator decision, five scored runs. The first campaign ends here, with 10 scored runs.
 
 `auto-run-status-facts` is a second campaign with its own go-ahead. Its hidden checks are written only then.
 
-**Headroom:** continue if the pilots miss at least 10% of the requirements **(my call)**. For `auto-run-remove` that is 4 of 33. If they miss fewer, the task is too easy to show a difference and needs replacing. Each arm's pilots speak only for that arm. Because this rule prefers tasks where a single vendor struggles, pilot results never enter the comparison and the report states the rule.
+**Headroom:** continue if the pilots miss at least 10% of the requirements **(my call)**. For `auto-run-remove` that is 4 of 33. If they miss fewer, the task is too easy to show a difference and needs replacing. A pilot that ended before any code was written does not count here. Each arm's pilots speak only for that arm. Because this rule prefers tasks where a single vendor struggles, pilot results never enter the comparison and the report states the rule.
 
 **Time:** commit times put the real builds at about 2.6 hours (`auto-run-remove`) and 13 hours (`auto-run-status-facts`) from approved spec to last fix. Those were pair runs, so they only give the order of magnitude. Single-vendor runs share no relay and can run in parallel, within the account's usage limits.
 
@@ -168,7 +172,7 @@ Checked on 2026-12-30 in a container: `f54e16f` and `a32ec05` install, build, ty
 1. With fake agents, a run goes through all four phases, and a reviewer that returns findings causes a fix and a new reviewer session.
 2. No reviewer session id is ever reused for a later round, and none equals the builder's.
 3. Prompts and round limits come from the workflow registry; a test fails if they are copied and drift.
-4. An unclear verdict is asked once more, then halts. A halt and a reached round limit are both graded.
+4. An unclear verdict is asked once more, then halts. A halt is graded. A reached round limit ends the run only in code review; before that the builder answers the last review and the run goes on.
 5. The workspace has one commit, no remote, and the same file list as the base commit apart from the spec.
 6. The hidden checks give the expected result on the three historical builds before any scored run.
 7. One real `auto-run-json` run completes and writes a full ledger row.

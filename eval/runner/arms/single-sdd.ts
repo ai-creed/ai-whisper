@@ -30,7 +30,8 @@ export interface SddHost {
 export class RunLimitError extends Error {}
 
 export type SddStop = "completed" | "escalated" | "time_limit";
-export interface PhaseRecord { name: string; reviews: number; findings: number; verdicts: ReviewVerdict[] }
+/** `limitReached`: the last allowed review still had findings. */
+export interface PhaseRecord { name: string; reviews: number; findings: number; verdicts: ReviewVerdict[]; limitReached: boolean }
 export interface SddOutcome {
 	stop: SddStop;
 	stopReason: string | null;
@@ -87,14 +88,19 @@ export async function runSingleSdd(input: { specPath: string; planDate: string; 
 			if (r.verdict === "approve") return;
 			if (r.verdict === "halt") throw new Halt(`${phase.name}: the reviewer cannot proceed`);
 			if (r.verdict === "unclear") throw new Halt(`${phase.name}: no readable verdict after asking twice`);
-			if (round >= phase.maxRounds) throw new Halt(`${phase.name}: ${phase.maxRounds} rounds reached with findings open`);
+			record.limitReached = round >= phase.maxRounds;
+			if (record.limitReached) host.log({ event: "limit-reached", phase: phase.name, round, findings: r.findings });
+			// Whisper hands over to the operator here. Once there is code, the run ends and is graded as it stands. Before
+			// that the operator is played by a fixed rule: the builder answers the last review and the run goes on.
+			if (record.limitReached && outcome.afterExecution !== null) throw new Halt(`${phase.name}: ${phase.maxRounds} rounds reached with findings open`);
 			previous = { review: r.text, answer: await build(phase, round, fixPrompt(phase, values, r.text)) };
+			if (record.limitReached) return;
 		}
 	};
 
 	try {
 		for (const phase of input.phases ?? PHASES) {
-			const record: PhaseRecord = { name: phase.name, reviews: 0, findings: 0, verdicts: [] };
+			const record: PhaseRecord = { name: phase.name, reviews: 0, findings: 0, verdicts: [], limitReached: false };
 			outcome.phases.push(record);
 			const executes = phase.initialHandoffStep === "execute";
 			const base = host.head();

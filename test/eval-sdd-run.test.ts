@@ -81,20 +81,22 @@ describe("the workspace", () => {
 });
 
 describe("a run with a fake agent", () => {
-	it.each<Vendor>(["claude", "codex"])("%s: all phases, seven sessions, usage and transcripts", async (vendor) => {
+	// The fake Codex reviewer never approves the plan: five plan reviews instead of two, and the run goes on.
+	it.each<[Vendor, number]>([["claude", 2], ["codex", 5]])("%s: all phases with %i plan reviews, sessions, usage and transcripts", async (vendor, planReviews) => {
 		const { host: h, runDir } = host(vendor);
 		h.prepare();
 		const o = await drive(h);
 		const facts = h.finish();
 		expect(o.stop).toBe("completed");
-		expect(o.phases.map((p) => p.reviews)).toEqual([2, 2, 0, 2]);
+		expect(o.phases.map((p) => p.reviews)).toEqual([2, planReviews, 0, 2]);
+		expect(o.phases.map((p) => p.limitReached)).toEqual([false, vendor === "codex", false, false]);
 		expect(facts.invalid).toEqual([]);
-		expect(facts.sessions).toBe(7);
-		expect(facts.usage["r-1"]?.outputTokens).toBe(6 * 50);
+		expect(facts.sessions).toBe(5 + planReviews);
+		expect(facts.usage["r-1"]?.outputTokens).toBe((4 + planReviews) * 50);
 		expect(git(h.workspace, "rev-parse", "eval-after-execution")).toBe(o.afterExecution);
 		expect(git(h.workspace, "rev-parse", "eval-final")).toBe(o.final);
 		expect(o.final).not.toBe(o.afterExecution);
-		expect(readdirSync(join(runDir, "transcripts"))).toHaveLength(7);
+		expect(readdirSync(join(runDir, "transcripts"))).toHaveLength(5 + planReviews);
 		expect(readdirSync(join(root, "work", "homes"))).toEqual([]); // they hold the login
 		expect(readdirSync(join(root, "work", "reviews"))).toEqual([]);
 	});
@@ -112,7 +114,7 @@ describe("a run with a fake agent", () => {
 		const { host: h } = host("codex", { sandbox: { ...noSandbox, wrap: (c) => { if (c.env.HOME === SESSION_HOME) homes.push([c.env.HOME, c.binds.find((b) => b.to === SESSION_HOME)?.from]); return noSandbox.wrap(c); } } });
 		h.prepare();
 		await drive(h);
-		expect(new Set(homes.map(([, from]) => from)).size).toBe(7);
+		expect(new Set(homes.map(([, from]) => from)).size).toBe(10);
 		expect(SESSION_HOME.length).toBeLessThan(20);
 	});
 

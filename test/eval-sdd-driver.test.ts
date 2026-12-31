@@ -101,7 +101,7 @@ describe("the single-vendor SDD driver", () => {
 		["a second unreadable verdict", (r) => (r.role === "builder" ? "Done. All good." : "Hm."), /spec-refining: no readable verdict/],
 		["a reviewer that cannot proceed", (r) => (r.role === "builder" ? "Done. All good." : "I cannot proceed: the spec is missing."), /reviewer cannot proceed/],
 		["a builder that cannot proceed", (r) => (r.role === "builder" ? "CANNOT PROCEED. The spec contradicts itself." : APPROVED), /plan-writing: the builder cannot proceed/],
-		["findings in every round", (r) => (r.role === "builder" ? "Done. All good." : FINDINGS), /spec-refining: 5 rounds reached/],
+		["a builder that cannot answer the last plan review", (r) => (r.role === "reviewer" ? (r.phase === "plan-writing" ? FINDINGS : APPROVED) : r.phase === "plan-writing" && r.round === 5 ? "CANNOT PROCEED. The spec contradicts itself." : "Done. All good."), /plan-writing: the builder cannot proceed/],
 	])("escalates on %s and still reports a commit to grade", async (_n, script, reason) => {
 		const { host, tags } = fakeHost(script);
 		const o = await run(host);
@@ -111,10 +111,21 @@ describe("the single-vendor SDD driver", () => {
 		expect(tags["eval-final"]).toBe(o.final);
 	});
 
-	it("makes maxRounds reviews and one fix less", async () => {
+	it.each(["spec-refining", "plan-writing"])("goes on after the last review of %s, once the builder has answered it", async (phase) => {
+		const { host, calls } = fakeHost((r) => (r.role === "builder" ? "Done. All good." : r.phase === phase ? `${FINDINGS} Round ${r.round}.` : APPROVED));
+		const o = await run(host);
+		expect(o).toMatchObject({ stop: "completed", stopReason: null, afterExecution: "c1" });
+		expect(o.phases.filter((p) => p.limitReached).map((p) => [p.name, p.reviews, p.findings])).toEqual([[phase, 5, 5]]);
+		const last = calls.filter((c) => c.phase === phase).at(-1)!;
+		expect([last.role, last.round]).toEqual(["builder", 5]);
+		expect(last.prompt).toContain("Round 5.");
+	});
+
+	it("ends the run at the limit of the code review, after maxRounds reviews and one fix less", async () => {
 		const { host, calls } = fakeHost((r) => (r.role === "builder" ? "Done. All good." : r.phase === "code-review" ? FINDINGS : APPROVED));
 		const o = await run(host);
-		expect(o.phases.at(-1)).toMatchObject({ reviews: 5, findings: 5 });
+		expect(o).toMatchObject({ stop: "escalated", stopReason: "code-review: 5 rounds reached with findings open" });
+		expect(o.phases.at(-1)).toMatchObject({ reviews: 5, findings: 5, limitReached: true });
 		expect(calls.filter((c) => c.phase === "code-review" && c.role === "builder")).toHaveLength(4);
 		expect(o.afterExecution).toBe("c1");
 		expect(o.final).toBe("c5");

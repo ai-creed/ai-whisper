@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Stand-in for `claude -p` and `codex exec` in single-vendor SDD dry runs: no API and no model.
-// Reviewers return one finding in round 1 and approve in round 2. The builder installs a finished build
+// Reviewers return one finding in round 1 and approve in round 2, except that Codex never approves the plan. The builder installs a finished build
 // from `solutions/execution.tar` and, for the code-review fix, `solutions/fix.tar`, both beside this file.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -38,7 +38,7 @@ function commitAll(message, solution) {
 function reply() {
 	if (role === "reviewer") {
 		const matrix = "Review matrix:\n| Requirement | Evidence | Test/verification evidence | Result |\n| all | read | run | see below |\n";
-		return round === "1"
+		return round === "1" || (codex && phase === "plan-writing")
 			? `${matrix}\nFindings:\n- The ${phase} result misses one requirement.\n\nNon-blocking risks:\n- None.`
 			: `${matrix}\nApproved. Every requirement holds after the fix.\n\nNon-blocking risks:\n- I cannot proceed to test a real provider.`;
 	}
