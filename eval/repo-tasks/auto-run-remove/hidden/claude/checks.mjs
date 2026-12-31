@@ -104,12 +104,13 @@ export const checks = [
 			};
 			const runs = Object.entries(fabricate).map(([state, over], i) => [ctx.addRun(repo, `issue-${i + 1}`, over), state]);
 			await ctx.verifyStates(runs);
-			await Promise.all(runs.map(async ([run, state]) => {
+			// Adjudicated: one call at a time. The spec does not say what simultaneous calls do.
+			for (const [run, state] of runs) {
 				const r = await ctx.remove(run);
 				expectRefusal(r, state);
 				expect(new RegExp(state.replace("_", "[ _-]"), "i").test(r.stderr), `${state}: the reason does not name the state: ${JSON.stringify(r.stderr.trim())}`);
 				expectKept(run, state);
-			}));
+			}
 		},
 	},
 	{

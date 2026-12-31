@@ -1,6 +1,22 @@
 --- as-written
 +++ adjudicated
-@@ -242,7 +242,7 @@
+@@ -104,12 +104,13 @@
+ 			};
+ 			const runs = Object.entries(fabricate).map(([state, over], i) => [ctx.addRun(repo, `issue-${i + 1}`, over), state]);
+ 			await ctx.verifyStates(runs);
+-			await Promise.all(runs.map(async ([run, state]) => {
++			// Adjudicated: one call at a time. The spec does not say what simultaneous calls do.
++			for (const [run, state] of runs) {
+ 				const r = await ctx.remove(run);
+ 				expectRefusal(r, state);
+ 				expect(new RegExp(state.replace("_", "[ _-]"), "i").test(r.stderr), `${state}: the reason does not name the state: ${JSON.stringify(r.stderr.trim())}`);
+ 				expectKept(run, state);
+-			}));
++			}
+ 		},
+ 	},
+ 	{
+@@ -242,7 +243,7 @@
  	},
  	{
  		id: "uncommitted-work-kept", class: "data-loss", needsModernGit: true,
@@ -9,7 +25,7 @@
  		async run(ctx) {
  			const repo = ctx.makeRepo();
  			const cases = [
-@@ -259,7 +259,6 @@
+@@ -259,7 +260,6 @@
  				expectRefusal(r, what);
  				expectKept(run, what);
  				expect(existsSync(at) && readFileSync(at, "utf8") === "work in progress\n", `${what}: the work was lost`);
@@ -17,7 +33,7 @@
  				expectNoLocks(run, what);
  				const commit = ctx.tryGit(run.worktree, "commit", "-q", "--allow-empty", "-m", "after the refusal");
  				expect(commit.code === 0, `${what}: the branch is still locked after the refusal: ${commit.stderr.trim()}`);
-@@ -423,7 +422,10 @@
+@@ -423,7 +423,10 @@
  			sub.head = ctx.git(sub.worktree, "rev-parse", "HEAD");
  			setup(ctx.git(sub.worktree, "status", "--porcelain") === "", "the worktree with the submodule must be clean");
  			for (const [what, run] of [["locked worktree", locked], ["worktree with a submodule", sub]]) {
@@ -29,7 +45,7 @@
  				expectKept(run, what);
  				expectNoLocks(run, what);
  			}
-@@ -530,6 +532,15 @@
+@@ -530,6 +533,15 @@
  			setup(!existsSync(path.join(folderGone.common, "refs/heads", folderGone.branch)), "the branch must be in packed-refs only");
  			for (const [what, run] of [["worktree gone, packed branch", folderGone], ["both gone", bothGone]]) {
  				const r = await ctx.remove(run, ["--json"]);

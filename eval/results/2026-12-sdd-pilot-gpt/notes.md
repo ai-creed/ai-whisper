@@ -16,6 +16,12 @@ Each failure was reproduced against the final commit `9133c0f`, with temporary c
 
 Read this way the run meets 31 of 33.
 
+The check was corrected afterwards (see the task's README). Graded again with the corrected set, three times, the final commit meets 31 of 33 each time.
+
 Where the two defects came from: the first spec review rightly asked that an old record must not delete a newer run's worktree. The builder's answer refused in both directions and added the lock folder. The later reviews marked the ownership rule as passing, and none reported either defect.
 
 Why it stopped: the second code review reported 4 findings. The builder fixed what it could and stopped on one, because the approved design does not say what to do with git locks when git is killed before it confirms that it holds them.
+
+## gpt-only/2
+
+Not run in this campaign. A campaign is tied to one set of hidden checks, so the second pilot runs as `2026-12-sdd-pilot-gpt-2`.

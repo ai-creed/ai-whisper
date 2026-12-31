@@ -5,7 +5,7 @@
 	"planDate": "2026-12-21",
 	"scored": true,
 	"limits": { "runSeconds": 43200, "sessionSeconds": 28800 },
-	"hiddenSha256": "896c81ff22bfa536d6149738ae9006f738c0f11f92ce576352cfdd2956f9c68b",
+	"hiddenSha256": "17ebd8163a7ec9f41a4ce4d5311e8e41a4faa33e3d706ba72bc03e43c5f194db",
 	"knownBuilds": [
 		{ "name": "base", "commit": "f54e16f31cf40e652d898bff68f1d4b5d95e0c52", "requirementsPassed": 0 },
 		{ "name": "first complete build", "commit": "2ec81d01f383c129076b4a52d68f877404a1e5e6", "requirementsPassed": 32 },

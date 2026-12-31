@@ -4,7 +4,7 @@ Design: `docs/superpowers/specs/2026-12-30-single-vendor-sdd-eval-design.md`.
 
 - **Base commit:** `f54e16f` (v0.24.0)
 - **Input:** `spec.md`, the first committed draft (`49805d4`) with the edits in `spec-edits.diff`. In the workspace it goes to `docs/superpowers/specs/2026-12-21-auto-run-remove-design.md`.
-- **Hidden checks:** `hidden/`, 60 checks that score 33 requirements. **Status: approved by the operator and locked (2026-12-30).** `task.json` holds the hash; the runner refuses a set that does not match it.
+- **Hidden checks:** `hidden/`, 60 checks that score 33 requirements. **Status: approved by the operator and locked (2026-12-30); one check corrected with the operator's approval (2026-12-31), see Rulings.** `task.json` holds the hash; the runner refuses a set that does not match it.
 
 ```bash
 node hidden/run-all.mjs --cli <build>/packages/cli/dist/bin/whisper.js --git-dir <folder with git 2.46+> --json out.json
@@ -47,6 +47,8 @@ Four checks failed on the merged version because the final spec had changed the 
 | `claude:git-refuses-locked-or-submodule`, submodule part | Exit 3 | Exit 1 | Either, and everything is kept |
 | `claude:worktree-or-both-already-gone`, folder deleted by hand | Removes | Refuses until `git worktree prune` | Either; after a refusal and a prune it must succeed |
 | `codex:git-veto` | Exit 3 | Exit 1 | Either, and everything is kept |
+
+A fifth check was corrected on 2026-12-31, after the first pilot. `claude:unfinished-states-refused` called `remove` on eight runs at the same moment. That pilot's build allows one removal at a time and refused some of the calls as busy, which failed the check. The spec says nothing about simultaneous calls. The check now makes the same eight calls one after another; what it asserts did not change. Pilot 1 of `2026-12-sdd-pilot-gpt` was graded with the earlier set.
 
 ## Known limits
 
