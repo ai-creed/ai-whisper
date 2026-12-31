@@ -1,0 +1,33 @@
+--- codex.orig/lists.mjs	2026-12-31 18:36:50.767576418 +0000
++++ codex/lists.mjs	2026-12-31 18:38:49.574172734 +0000
+@@ -108,10 +108,11 @@
+       statusAt: l.at(5 * day),
+       phaseRunId: null,
+     })
+-    // Last event is the end clock for a setup failure.
++    // Adjudicated: the draft ends a setup failure at its last event, the final spec at its latest setup_failed event.
++    // Both lie inside 7 days; for 36 hours the run may be listed or not.
+     const f = l.seed({ state: 'setup_failed', age: 3 * day, updated: 2 * day, exited: 60 })
+     await l.verify()
+-    eq(ids(await l.list(['--since', '36h'])), selected([a, c, e, f]), '36h from end')
++    eq(ids(await l.list(['--since', '36h'])).filter((id) => id !== f.id), selected([a, c, e]), '36h from end')
+     eq(ids(await l.list(['--since', '7d'])), selected([a, b, c, e, f]), '7d from end')
+     eq(ids(await l.list(['--since', 'all'])), selected([a, b, c, d, e, f]), 'all')
+   },
+--- codex.orig/details.mjs	2026-12-31 18:36:50.767541809 +0000
++++ codex/details.mjs	2026-12-31 18:38:49.574888512 +0000
+@@ -266,8 +266,12 @@
+     for (const [set, strings] of [
+       [review, ['Inspect the plan', 'inside next']],
+       [impl, ['Write a plan', 'inside first', 'Ready for review']],
+-      [between, ['verdict: delivered', 'same as reply', 'same as next start']],
+-      [before, ['host started', 'same as start', 'phase plan-writing started']],
++      // Adjudicated: the draft gives a message at the very time of a handoff or handback to the gap, the final spec to
++      // the turn whose handoff precedes it in the log. Either neighbour is accepted.
++      [[...between, ...review], ['same as reply', 'same as next start']],
++      [[...before, ...impl], ['same as start']],
++      [between, ['verdict: delivered']],
++      [before, ['host started', 'phase plan-writing started']],
+     ]) {
+       for (const s of strings)
+         check(

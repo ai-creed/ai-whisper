@@ -1,0 +1,202 @@
+[
+  {
+    "id": "list-shape",
+    "status": "FAIL",
+    "reason": "missing lastEntryAt"
+  },
+  {
+    "id": "ended",
+    "status": "FAIL",
+    "reason": "canceled.lastEntryAt expected null, got undefined"
+  },
+  {
+    "id": "tree-filter",
+    "status": "FAIL",
+    "reason": "list --json --live exit 1 error: unknown option '--live'"
+  },
+  {
+    "id": "end-clock",
+    "status": "FAIL",
+    "reason": "list --json --since 36h exit 1 error: unknown option '--since'"
+  },
+  {
+    "id": "text-window",
+    "status": "FAIL",
+    "reason": "text included topic-2"
+  },
+  {
+    "id": "window-errors",
+    "status": "FAIL",
+    "reason": "list --since 7d --json exit 1 error: unknown option '--since'"
+  },
+  {
+    "id": "busy-facts",
+    "status": "FAIL",
+    "reason": "locked list.lastEntryAt expected null, got undefined"
+  },
+  {
+    "id": "busy-page",
+    "status": "FAIL",
+    "reason": "show ar_20261231163451_5d0beb56 --json exit 1 error: unknown command 'show' (Did you mean stop?)"
+  },
+  {
+    "id": "large-list",
+    "status": "FAIL",
+    "reason": "large transcript tail expected 2026-12-31T18:30:52.000Z got undefined"
+  },
+  {
+    "id": "readonly-list",
+    "status": "FAIL",
+    "reason": "missing activity feature"
+  },
+  {
+    "id": "turn-owner",
+    "status": "FAIL",
+    "reason": "reviewer turn expected object, got undefined"
+  },
+  {
+    "id": "closed-turn",
+    "status": "FAIL",
+    "reason": "closed handoff expected null, got undefined"
+  },
+  {
+    "id": "quiet-holder",
+    "status": "FAIL",
+    "reason": "silent holder.lastEntryAt expected 2026-12-31T18:31:53.000Z got undefined"
+  },
+  {
+    "id": "quiet-gates",
+    "status": "FAIL",
+    "reason": "quiet topic-0 running expected false, got undefined"
+  },
+  {
+    "id": "handback-time",
+    "status": "FAIL",
+    "reason": "handback versus system events expected 2026-12-31T18:25:54.000Z got undefined"
+  },
+  {
+    "id": "session-scope",
+    "status": "FAIL",
+    "reason": "session ownership.lastEntryAt expected 2026-12-31T18:06:55.000Z got undefined"
+  },
+  {
+    "id": "subagent",
+    "status": "FAIL",
+    "reason": "owned child record.quiet expected false, got undefined"
+  },
+  {
+    "id": "partial-tail",
+    "status": "FAIL",
+    "reason": "last committed tool call.lastEntryAt expected 2026-12-31T18:10:55.000Z got undefined"
+  },
+  {
+    "id": "task-grammar",
+    "status": "FAIL",
+    "reason": "skill headings expected object, got undefined"
+  },
+  {
+    "id": "ledger-retry",
+    "status": "FAIL",
+    "reason": "last unfinished id expected object, got undefined"
+  },
+  {
+    "id": "ledger-choice",
+    "status": "FAIL",
+    "reason": "newest folder expected object, got undefined"
+  },
+  {
+    "id": "ledger-damage",
+    "status": "FAIL",
+    "reason": "absent ledger expected null, got undefined"
+  },
+  {
+    "id": "progress-state",
+    "status": "FAIL",
+    "reason": "halted progress expected object, got undefined"
+  },
+  {
+    "id": "show-contract",
+    "status": "FAIL",
+    "reason": "show topic-0 --json exit 1 error: unknown command 'show' (Did you mean stop?)"
+  },
+  {
+    "id": "pair-epoch",
+    "status": "FAIL",
+    "reason": "show ar_20261231163258_6141067d --json exit 1 error: unknown command 'show' (Did you mean stop?)"
+  },
+  {
+    "id": "message-window",
+    "status": "FAIL",
+    "reason": "show ar_20261231163458_94c1e812 --json exit 1 error: unknown command 'show' (Did you mean stop?)"
+  },
+  {
+    "id": "phase-retry",
+    "status": "FAIL",
+    "reason": "show ar_20261231163458_e10837b9 --json exit 1 error: unknown command 'show' (Did you mean stop?)"
+  },
+  {
+    "id": "boundary-entries",
+    "status": "FAIL",
+    "reason": "show ar_20261231163459_0d740775 --json exit 1 error: unknown command 'show' (Did you mean stop?)"
+  },
+  {
+    "id": "mixed-copies",
+    "status": "FAIL",
+    "reason": "show ar_20261231163459_3b6ade0b --json exit 1 error: unknown command 'show' (Did you mean stop?)"
+  },
+  {
+    "id": "no-phase",
+    "status": "FAIL",
+    "reason": "show ar_20261231163459_d3d491d0 --json exit 1 error: unknown command 'show' (Did you mean stop?)"
+  },
+  {
+    "id": "page-append",
+    "status": "FAIL",
+    "reason": "show ar_20261231163459_411f8dbe --json exit 1 error: unknown command 'show' (Did you mean stop?)"
+  },
+  {
+    "id": "page-errors",
+    "status": "FAIL",
+    "reason": "show ar_20261231163500_ed6260ce --json exit 1 error: unknown command 'show' (Did you mean stop?)"
+  },
+  {
+    "id": "history",
+    "status": "FAIL",
+    "reason": "show ar_20261231163501_475cc71c --json exit 1 error: unknown command 'show' (Did you mean stop?)"
+  },
+  {
+    "id": "readonly-show",
+    "status": "FAIL",
+    "reason": "show ar_20261231163501_b4bdd443 --json exit 1 error: unknown command 'show' (Did you mean stop?)"
+  },
+  {
+    "id": "event-origin",
+    "status": "FAIL",
+    "reason": "show ar_20261231163302_cc557e7f --json exit 1 error: unknown command 'show' (Did you mean stop?)"
+  },
+  {
+    "id": "starter",
+    "status": "FAIL",
+    "reason": "startedBy 0 expected object, got undefined"
+  },
+  {
+    "id": "agent-env",
+    "status": "FAIL",
+    "reason": "agent inherited AI_WHISPER_ORIGIN expected \"\\n\", got \"present\\n\""
+  },
+  {
+    "id": "wait-stack",
+    "status": "FAIL",
+    "reason": "list missing supervisor"
+  },
+  {
+    "id": "wait-death",
+    "status": "FAIL",
+    "reason": "list missing supervisor"
+  },
+  {
+    "id": "remove-wait",
+    "status": "FAIL",
+    "reason": "missing live supervisor before removal"
+  }
+]
