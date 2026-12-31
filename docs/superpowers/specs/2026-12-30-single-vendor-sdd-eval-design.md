@@ -69,7 +69,7 @@ The runner drives the phases. The agent does not decide whether a review happens
 | `claude-only` | Claude Code, Sonnet | Claude Code, Opus |
 | `gpt-only` | Codex, GPT-6.2-Sol, medium reasoning | Codex, GPT-6.3-Astra, high reasoning |
 
-Build `claude-only` first. `gpt-only` is needed before any claim about the pair: if the pair beats only Claude, GPT may simply be the stronger model.
+`gpt-only` runs first, because Claude usage is short at the moment (operator decision, 2026-12-31). The order does not affect the comparison. Both arms are needed before any claim about the pair: if the pair beats only one vendor, the other may simply be the stronger model.
 
 The models follow the table in the `ai-whisper-plan-execution` skill (operator decision): the standard tier builds, the strongest tier reviews. Subagents inside plan execution use the same table, so the skill's task reviewers and its fixer are on the strongest tier too.
 
@@ -127,14 +127,15 @@ A check that fails on the merged version is either wrong or has found a real bug
 ## Size and order
 
 1. Hidden checks for `auto-run-remove`, validated as above. They are written by fresh sessions. The session that wrote this design cannot write them: it has read the later fixes and spec revisions.
-2. Runner, proven with fakes, then one real `auto-run-json` run.
-3. Two `claude-only` pilot runs of `auto-run-remove`. They set the time and cost limits and are **not** scored.
+2. Runner, proven with fakes, then one real `auto-run-json` run on `gpt-only`.
+3. Two `gpt-only` pilot runs of `auto-run-remove`. They set the time and cost limits and are **not** scored.
 4. Operator decision, on pilot cost and headroom.
-5. Five scored runs per arm on `auto-run-remove`: 10 scored runs. The first campaign ends here.
+5. Five scored `gpt-only` runs on `auto-run-remove`.
+6. The same for `claude-only` when usage allows: one real `auto-run-json` run, two pilots, the operator decision, five scored runs. The first campaign ends here, with 10 scored runs.
 
 `auto-run-status-facts` is a second campaign with its own go-ahead. Its hidden checks are written only then.
 
-**Headroom:** continue if the pilots miss at least 10% of the requirements **(my call)**. For `auto-run-remove` that is 4 of 33. If they miss fewer, the task is too easy to show a difference and needs replacing. Because this rule prefers tasks where a single vendor struggles, pilot results never enter the comparison and the report states the rule.
+**Headroom:** continue if the pilots miss at least 10% of the requirements **(my call)**. For `auto-run-remove` that is 4 of 33. If they miss fewer, the task is too easy to show a difference and needs replacing. Each arm's pilots speak only for that arm. Because this rule prefers tasks where a single vendor struggles, pilot results never enter the comparison and the report states the rule.
 
 **Time:** commit times put the real builds at about 2.6 hours (`auto-run-remove`) and 13 hours (`auto-run-status-facts`) from approved spec to last fix. Those were pair runs, so they only give the order of magnitude. Single-vendor runs share no relay and can run in parallel, within the account's usage limits.
 
