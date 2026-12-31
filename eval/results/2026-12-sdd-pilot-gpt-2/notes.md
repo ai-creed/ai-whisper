@@ -8,4 +8,6 @@ Recorded: 0 of 33 requirements. The run is valid and ended as `escalated` in pla
 
 **What the reviews were about.** Findings per plan review: 6, 1, 2, 3, 3. Each of reviews 3 to 5 said the earlier findings were addressed and reported new ways to lose data. The later ones need unusual setups, for example whisper's state folder placed inside `.git/worktrees/`, or one run's `events.jsonl` symlinked into another run's folder. The reviewer says it reproduced each one; that was not checked again here.
 
-**Next to pilot 1.** Pilot 1 (`2026-12-sdd-pilot-gpt`) was approved in its fifth and last plan review, after 9, 5, 3 and 3 findings. Whether this arm reaches the code at all was a close call both times.
+**Next to pilot 1.** Pilot 1 (`2026-12-sdd-pilot-gpt`) was approved in its fifth and last plan review, after 8, 4, 2 and 2 findings. Whether this arm reaches the code at all was a close call both times.
+
+The ledger counts 9 findings on the spec. The reviews listed 7: the runner counted a closing line in bold as a finding (fixed after pilot 3).

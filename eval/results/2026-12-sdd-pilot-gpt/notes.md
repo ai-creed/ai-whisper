@@ -22,6 +22,8 @@ Where the two defects came from: the first spec review rightly asked that an old
 
 Why it stopped: the second code review reported 4 findings. The builder fixed what it could and stopped on one, because the approved design does not say what to do with git locks when git is killed before it confirms that it holds them.
 
+Finding counts: the ledger's are too high, because the runner counted a closing line in bold as a finding (fixed after pilot 3). The reviews listed 7 findings on the spec, 16 on the plan (8, 4, 2, 2) and 10 on the code.
+
 ## gpt-only/2
 
 Not run in this campaign. A campaign is tied to one set of hidden checks, so the second pilot runs as `2026-12-sdd-pilot-gpt-2`.
