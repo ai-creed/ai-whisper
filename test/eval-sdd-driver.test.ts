@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { runSingleSdd, RunLimitError, type SddHost, type TurnRequest } from "../eval/runner/arms/single-sdd.ts";
+import { OPERATOR_REPLY } from "../eval/runner/sdd/prompts.ts";
 import { SPEC_DRIVEN_DEVELOPMENT, WORKFLOW_OPERATOR_CONTROL } from "../packages/broker/src/runtime/workflow-registry.ts";
 
 const APPROVED = "Approved. Every row passes.";
@@ -109,6 +110,21 @@ describe("the single-vendor SDD driver", () => {
 		expect(o.stopReason).toMatch(reason);
 		expect(o.afterExecution).toBeNull();
 		expect(tags["eval-final"]).toBe(o.final);
+	});
+
+	it.each(["spec-refining", "plan-writing", "plan-execution", "code-review"])("answers a builder that stops in %s with the fixed reply, and goes on", async (phase) => {
+		const stop = "CANNOT PROCEED. The spec leaves one point open.";
+		const { host, calls } = fakeHost((r) => (r.role === "reviewer" ? (r.round === 1 ? FINDINGS : APPROVED) : r.phase !== phase ? "Done. All good." : r.prompt.includes(OPERATOR_REPLY) ? "I chose the safe option." : stop));
+		const o = await run(host);
+		expect(o).toMatchObject({ stop: "completed", stopReason: null });
+		const asked = calls.filter((c) => c.prompt.includes(OPERATOR_REPLY));
+		// Plan writing asks twice: once for the plan and once for the fix.
+		expect(o.phases.map((p) => [p.name, p.operatorReplies])).toEqual(SPEC_DRIVEN_DEVELOPMENT.phases.map((p) => [p.name, p.name === phase ? asked.length : 0]));
+		expect(asked).toHaveLength(phase === "plan-writing" ? 2 : 1);
+		const builder = new Set(calls.filter((c) => c.role === "builder").map((c) => c.sessionId));
+		expect([builder.size, asked.every((c) => builder.has(c.resume!))]).toEqual([1, true]);
+		if (phase === "plan-execution") return;
+		expect(reviews(calls, phase)[1]!.prompt).toContain("I chose the safe option.");
 	});
 
 	it.each(["spec-refining", "plan-writing"])("goes on after the last review of %s, once the builder has answered it", async (phase) => {

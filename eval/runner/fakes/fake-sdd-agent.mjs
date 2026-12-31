@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Stand-in for `claude -p` and `codex exec` in single-vendor SDD dry runs: no API and no model.
-// Reviewers return one finding in round 1 and approve in round 2, except that Codex never approves the plan. The builder installs a finished build
+// Reviewers return one finding in round 1 and approve in round 2, except that Codex never approves the plan. The Claude
+// builder stops once in code review with a question. The builder installs a finished build
 // from `solutions/execution.tar` and, for the code-review fix, `solutions/fix.tar`, both beside this file.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -53,6 +54,7 @@ function reply() {
 		appendFileSync(plan, `# Plan, round ${round}\n`);
 		return "I wrote the plan. It has one task that covers the spec.";
 	}
+	if (!codex && phase === "code-review" && !prompt.includes("standing answer")) return "CANNOT PROCEED. The spec leaves one point open.\n\nNothing was changed.";
 	if (phase === "plan-execution") commitAll("build", "execution");
 	else commitAll("fix the finding", "fix");
 	return `Committed ${git("rev-parse", "HEAD")}. The full suite passes.`;

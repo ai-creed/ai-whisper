@@ -70,7 +70,7 @@ function login(vendors: Vendor[]): Login {
 
 const describeRow = (r: SddRow): string => [
 	`${runKey(r)} attempt ${r.attempt}: ${r.valid ? "" : `NOT VALID (${r.invalid.join("; ")}) `}${r.stop}${r.stopReason ? ` (${r.stopReason})` : ""}, ${Math.round(r.seconds / 60)} min, ${r.costUsd === null ? "cost unknown" : `$${r.costUsd.toFixed(2)}`}`,
-	`  rounds: ${r.phases.map((p) => `${p.name} ${p.reviews} (${p.findings} findings${p.limitReached ? ", limit reached" : ""})`).join(", ")}`,
+	`  rounds: ${r.phases.map((p) => `${p.name} ${p.reviews} (${p.findings} findings${p.limitReached ? ", limit reached" : ""}${p.operatorReplies ? `, fixed reply sent ${p.operatorReplies} time(s)` : ""})`).join(", ")}`,
 	`  after execution ${r.afterExecution ? describeGrade(r.afterExecution) : "not reached"}`,
 	`  final           ${describeGrade(r.final)}`,
 ].join("\n");
@@ -103,6 +103,8 @@ async function dryRun(): Promise<boolean> {
 			const planReviews = row.arm === "gpt-only" ? 5 : 2;
 			expect(`reviews per phase are 2, ${planReviews}, 0, 2`, row.phases.map((p) => p.reviews).join() === `2,${planReviews},0,2`);
 			expect("only the plan of gpt-only reached the limit", row.phases.every((p) => p.limitReached === (row.arm === "gpt-only" && p.name === "plan-writing")));
+			// The fake Claude builder stops once with a question in code review.
+			expect("only the code review of claude-only needed the fixed reply, once", row.phases.every((p) => p.operatorReplies === (row.arm === "claude-only" && p.name === "code-review" ? 1 : 0)));
 			expect("one builder session and one per review", row.sessions === 5 + planReviews);
 			expect(`the first build scores ${first.requirementsPassed}`, row.afterExecution?.requirements?.passed === first.requirementsPassed);
 			expect(`the merged build scores ${merged.requirementsPassed}`, row.final.requirements?.passed === merged.requirementsPassed);

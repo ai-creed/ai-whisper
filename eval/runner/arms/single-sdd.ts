@@ -1,7 +1,7 @@
 // The phase driver for a single-vendor spec-driven-development run. It decides when a review happens; the agent does not.
 import { randomUUID } from "node:crypto";
 import type { PhaseConfig } from "../../../packages/broker/src/runtime/workflow-registry.ts";
-import { fixPrompt, kickoffPrompt, PHASES, planPathFor, preamble, reviewPrompt, UNCLEAR_REVIEW_PROMPT, type PromptValues, type Role } from "../sdd/prompts.ts";
+import { fixPrompt, kickoffPrompt, OPERATOR_REPLY, PHASES, planPathFor, preamble, reviewPrompt, UNCLEAR_REVIEW_PROMPT, type PromptValues, type Role } from "../sdd/prompts.ts";
 import { builderCannotProceed, parseReview, type ReviewVerdict } from "../sdd/verdict.ts";
 
 export interface TurnRequest {
@@ -30,8 +30,8 @@ export interface SddHost {
 export class RunLimitError extends Error {}
 
 export type SddStop = "completed" | "escalated" | "time_limit";
-/** `limitReached`: the last allowed review still had findings. */
-export interface PhaseRecord { name: string; reviews: number; findings: number; verdicts: ReviewVerdict[]; limitReached: boolean }
+/** `limitReached`: the last allowed review still had findings. `operatorReplies`: how often the builder stopped and got the fixed reply. */
+export interface PhaseRecord { name: string; reviews: number; findings: number; verdicts: ReviewVerdict[]; limitReached: boolean; operatorReplies: number }
 export interface SddOutcome {
 	stop: SddStop;
 	stopReason: string | null;
@@ -51,12 +51,21 @@ export async function runSingleSdd(input: { specPath: string; planDate: string; 
 	const values: PromptValues = { specPath: input.specPath, planPath: planPathFor(input.specPath, input.planDate), commitRange: "HEAD" };
 	const outcome: SddOutcome = { stop: "completed", stopReason: null, phases: [], builderSession: null, reviewerSessions: [], afterExecution: null, final: host.head() };
 
-	const build = async (phase: PhaseConfig, round: number, prompt: string): Promise<string> => {
+	const builderTurn = async (phase: PhaseConfig, round: number, prompt: string): Promise<string> => {
 		const reply = await host.turn({ role: "builder", label: "builder", phase: phase.name, round, resume: outcome.builderSession, prompt: `${preamble("builder", phase, round, input.modelNote)}\n\n${prompt}` });
 		if (outcome.builderSession !== null && reply.sessionId !== outcome.builderSession) throw new Error(`the builder session changed from ${outcome.builderSession} to ${reply.sessionId}`);
 		outcome.builderSession = reply.sessionId;
-		if (builderCannotProceed(reply.text)) throw new Halt(`${phase.name}: the builder cannot proceed`);
 		return reply.text;
+	};
+	/** A builder that stops gets the fixed reply once per request. A second stop ends the run. */
+	const build = async (phase: PhaseConfig, record: PhaseRecord, round: number, prompt: string): Promise<string> => {
+		const first = await builderTurn(phase, round, prompt);
+		if (!builderCannotProceed(first)) return first;
+		record.operatorReplies++;
+		host.log({ event: "operator-reply", phase: phase.name, round, stop: first });
+		const second = await builderTurn(phase, round, OPERATOR_REPLY);
+		if (builderCannotProceed(second)) throw new Halt(`${phase.name}: the builder cannot proceed`);
+		return second;
 	};
 
 	const review = async (phase: PhaseConfig, round: number, previous: { review: string; answer: string } | null): Promise<{ verdict: ReviewVerdict; findings: number; text: string }> => {
@@ -77,7 +86,7 @@ export async function runSingleSdd(input: { specPath: string; planDate: string; 
 
 	const runPhase = async (phase: PhaseConfig, record: PhaseRecord): Promise<void> => {
 		let previous: { review: string; answer: string } | null = null;
-		if (phase.initialHandoffStep !== "review") await build(phase, 1, kickoffPrompt(phase, values));
+		if (phase.initialHandoffStep !== "review") await build(phase, record, 1, kickoffPrompt(phase, values));
 		if (phase.reviewerRole === null) return;
 		for (let round = 1; ; round++) {
 			const r = await review(phase, round, previous);
@@ -93,14 +102,14 @@ export async function runSingleSdd(input: { specPath: string; planDate: string; 
 			// Whisper hands over to the operator here. Once there is code, the run ends and is graded as it stands. Before
 			// that the operator is played by a fixed rule: the builder answers the last review and the run goes on.
 			if (record.limitReached && outcome.afterExecution !== null) throw new Halt(`${phase.name}: ${phase.maxRounds} rounds reached with findings open`);
-			previous = { review: r.text, answer: await build(phase, round, fixPrompt(phase, values, r.text)) };
+			previous = { review: r.text, answer: await build(phase, record, round, fixPrompt(phase, values, r.text)) };
 			if (record.limitReached) return;
 		}
 	};
 
 	try {
 		for (const phase of input.phases ?? PHASES) {
-			const record: PhaseRecord = { name: phase.name, reviews: 0, findings: 0, verdicts: [], limitReached: false };
+			const record: PhaseRecord = { name: phase.name, reviews: 0, findings: 0, verdicts: [], limitReached: false, operatorReplies: 0 };
 			outcome.phases.push(record);
 			const executes = phase.initialHandoffStep === "execute";
 			const base = host.head();

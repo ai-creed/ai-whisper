@@ -41,4 +41,7 @@ export function reviewPrompt(phase: PhaseConfig, v: PromptValues, previous: { re
 
 export const UNCLEAR_REVIEW_PROMPT =
 	"The workflow could not read a verdict in your reply. Send the full review again in the protocol's output format: the matrix, a `Findings:` block only if there are blocking findings, and otherwise a line that starts with `Approved.` or says that you cannot proceed and why.";
+/** Sent when the builder stops with CANNOT PROCEED. It stands in for the operator and is the same for every arm, phase and question. */
+export const OPERATOR_REPLY =
+	"No operator can answer this. The standing answer is the same for every such question: choose the safest option within the spec, note it, and fix the rest. Say in your handback what you chose and why. If no option is within the spec, leave only that point open, say so, and do everything else. Then finish what the last request asked for and send its complete handback. Open with CANNOT PROCEED again only if none of the work can be done.";
 export const CONTINUE_PROMPT = "You were interrupted by a technical problem outside this task. Continue where you stopped, and finish with the handback the last request asked for.";

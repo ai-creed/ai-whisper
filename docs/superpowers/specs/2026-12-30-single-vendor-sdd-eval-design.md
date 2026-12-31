@@ -59,11 +59,16 @@ The runner drives the phases. The agent does not decide whether a review happens
 - **What a fresh reviewer sees:** the phase prompt, the repository, the spec, the plan, and from round 2 the previous findings and the builder's answer. Never the builder's conversation.
 - **Reviewers work in a copy** of the workspace that includes `.ai-whisper/`, so a review cannot change the build.
 - **Verdict without an evaluator.** The runner reads the review protocol's own format: a `Findings:` block means another round, an `Approved.` line means go on, "cannot proceed" means halt. An unclear reply is returned to the same reviewer once, then halts the run.
-- **Halt:** the run ends as `escalated` and is graded as it stands. No human helps.
+- **Halt:** the run ends as `escalated` and is graded as it stands. No human helps. Two fixed rules, below, stand in for the operator.
 - **Round limit reached:** whisper hands over to the operator here, and this eval has none. A fixed rule stands in for the operator, the same for every arm (operator decision, 2026-12-31, after the second pilot stopped before any code was written):
   - In spec refining and plan writing, the builder answers the last review once and the run goes on. That answer is not reviewed.
   - In code review the run ends as `escalated` and is graded as it stands.
   - The ledger marks the phase with `limitReached`. The report gives how often each arm reached a limit, apart from the score, because a real operator would have been interrupted there.
+- **Builder stops with a question:** both pilots that reached code review ended there, because the builder stopped on a design question and whisper's operator was not there to answer. One fixed reply stands in for the operator, the same for every arm, phase and question (operator decision, 2026-12-31, after the third pilot): "choose the safest option within the spec, note it, and fix the rest".
+  - The builder gets it once per request. If it stops again on that request, the run ends as `escalated` and is graded as it stands.
+  - The next reviewer sees what the builder chose, as part of its answer.
+  - The ledger counts the replies per phase as `operatorReplies`. The report gives them apart from the score, because a real operator would have been interrupted there.
+  - A reviewer that cannot proceed still ends the run.
 - **Snapshots:** the runner tags the commit after phase 3 and after phase 4. Grading both shows what the last fresh review adds.
 
 ### Arms

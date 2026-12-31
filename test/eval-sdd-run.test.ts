@@ -82,6 +82,7 @@ describe("the workspace", () => {
 
 describe("a run with a fake agent", () => {
 	// The fake Codex reviewer never approves the plan: five plan reviews instead of two, and the run goes on.
+	// The fake Claude builder stops once in code review and goes on after the fixed reply.
 	it.each<[Vendor, number]>([["claude", 2], ["codex", 5]])("%s: all phases with %i plan reviews, sessions, usage and transcripts", async (vendor, planReviews) => {
 		const { host: h, runDir } = host(vendor);
 		h.prepare();
@@ -90,6 +91,7 @@ describe("a run with a fake agent", () => {
 		expect(o.stop).toBe("completed");
 		expect(o.phases.map((p) => p.reviews)).toEqual([2, planReviews, 0, 2]);
 		expect(o.phases.map((p) => p.limitReached)).toEqual([false, vendor === "codex", false, false]);
+		expect(o.phases.map((p) => p.operatorReplies)).toEqual([0, 0, 0, vendor === "claude" ? 1 : 0]);
 		expect(facts.invalid).toEqual([]);
 		expect(facts.sessions).toBe(5 + planReviews);
 		expect(facts.usage["r-1"]?.outputTokens).toBe((4 + planReviews) * 50);
