@@ -52,6 +52,9 @@ export interface RunFacts {
 	uncommitted: string[];
 }
 
+/** Where every session sees its home. Short, because whisper's own tests put sockets under it and a socket path has about 100 bytes. */
+export const SESSION_HOME = "/mnt/home";
+
 export class RunHost implements SddHost {
 	readonly workspace: string;
 	readonly template: string;
@@ -87,9 +90,9 @@ export class RunHost implements SddHost {
 	}
 	private reviewCopy(label: string): string { return join(this.input.work, "reviews", label); }
 
-	private env(home: string): Record<string, string> {
+	private env(): Record<string, string> {
 		const { input } = this;
-		const env: Record<string, string> = { PATH: input.path, HOME: home, USER: "builder", LANG: "C.UTF-8", TERM: "dumb" };
+		const env: Record<string, string> = { PATH: input.path, HOME: SESSION_HOME, USER: "builder", LANG: "C.UTF-8", TERM: "dumb" };
 		if (input.caFile) Object.assign(env, { NODE_EXTRA_CA_CERTS: input.caFile, SSL_CERT_FILE: input.caFile, CODEX_CA_CERTIFICATE: input.caFile });
 		if (input.vendor === "claude") {
 			// The skill's table says `sonnet` and `opus`. Pin both aliases, and the small model, to the campaign's two ids.
@@ -105,14 +108,12 @@ export class RunHost implements SddHost {
 
 	private binds(req: { role: Role; label: string }): Bind[] {
 		// A reviewer's copy appears at the builder's path, so absolute paths in the builder's report still work.
-		const home = this.home(req.label);
-		return [{ from: req.role === "builder" ? this.workspace : this.reviewCopy(req.label), to: this.workspace }, { from: home, to: home }, ...this.input.commandBinds];
+		return [{ from: req.role === "builder" ? this.workspace : this.reviewCopy(req.label), to: this.workspace }, { from: this.home(req.label), to: SESSION_HOME }, ...this.input.commandBinds];
 	}
 
 	private async once(req: TurnRequest, resume: string | null, prompt: string): Promise<TurnResult> {
 		const { input } = this;
-		const home = this.home(req.label);
-		const auth = join(home, ".codex", "auth.json");
+		const auth = join(this.home(req.label), ".codex", "auth.json");
 		const shared = input.vendor === "codex" ? input.login.codexAuthFile : null;
 		if (shared) { cpSync(shared, auth); input.sandbox.own(auth); }
 		const timeoutMs = Math.max(1000, Math.min(input.task.limits.sessionSeconds * 1000, this.deadline - this.now()));
@@ -121,7 +122,7 @@ export class RunHost implements SddHost {
 		try {
 			return await runTurn({
 				vendor: input.vendor, seat: input.seats[req.role], resume, prompt, sandbox: input.sandbox, timeoutMs,
-				command: { cmd: input.command, cwd: this.workspace, env: this.env(home), binds: this.binds(req), proxySocket: input.proxySocket },
+				command: { cmd: input.command, cwd: this.workspace, env: this.env(), binds: this.binds(req), proxySocket: input.proxySocket },
 				logBase: join(input.runDir, "turns", `${req.label}-${n}`),
 			});
 		} finally {

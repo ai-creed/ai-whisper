@@ -8,7 +8,7 @@ import { runSingleSdd } from "../eval/runner/arms/single-sdd.ts";
 import { campaignSchema, createCampaign, pinDrift, type SddPins } from "../eval/runner/sdd/campaign.ts";
 import { Grader, scoreRequirements } from "../eval/runner/sdd/grade.ts";
 import type { RepoTask } from "../eval/runner/sdd/repo-task.ts";
-import { RunHost, type RunHostInput } from "../eval/runner/sdd/run-host.ts";
+import { RunHost, SESSION_HOME, type RunHostInput } from "../eval/runner/sdd/run-host.ts";
 import { noSandbox, startFilterProxy } from "../eval/runner/sdd/sandbox.ts";
 import type { Vendor } from "../eval/runner/sdd/transcripts.ts";
 import { createWorkspace, SKILLS } from "../eval/runner/sdd/workspace.ts";
@@ -105,6 +105,15 @@ describe("a run with a fake agent", () => {
 		const skills = join(root, "work/homes/builder/.claude/skills");
 		expect(readdirSync(skills).sort()).toEqual([...SKILLS].sort());
 		expect(readdirSync(join(skills, SKILLS[0]))).toEqual(["SKILL.md"]);
+	});
+
+	it("shows each session its own home at one short path", async () => {
+		const homes: Array<[string, string | undefined]> = [];
+		const { host: h } = host("codex", { sandbox: { ...noSandbox, wrap: (c) => { if (c.env.HOME === SESSION_HOME) homes.push([c.env.HOME, c.binds.find((b) => b.to === SESSION_HOME)?.from]); return noSandbox.wrap(c); } } });
+		h.prepare();
+		await drive(h);
+		expect(new Set(homes.map(([, from]) => from)).size).toBe(7);
+		expect(SESSION_HOME.length).toBeLessThan(20);
 	});
 
 	it("a reviewer's changes never reach the build", async () => {
