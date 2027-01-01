@@ -1,0 +1,42 @@
+{
+	"id": "2027-01-sdd-pilot-gpt-facts",
+	"createdAt": "2027-01-01T03:56:17.108Z",
+	"task": "auto-run-status-facts",
+	"purpose": "pilot",
+	"seed": 1,
+	"seats": {
+		"gpt-only": {
+			"builder": {
+				"model": "gpt-6.2-sol",
+				"effort": "medium"
+			},
+			"reviewer": {
+				"model": "gpt-6.3-astra",
+				"effort": "high"
+			}
+		}
+	},
+	"pins": {
+		"cli": {
+			"codex": "codex-cli 0.180.0"
+		},
+		"node": "v22.24.0",
+		"git": "git version 2.56.1",
+		"hiddenSha256": "6836618529fd3ad34758580e87e456f1136ae9b543c7abd3aecf650ebdf7b619",
+		"trees": {
+			"eval/runner": "df7d4619080115778b7065178eb9b598780f7205",
+			"packages/broker/src/runtime/workflow-registry.ts": "1ed40dad1eb77e631cccaef330a29314ec42f236",
+			"packages/cli/skills/writing-implementation-plans": "1d37b279813040424e730703379d4902b8ff8227",
+			"packages/cli/skills/ai-whisper-plan-execution": "709d1d456aa789c6edb2f9703dad0387a3c70c37",
+			"packages/cli/skills/ai-whisper-code-review": "81d5719d496f5cb3e4151b05f2818e7911981e04"
+		}
+	},
+	"runs": [
+		{
+			"arm": "gpt-only",
+			"trial": 1,
+			"status": "running",
+			"attempts": 1
+		}
+	]
+}
