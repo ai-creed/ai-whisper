@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { hashTree, HiddenChecksChangedError, loadRepoTask } from "../eval/runner/sdd/repo-task.ts";
 
 const REMOVE = join(import.meta.dirname, "../eval/repo-tasks/auto-run-remove");
+const STATUS_FACTS = join(REMOVE, "../auto-run-status-facts");
 
 describe("repo tasks", () => {
 	let tmp: string | undefined;
@@ -17,6 +18,7 @@ describe("repo tasks", () => {
 
 	it("the approved hidden checks are the ones in the repository", () => {
 		expect(loadRepoTask(REMOVE).scored).toBe(true);
+		expect(loadRepoTask(STATUS_FACTS).scored).toBe(true);
 	});
 
 	it("the smoke task loads, is not scored and has no hidden checks", () => {

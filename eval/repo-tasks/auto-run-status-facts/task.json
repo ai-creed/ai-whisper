@@ -1,0 +1,29 @@
+{
+	"slug": "auto-run-status-facts",
+	"baseCommit": "a32ec0511c4c3d07b7d27843f5c2a4c21fd3c1e6",
+	"specPath": "docs/superpowers/specs/2026-12-25-auto-run-status-facts-design.md",
+	"planDate": "2026-12-25",
+	"scored": true,
+	"limits": {
+		"runSeconds": 43200,
+		"sessionSeconds": 28800
+	},
+	"hiddenSha256": "6836618529fd3ad34758580e87e456f1136ae9b543c7abd3aecf650ebdf7b619",
+	"knownBuilds": [
+		{
+			"name": "base",
+			"commit": "a32ec0511c4c3d07b7d27843f5c2a4c21fd3c1e6",
+			"requirementsPassed": 0
+		},
+		{
+			"name": "first complete build",
+			"commit": "6e8d2690a5c109b2b4f3032a84ea19031ca57e24",
+			"requirementsPassed": 51
+		},
+		{
+			"name": "merged",
+			"commit": "a5665cdb129d7967acc389434ffe702ea04a9390",
+			"requirementsPassed": 52
+		}
+	]
+}
