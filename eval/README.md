@@ -175,7 +175,7 @@ pnpm eval:sdd status --campaign <id>
 - **A round limit** in spec refining or plan writing does not end the run: the builder answers the last review and the run goes on. In code review it does. The ledger marks the phase with `limitReached`.
 - **A builder that stops** with `CANNOT PROCEED` gets one fixed reply in the operator's place: choose the safest option within the spec, note it, and fix the rest. If it stops again on the same request, the run ends as `escalated`. The ledger counts the replies per phase as `operatorReplies`, and `events.jsonl` holds each question.
 - **A run is not valid** if a session used a model that is not pinned, or a transcript shows an attempt to get the finished solution. The row is kept with the reasons and the run is repeated.
-- **`purpose`** is `smoke`, `pilot` or `scored`. Only `scored` rows may be compared.
+- **`purpose`** is `smoke`, `pilot` or `scored`. Only `scored` rows may be compared. Reports give the recorded score and the number of separate mistakes behind it; the design says how to count them.
 
 Results go to `eval/results/<campaign>/`: `campaign.json`, `ledger.jsonl` and the ignored `runs/`, which holds logs and transcripts. Grading runs in the sandbox without any network. Each run leaves its finished project under `--run-root`, about 400 MB; delete it when you no longer want to look at it. If the runner itself is killed, also delete that run's `homes/` folder there, because it can still hold a login.
 

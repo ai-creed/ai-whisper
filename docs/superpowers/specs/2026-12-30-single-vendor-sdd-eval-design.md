@@ -112,6 +112,21 @@ Per run:
 4. **Gates:** build, typecheck and lint.
 5. **Process:** halts, round limits reached, rounds and findings per phase, tokens, cost, wall-clock time.
 
+### Counting separate mistakes
+
+Operator decision, 2027-01-02, before any scored run. In the pilot on `auto-run-status-facts` one design choice failed 10 of the 52 requirements, and the 7 requirements missed on a close reading came from 4 mistakes. One choice can swing the score that far in either arm, so every report shows two numbers for each run:
+
+1. **Recorded score:** requirements failed, as the runner wrote them. It is never edited.
+2. **Separate mistakes:** how many different faults in the final commit explain those failures. The run's reader works them out by these rules **(the details are my call)**:
+   - Failures with one cause count once. Two failures share a cause only if one small change to a scratch copy of the final commit makes both pass.
+   - A failure whose cause is not confirmed that way counts as a mistake of its own.
+   - A failure that comes only from how a check prepares its data counts as none, unless the fault also shows in a realistic run. Then it counts once.
+   - An undecided requirement is read the same way.
+   - Every failing check is repeated three times on the final commit first.
+   - Faults that no check covers are described, not counted. Otherwise a longer reading would find more.
+
+The same rules apply to every arm. When arms are compared, the reader is not told which arm a commit came from **(my call)**. If the two numbers point in different directions, the report says so and claims no winner. The locked checks do not change.
+
 ### Writing the hidden checks
 
 - Written before any run by two authors, one Claude session and one Codex session. Each sees only the draft spec and the base commit, and writes 20 to 30 checks (30 to 40 for the wider `auto-run-status-facts`). With one author, that vendor's blind spots would favor its own arm.
@@ -142,7 +157,7 @@ A check that fails on the merged version is either wrong or has found a real bug
 5. Five scored `gpt-only` runs on `auto-run-remove`.
 6. The same for `claude-only` when usage allows: one real `auto-run-json` run, two pilots, the operator decision, five scored runs. The first campaign ends here, with 10 scored runs.
 
-**Change of task (operator decision, 2026-12-31):** `auto-run-status-facts` replaces `auto-run-remove` as the task of the first campaign. The two `auto-run-remove` pilots that reached code missed 2 and 4 of 33 requirements, 3 on average. The rule below asks for 4 and did not say how to combine pilots; on average it is not met, and 3 missed requirements leave little room to show a difference in five runs. Steps 1 and 3 to 6 are repeated for the new task: hidden checks by two blind authors, the operator's approval of the set, one `gpt-only` pilot, the operator's decision, then scored runs. If the task proves too expensive, the fallback is its `list` half without the `show` command. The set scores 52 requirements from four blind authors, two per vendor: the first 80 checks were passed by the first complete build, so a second round of harder checks followed. The operator approved it on 2027-01-01. By the rule below the pilot must miss at least 6 of 52.
+**Change of task (operator decision, 2026-12-31):** `auto-run-status-facts` replaces `auto-run-remove` as the task of the first campaign. The two `auto-run-remove` pilots that reached code missed 2 and 4 of 33 requirements, 3 on average. The rule below asks for 4 and did not say how to combine pilots; on average it is not met, and 3 missed requirements leave little room to show a difference in five runs. Steps 1 and 3 to 6 are repeated for the new task: hidden checks by two blind authors, the operator's approval of the set, one `gpt-only` pilot, the operator's decision, then scored runs. If the task proves too expensive, the fallback is its `list` half without the `show` command. The set scores 52 requirements from four blind authors, two per vendor: the first 80 checks were passed by the first complete build, so a second round of harder checks followed. The operator approved it on 2027-01-01. By the rule below the pilot must miss at least 6 of 52. It missed at least 7 as read and 16 as recorded, so the operator approved the first scored run (2027-01-02). Scored runs start one at a time, because each costs about a fifth of a week's Codex allowance.
 
 **Headroom:** continue if the pilots miss at least 10% of the requirements **(my call)**. For `auto-run-remove` that is 4 of 33. With more than one pilot the average counts **(my call)**. If they miss fewer, the task is too easy to show a difference and needs replacing. A pilot that ended before any code was written does not count here. Each arm's pilots speak only for that arm. Because this rule prefers tasks where a single vendor struggles, pilot results never enter the comparison and the report states the rule.
 
