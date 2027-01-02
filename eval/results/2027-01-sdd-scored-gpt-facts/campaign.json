@@ -53,7 +53,7 @@
 		{
 			"arm": "gpt-only",
 			"trial": 1,
-			"status": "running",
+			"status": "done",
 			"attempts": 1
 		},
 		{
